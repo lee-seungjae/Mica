@@ -1,4 +1,3 @@
-using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -16,6 +15,8 @@ public sealed partial class EditorSurface : Control
     private readonly Cursor textCursor = new(StandardCursorType.Ibeam);
     private readonly Cursor handCursor = new(StandardCursorType.Hand);
     private bool dragging;
+    private (int Start, int End)? dragOrigin;
+    private bool dragByParagraph;
     private int? pressedTask;
     private string? pressedLink;
     private string? hoveredLink;
@@ -160,6 +161,7 @@ public sealed partial class EditorSurface : Control
         pressedTask = null;
         pressedLink = null;
         dragging = false;
+        dragOrigin = null;
         if (pointer?.Captured == this) pointer.Capture(null);
     }
 
@@ -176,12 +178,19 @@ public sealed partial class EditorSurface : Control
         pressedLink = CommandModifier(e.KeyModifiers) ? LinkAt(point) : null;
         if (pressedTask == null && pressedLink == null)
         {
-            int pos = Hit(point, out bool trailing);
-            if (e.ClickCount >= 2) SelectWord(pos);
+            dragging = true;
+            if (e.ClickCount >= 2)
+            {
+                upstream = false;
+                dragByParagraph = e.ClickCount >= 3;
+                var range = HitRange(point, dragByParagraph);
+                dragOrigin = range;
+                Editor.Select(range.Start, range.End);
+            }
             else
             {
+                int pos = Hit(point, out bool trailing);
                 MoveVisualCaret(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift), trailing);
-                dragging = true;
             }
         }
         e.Pointer.Capture(this);
@@ -193,6 +202,14 @@ public sealed partial class EditorSurface : Control
         var point = e.GetPosition(this);
         if (dragging && pressedPointer == e.Pointer && Editor.Composition == null)
         {
+            if (dragOrigin is { } origin)
+            {
+                // 방향이 바뀌어도 처음 누른 단어나 문단은 온전히 선택한다.
+                var range = HitRange(point, dragByParagraph);
+                if (range.Start < origin.Start) Editor.Select(origin.End, range.Start);
+                else Editor.Select(origin.Start, range.End);
+                return;
+            }
             int pos = Hit(point, out bool trailing);
             MoveVisualCaret(pos, true, trailing);
             return;
@@ -252,66 +269,23 @@ public sealed partial class EditorSurface : Control
             case Key.N when ctrl: Command(Model.New); return;
             case Key.C or Key.X when ctrl: Command(() => Model.Copy(e.Key == Key.X)); return;
             case Key.V when ctrl: Command(() => Model.Paste(shift)); return;
-            case Key.Back: Editor.Delete(true); break;
-            case Key.Delete when ime.ExpectingSelectionDelete && Editor.HasSelection:
+            case Key.Back: Editor.Delete(true, byWord: ctrl); break;
+            case Key.Delete when !ctrl && ime.ExpectingSelectionDelete && Editor.HasSelection:
                 Editor.BeginImeReplacement();
                 break;
-            case Key.Delete: Editor.Delete(false); break;
+            case Key.Delete: Editor.Delete(false, byWord: ctrl); break;
             case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
             case Key.Tab when Editor.Current.Kind == Kind.Code: Editor.Insert("    "); break;
             case Key.Escape: CancelPointer(); Editor.Move(Editor.Caret); break;
             case Key.Left or Key.Right:
                 bool right = e.Key == Key.Right;
                 if (!shift && Editor.HasSelection) Editor.Move(right ? Editor.End : Editor.Start);
-                else Editor.Move(ctrl ? WordEdge(right) : Editor.Step(right), shift);
+                else Editor.Move(Editor.Step(right, byWord: ctrl), shift);
                 break;
             case Key.Home or Key.End: MoveToEdge(e.Key == Key.End, ctrl, shift); break;
             case Key.Up or Key.Down: MoveVertical(e.Key == Key.Down, shift); break;
             default: return;
         }
         e.Handled = true;
-    }
-
-    // 결합 문자와 여러 문자가 결합된 이모지도 한 글자로 처리한다.
-    private static int WordClass(string text, int i) =>
-        char.IsWhiteSpace(text, i) ? 0 : char.IsLetterOrDigit(text, i) || text[i] == '_' ? 1 : 2;
-
-    private void SelectWord(int position)
-    {
-        upstream = false;
-        var (row, offset) = Editor.Doc.Locate(position);
-        var block = Editor.Doc.Blocks[row];
-        if (block.Length == 0) { Editor.Move(position); return; }
-        var start = position - offset;
-        var offsets = StringInfo.ParseCombiningCharacters(block.Text);
-        int index = Array.BinarySearch(offsets, position - start);
-        if (index < 0) index = Math.Max(0, ~index - 1);
-        int kind = WordClass(block.Text, offsets[index]);
-        int from = index, to = index + 1;
-        while (from > 0 && WordClass(block.Text, offsets[from - 1]) == kind) from--;
-        while (to < offsets.Length && WordClass(block.Text, offsets[to]) == kind) to++;
-        Editor.Select(start + offsets[from], start + (to < offsets.Length ? offsets[to] : block.Length));
-    }
-
-    private int WordEdge(bool right)
-    {
-        int start = Editor.Doc.Start(Editor.Row);
-        var text = Editor.Current.Text;
-        int pos = Editor.Caret - start;
-        if (right ? pos == text.Length : pos == 0) return Editor.Step(right);
-        var offsets = StringInfo.ParseCombiningCharacters(text);
-        int i = Array.BinarySearch(offsets, pos);
-        if (i < 0) i = ~i;
-        if (!right) i--;
-        int step = right ? 1 : -1;
-        bool Within() => i >= 0 && i < offsets.Length;
-        while (Within() && WordClass(text, offsets[i]) == 0) i += step;
-        if (Within())
-        {
-            int kind = WordClass(text, offsets[i]);
-            while (Within() && WordClass(text, offsets[i]) == kind) i += step;
-        }
-        if (!right) i++;
-        return start + (i == offsets.Length ? text.Length : offsets[i]);
     }
 }

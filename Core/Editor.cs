@@ -487,23 +487,39 @@ public sealed class Editor(Document initial)
         Apply(next with { Pending = new Ink() });
     }
 
-    public int Step(bool forward)
+    public (int Start, int End) WordAt(int position)
     {
+        var (index, offset) = Doc.Locate(position);
+        var (start, end) = new WordBoundaries(Doc.Blocks[index].Text).At(offset);
+        int origin = position - offset;
+        return (origin + start, origin + end);
+    }
+
+    public int Step(bool forward, bool byWord = false)
+    {
+        if (byWord)
+        {
+            var (index, offset) = Doc.Locate(Caret);
+            var block = Doc.Blocks[index];
+            if (forward ? offset < block.Length : offset > 0)
+                return Caret - offset + new WordBoundaries(block.Text).Move(offset, forward);
+            // 문단 경계에서는 일반 방향키처럼 경계 하나만 넘는다.
+        }
         if (forward) return Caret == Doc.Text.Length ? Caret : Caret + StringInfo.GetNextTextElementLength(Doc.Text, Caret);
         if (Caret == 0) return 0;
         int start = Doc.Text.LastIndexOf('\n', Caret - 1) + 1;
         if (start == Caret) return Caret - 1;
         return start + StringInfo.ParseCombiningCharacters(Doc.Text[start..Caret])[^1];
     }
-    public void Delete(bool backward)
+    public void Delete(bool backward, bool byWord = false)
     {
-        if (!HasSelection && backward && Doc.Locate(Caret).Offset == 0 && Current.Kind != Kind.Body)
+        if (!byWord && !HasSelection && backward && Doc.Locate(Caret).Offset == 0 && Current.Kind != Kind.Body)
         {
             SetKind(Kind.Body);
             return;
         }
         if (HasSelection) { Insert(""); return; }
-        int target = Step(!backward);
+        int target = Step(!backward, byWord);
         if (target == Caret) return;
         using var batch = new ChangeBatch(this);
         var old = Snapshot;

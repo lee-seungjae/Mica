@@ -24,6 +24,7 @@ Paragraphs.Run();
 NumberedLists.Run();
 BlockPaste.Run();
 Links.Model();
+WordEditing.Model();
 Notifications.Model();
 
 AppBuilder.Configure<App>().UseSkia()
@@ -485,6 +486,7 @@ Eq(workspace.Editor.Doc.Text, "외부", "discard cancelled");
 files.Discard = true;
 
 Links.Window(window, Open, Key, ctrl);
+WordEditing.Window(window, Open, Key, ctrl);
 Notifications.Window(window, ime);
 Open("```\ncode\n```");
 ClickAt(Center(window.BoldButton));

@@ -183,15 +183,30 @@ public sealed partial class EditorSurface
         return row.Boxes(start, start + length).FirstOrDefault(row.Caret(start));
     }
 
-    private int Hit(Point point, out bool trailing)
+    private Row NearestRow(Point point)
     {
         EnsureRows();
-        var row = rows.MinBy(r => Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)))!;
+        return rows.MinBy(r => Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)))!;
+    }
+
+    private int Hit(Point point, out bool trailing)
+    {
+        var row = NearestRow(point);
         var lines = row.Layout.TextLines;
         double y = point.Y - row.Y;
         int index = 0;
         while (index + 1 < lines.Count && y >= lines[index].Height) y -= lines[index++].Height;
         return row.HitLine(index, point.X, out trailing);
+    }
+
+    private (int Start, int End) HitRange(Point point, bool paragraph)
+    {
+        var row = NearestRow(point);
+        if (paragraph) return (row.Start, row.Start + row.Block.Length);
+        // 글자의 오른쪽 절반도 같은 단어에 속한다. 캐럿의 반올림된 위치를 쓰지 않는다.
+        var hit = row.Layout.HitTestPoint(new Point(point.X - row.X, point.Y - row.Y));
+        int offset = Math.Clamp(hit.CharacterHit.FirstCharacterIndex, 0, row.Block.Length);
+        return Editor.WordAt(row.Start + offset);
     }
 
     private void MoveVisualCaret(int target, bool extend, bool trailing)
