@@ -8,6 +8,7 @@ static class BlockPaste
         var saved = Markdown.Write(editor.Doc);
         Eq(saved, expected, "붙여넣은 블록과 주변 문단 저장");
         var reopened = Markdown.Read(saved);
+        Eq(Markdown.Write(reopened), saved, "재저장 시 펜스와 문단 구분을 중복하지 않음");
         Eq(reopened.Text, editor.Doc.Text, "재열기 후 본문");
         Eq(reopened.Blocks.Select(b => (b.Kind, b.Language, b.Done)).SequenceEqual(
             editor.Doc.Blocks.Select(b => (b.Kind, b.Language, b.Done))), true, "재열기 후 블록 종류와 속성");
@@ -15,6 +16,9 @@ static class BlockPaste
 
     public static void Run()
     {
+        UnclosedFences();
+        ParagraphBoundaries();
+
         foreach (var (source, kind) in new[]
         {
             ("```cs\nvar x = 1;\n```", Kind.Code), ("## 제목", Kind.H2),
@@ -69,5 +73,53 @@ static class BlockPaste
         code.Move(2);
         code.Paste("# 제목");
         Check(code, "```cs\nab# 제목cd\n```");
+    }
+
+    private static void UnclosedFences()
+    {
+        const string source = "```cs\nvar x = 1;";
+        var middle = Type("abcd");
+        middle.Move(2);
+        middle.Paste(source);
+        Check(middle, $"ab\n\n{source}\n```\n\ncd");
+        middle.Undo();
+        Eq(Markdown.Write(middle.Doc), "abcd", "열린 펜스 붙여넣기 취소");
+        middle.Redo();
+        Check(middle, $"ab\n\n{source}\n```\n\ncd");
+
+        var front = new Editor(Markdown.Read("__뒤__\r\n"));
+        front.Paste("~~~~js\r\ncode\r\n~~~\r\n");
+        Check(front, "~~~~js\r\ncode\r\n~~~\r\n~~~~\r\n\r\n__뒤__\r\n");
+
+        var end = Type("앞");
+        end.Paste(source);
+        Check(end, $"앞\n\n{source}");
+        end.Enter(after: true);
+        end.Insert("뒤");
+        Check(end, $"앞\n\n{source}\n```\n\n뒤");
+
+        var original = new Editor(Markdown.Read(source));
+        original.Select(0, original.Doc.Text.Length);
+        var copy = Type("뒤");
+        copy.Move(0);
+        copy.Paste(original.CopySelection());
+        Check(copy, $"{source}\n```\n\n뒤");
+        Check(original, source);
+    }
+
+    private static void ParagraphBoundaries()
+    {
+        var heading = new Editor(Markdown.Read("# 제목\n다음"));
+        heading.Move(2);
+        heading.Paste("앞\n\n뒤");
+        Check(heading, "# 제목앞\n\n뒤\n\n다음");
+
+        var multiline = new Editor(Markdown.Read("#   제목\r\n다음\r\n문단\r\n"));
+        multiline.Move(2);
+        multiline.Paste("## 조각\r\n__마지막__\r\n줄");
+        Check(multiline, "#   제목\r\n\r\n## 조각\r\n__마지막__\r\n줄\r\n\r\n다음\r\n문단\r\n");
+
+        const string untouched = "| a |\n|---|\n| b |\n    code\n    more\n본문";
+        Check(new Editor(Markdown.Read(untouched)), untouched);
     }
 }

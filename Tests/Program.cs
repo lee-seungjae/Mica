@@ -402,6 +402,27 @@ Eq(Markdown.Write(workspace.Editor.Doc), $"ab\n\n{fence}\n\ncd", "코드 펜스 
 Key(PhysicalKey.Z, ctrl);
 Eq(workspace.Editor.Doc.Text, "abcd", "코드 블록 붙여넣기 취소");
 
+foreach (var (source, at, fragment, expected) in new[]
+{
+    ("abcd", 2, "```cs\nvar x = 1;", $"ab\n\n{fence}\n\ncd"),
+    ("# 제목\n다음", 2, "## 소제목\n본문", "# 제목\n\n## 소제목\n본문\n\n다음")
+})
+{
+    var pastedFile = new MemoryFile("paste.md", source);
+    files.NextOpen = pastedFile;
+    Key(PhysicalKey.O, ctrl);
+    ime.Selection = new TextSelection(at, at);
+    window.Clipboard!.SetTextAsync(fragment).GetAwaiter().GetResult();
+    Key(PhysicalKey.V, ctrl);
+    var pasted = workspace.Editor.Doc;
+    Key(PhysicalKey.S, ctrl);
+    Eq(Encoding.UTF8.GetString(pastedFile.ReadAllBytes()), expected, "붙여넣기 후 파일에 블록 경계 저장");
+    Key(PhysicalKey.O, ctrl);
+    Eq(workspace.Editor.Doc.Text, pasted.Text, "저장 전후에 각 문단의 글자 유지");
+    Eq(workspace.Editor.Doc.Blocks.Select(b => (b.Kind, b.Language)).SequenceEqual(
+        pasted.Blocks.Select(b => (b.Kind, b.Language))), true, "저장 전후에 블록 종류와 언어 유지");
+}
+
 const string bullets = "- one\n- two\n- three";
 Open(bullets);
 Key(PhysicalKey.A, ctrl);

@@ -39,6 +39,7 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     bool Done = false, int Number = 1, string Language = "")
 {
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
+    internal string? UnclosedFence { get; init; }
     internal char NumberDelimiter { get; init; } = '.';
     // 원문에 모두 1을 쓴 목록도 있으므로 열었을 때의 표시 번호를 기준으로 변경 여부를 판단한다.
     internal int OriginalNumber { get; init; } = Number;

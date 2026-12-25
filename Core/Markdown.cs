@@ -47,7 +47,8 @@ public static class Markdown
                 }
                 int stop = Math.Min(count, end);
                 string body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1).Select(Raw));
-                block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim());
+                block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
+                    { UnclosedFence = end == count ? marker : null };
                 i = Math.Min(end, count - 1);
             }
             else if (Rule.IsMatch(raw))
@@ -285,16 +286,26 @@ public static class Markdown
                 output.Append("&nbsp;");
             else
                 output.Append(Serialize(block, doc.NewLine));
+            // 파일 끝은 닫는 펜스를 대신한다. 원문 뒤에 다른 블록이 생긴 경우에만 직접 닫는다.
+            if (!last && block.Source != null && block.UnclosedFence is { } marker)
+                output.Append(doc.NewLine).Append(marker);
             output.Append(block.Eol);
-            // 문단을 나누거나 내어쓰면 제목이나 목록 뒤의 개행 하나가 두 일반 문단 사이에 남을 수 있다.
-            // 이때 저장 후에도 문단이 구분되도록 개행을 하나 더 넣는다.
-            if (!last && block.Eol is "\n" or "\r\n" or "\r" &&
-                (block.Kind is Kind.Body or Kind.Quote || block.IsList) &&
-                doc.Blocks[i + 1] is { Kind: Kind.Body } next &&
-                (block.Source == null || next.Source == null))
+            if (!last && block.Eol is "\n" or "\r\n" or "\r" && NeedsParagraphGap(block, doc.Blocks[i + 1]))
                 output.Append(block.Eol);
         }
         return output.ToString();
+    }
+
+    private static bool NeedsParagraphGap(Block left, Block right)
+    {
+        if (right.Kind != Kind.Body) return false;
+        if (left.Source == null || right.Source == null)
+            return left.Kind is Kind.Body or Kind.Quote || left.IsList;
+
+        // 붙여넣으면 서로 다른 원문이 새로 이웃할 수 있다. 읽을 때 두 줄이 합쳐지는
+        // 경우만 띄워서 표의 행이나 들여쓴 코드 사이의 개행은 그대로 둔다.
+        return Continues(left.Kind, left.Lines.IsEmpty ? left.Source : left.Lines[^1].Raw,
+            right.Lines.IsEmpty ? right.Source : right.Lines[0].Raw);
     }
 
     private static string Serialize(Block b, string nl)
