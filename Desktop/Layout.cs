@@ -22,6 +22,7 @@ public sealed partial class EditorSurface
         public bool Fenced { get; init; }
         public TextAlign Alignment { get; init; }
         public PlacedImage[] Images { get; init; } = [];
+        public PlainUrl[] AutoLinks { get; init; } = [];
     }
     private sealed record Row(Block Block, LayoutEntry Entry, int Start, float X, float Y, float Width, FigureSlot? Figure)
     {
@@ -272,13 +273,35 @@ public sealed partial class EditorSurface
         });
         InlineCode? code = null;
         List<ImageRun>? runs = null;
+        List<PlainUrl>? links = null;
+
+        // 화면에만 링크 서식을 입히고, 마우스 판정도 실제로 그린 범위를 사용한다.
+        IEnumerable<(int Start, int End, Ink Style)> DisplayRuns()
+        {
+            foreach (var (start, end, ink) in block.Content.Runs())
+            {
+                int pos = start;
+                if (ink.Link == null && ink.Image == null && !ink.Has(Mark.Code))
+                {
+                    foreach (var url in PlainUrl.Find(block.Text, start, end))
+                    {
+                        if (pos < url.Start) yield return (pos, url.Start, ink);
+                        (links ??= []).Add(url);
+                        yield return (url.Start, url.End, ink with { Link = url.Address });
+                        pos = url.End;
+                    }
+                }
+                if (pos < end) yield return (pos, end, ink);
+            }
+        }
+
         if (block.IsMermaid)
         {
             if (figures[block].Error != null)
                 builder.AddText(block.Length > 50000 ? block.Text[..1000] + "…" : block.Text);
         }
         else if (block.Kind == Kind.Code) builder.AddText(block.Text);
-        else foreach (var (start, end, ink) in block.Content.Runs())
+        else foreach (var (start, end, ink) in DisplayRuns())
         {
             bool inline = ink.Has(Mark.Code);
             if (inline && (start == 0 || !block.Content.Styles[start - 1].Has(Mark.Code)))
@@ -306,6 +329,7 @@ public sealed partial class EditorSurface
         return cache[block] = new(width, layout, code)
         {
             Alignment = alignment,
+            AutoLinks = links?.ToArray() ?? [],
             Images = runs?.Select((run, i) => new PlacedImage(run, layout.GetPlaceholderRect(i))).ToArray() ?? []
         };
     }

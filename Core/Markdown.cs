@@ -379,6 +379,12 @@ public static partial class Markdown
         for (int i = 0; i < text.Length;)
         {
             char c = text[i];
+            if (parent.Link == null && PlainUrl.At(text, i, text.Length) is { } url)
+            {
+                value.Append(text, i, url.LiteralEnd - i);
+                while (i < url.LiteralEnd) { styles.Add(parent); i++; }
+                continue;
+            }
             if (c == '\\' && i + 1 < text.Length && Escapable.Contains(text[i + 1]))
                 c = text[++i];
             else if (c == '<' && BreakTag.Match(text, i) is { Success: true } tag)
@@ -501,6 +507,12 @@ public static partial class Markdown
         if (token[0] == '`') return FindCodeClose(text, start, token.Length);
         for (int j = start; j < text.Length; j++)
         {
+            // 주소 속 기호는 바깥 서식을 닫지 않는다. 주소 바로 뒤의 닫는 기호는 남겨 둔다.
+            if (token[0] is '*' or '_' or '~' && PlainUrl.At(text, j, text.Length) is { } url)
+            {
+                j = url.End - 1;
+                continue;
+            }
             // 역슬래시 두 개는 문자 하나이므로 그 뒤의 닫는 기호는 유효하다.
             if (text[j] == '\\' && j + 1 < text.Length && Escapable.Contains(text[j + 1]))
             {
@@ -1039,6 +1051,21 @@ public static partial class Markdown
                 for (int i = 0; i < s.Length; i++)
                 {
                     char c = s[i];
+                    if (ink.Link == null && PlainUrl.At(rich.Text, a + i, z) is { } address)
+                    {
+                        if (address.SplitByStyle)
+                        {
+                            // 주소 일부에 서식을 입혔거나 바로 뒤에 링크를 붙인 경우 GFM이
+                            // 서식 기호까지 주소로 읽지 않도록 자동 링크의 시작만 막는다.
+                            int separator = s.IndexOfAny([':', '.'], i);
+                            output.Append(s, i, separator - i).Append('\\').Append(s[separator]);
+                            i = separator;
+                            continue;
+                        }
+                        output.Append(rich.Text, a + i, address.LiteralEnd - a - i);
+                        i = address.LiteralEnd - a - 1;
+                        continue;
+                    }
                     if (!cell && c == '\t' && (a + i == 0 || a + i == rich.Length - 1))
                     {
                         output.Append(TabEntity);

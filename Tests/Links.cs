@@ -6,8 +6,70 @@ static class Links
     private const string Address = "https://example.org/jeju";
     private const string Other = "https://example.net/여행_(제주)?a=1&b=2";
 
+    private static void PlainAddresses()
+    {
+        foreach (string raw in new[]
+        {
+            "https://example.org/path_(x)", "http://example.org/~user/a*b", Other,
+            "https://example.org/_hello_/world", "https://example.org/**bold**/~~del~~/`id`",
+            "https://example.org/q?a[]=1&foo=_bar", "www.example.org/path_(x)",
+            "(https://example.org/dir_(name))", "https://example.org/끝_", "https://example.org/path_name",
+            "앞 https://example.org/~one 뒤 www.example.org/_two_/ok 다음"
+        })
+        {
+            var opened = new Editor(Markdown.Read(raw));
+            Eq(Markdown.Write(opened.Doc), raw, "편집 전 URL 원문 보존");
+            var pasted = Type("");
+            pasted.Paste(raw);
+            foreach (var e in new[] { opened, Type(raw), pasted })
+            {
+                e.Move(e.Doc.Text.Length);
+                e.Insert("!");
+                Eq(e.Doc.Text, raw + "!", "주소 안의 기호를 글자로 유지");
+                Eq(e.Current.Content.Styles.All(ink => ink == default), true, "자동 링크는 문서에 서식을 추가하지 않음");
+                string saved = Markdown.Write(e.Doc);
+                Eq(saved, raw + "!", "평문 URL에 역슬래시를 추가하지 않음");
+                Eq(Markdown.Read(saved).Text, e.Doc.Text, "주소를 다시 열어도 글자 유지");
+                e.Undo();
+                Eq(e.Doc.Text, raw, "주소 뒤 입력만 실행 취소");
+            }
+        }
+        const string url = "https://example.org/_id_/path_(x)";
+        foreach (var editor in new[] { Type(url + " _강조_"), new Editor(Markdown.Read(url + " _강조_")) })
+        {
+            Eq(editor.Doc.Text, url + " 강조", "주소 밖의 기울임 유지");
+            Eq(editor.Current.Content.Styles[^1].Has(Mark.Italic), true, "주소 뒤 마크다운 단축키");
+        }
+        foreach (var (path, token, mark) in new[]
+        {
+            ("a*b", "*", Mark.Italic), ("**id**", "**", Mark.Bold),
+            ("~~x~~", "~~", Mark.Strike), ("`x`", "`", Mark.Code)
+        })
+        {
+            string address = Address + "/" + path;
+            var e = Type($"{address} {token}문장{token}");
+            Eq(e.Doc.Text, address + " 문장", "주소 안팎에 같은 기호가 있어도 뒤 문장만 변환");
+            Eq(e.Current.Content.Styles[^1].Has(mark), true, "주소 뒤의 서식 적용");
+        }
+        foreach (var link in new[] { Address, "www.example.org/jeju" })
+        {
+            var styled = Type(link);
+            styled.Select(link.Length - 4, link.Length);
+            styled.Toggle(Mark.Bold);
+            var read = Markdown.Read(Markdown.Write(styled.Doc));
+            Eq(read.Text, link, "주소 일부에 직접 지정한 굵게 기호가 글자로 나오지 않음");
+            Eq(read.Blocks[0].Content.Styles.SequenceEqual(styled.Current.Content.Styles), true, "주소 일부의 서식 보존");
+            var adjacent = Type(link);
+            adjacent.SetLink(Other, "다음");
+            var again = Markdown.Read(Markdown.Write(adjacent.Doc));
+            Eq(again.Text, link + "다음", "주소에 붙은 명시적 링크의 표시 글자 유지");
+            Eq(again.Blocks[0].Content.Styles[^1].Link, Other, "옆 링크의 주소 보존");
+        }
+    }
+
     public static void Model()
     {
+        PlainAddresses();
         var editor = new Editor(Markdown.Read("앞**제주**도뒤"));
         editor.Select(4, 1);
         int changes = 0;
@@ -202,6 +264,45 @@ static class Links
         Click(hidden, ctrl);
         Eq((launched.Count, surface.Editor.Row), (7, 3), "왼쪽 여백을 눌러도 링크를 열거나 숨겨진 열로 이동하지 않음");
         window.Resize(originalWidth);
+        launched.Clear();
+        const string plain = "https://example.org/path_(x)";
+        open("앞 (" + plain + ")! www.example.org/~user");
+        int end = 3 + plain.Length;
+        window.MouseMove(At(end - 1, 0.9), ctrl);
+        Eq(surface.Cursor, "pointer", "주소 안의 닫는 괄호도 클릭 가능");
+        Eq(window.Model.Message.EndsWith(plain, StringComparison.Ordinal), true, "상태 표시줄에 주소만 표시");
+        Click(At(end, 0.1), ctrl);
+        Click(At(end + 1, 0.5), ctrl);
+        Eq(launched.Count, 0, "문장 괄호와 느낌표는 자동 링크에서 제외");
+        Click(At(3, 0.1), ctrl);
+        Click(At(end - 1, 0.9), ctrl);
+        Click(At(surface.Length - 1, 0.5), ctrl);
+        Eq(launched.SequenceEqual([new Uri(plain), new Uri(plain), new Uri("http://www.example.org/~user")]),
+            true, "마우스 위치에 맞는 자동 링크 주소 열기");
+        Click(At(end - 3, 0.1));
+        Eq(surface.Editor.Caret, end - 3, "일반 클릭은 URL 안의 글자를 편집");
+        window.TextInput("글");
+        Click(At(3, 0.5), ctrl);
+        Eq(launched[^1], new Uri(plain.Replace("(x)", "글(x)")), "주소 중간을 편집하면 클릭 대상도 갱신");
+        Eq(Markdown.Write(surface.Editor.Doc), surface.Editor.Doc.Text, "클릭과 편집 뒤에도 평문으로 저장");
+        surface.Editor.Undo();
+        Click(At(3, 0.5), ctrl);
+        Eq(launched[^1], new Uri(plain), "실행 취소로 원래 주소 복원");
+
+        launched.Clear();
+        open($"`{plain}` [{plain}]({Address})");
+        Click(At(1, 0.5), ctrl);
+        Eq(launched.Count, 0, "인라인 코드 안에서는 자동 링크를 만들지 않음");
+        Click(At(plain.Length + 1, 0.5), ctrl);
+        Eq(launched.Single(), new Uri(Address), "직접 만든 링크의 목적지 우선");
+        open("~~~\n" + plain + "\n~~~");
+        Click(At(1, 0.5), ctrl);
+        open("file:///tmp/local");
+        Click(At(1, 0.5), ctrl);
+        Eq(launched.Count, 1, "코드 블록과 파일 경로는 자동으로 열지 않음");
+        open(header + "| 1 | " + plain + " |");
+        Click(At(surface.Editor.Doc.Start(3) + 4, 0.5), ctrl);
+        Eq(launched[^1], new Uri(plain), "표 안의 평문 URL도 열기");
         window.Model.LaunchUri = launch;
     }
 }

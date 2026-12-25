@@ -172,7 +172,11 @@ public sealed partial class EditorSurface
             int index = row.CharacterAt(point, out bool inside);
             if (!inside || (uint)index >= (uint)row.Block.Length) return null;
             var ink = row.Block.Content.Styles[index];
-            return ink.Image == null ? ink.Link : null;
+            if (ink.Image != null) return null;
+            if (ink.Link != null) return ink.Link;
+            foreach (var url in row.Entry.AutoLinks)
+                if (index >= url.Start && index < url.End) return url.Address;
+            return null;
         }
         return null;
     }

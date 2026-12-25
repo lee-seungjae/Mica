@@ -689,6 +689,19 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     private static (int Start, string Token)? InlineShortcut(string text, int at)
     {
+        // 주소 안의 별표 등이 뒤 문장의 여는 기호로 잡히지 않게 단축키 검사에서만 가린다.
+        // 주소 바깥에 직접 친 닫는 기호와 글자 위치는 그대로 둔다.
+        char[]? masked = null;
+        foreach (var url in PlainUrl.Find(text, 0, text.Length))
+        {
+            if (url.Start >= at) break;
+            if (at <= url.End && text[at - 1] != '`') return null;
+            int end = at > url.LiteralEnd ? url.LiteralEnd : Math.Min(url.End, at - 1);
+            for (int i = url.Start; i < end; i++)
+                if (text[i] is '*' or '_' or '~' or '`') (masked ??= text.ToCharArray())[i] = 'x';
+        }
+        if (masked != null) text = new string(masked);
+
         if (text[at - 1] != '_')
         {
             var match = InlineEnd.Match(text, 0, at);
