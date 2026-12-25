@@ -10,6 +10,7 @@ internal sealed partial class MainWindow
     private static readonly Dictionary<string, SvgDocument> Icons = new()
     {
         ["SearchButton"] = Icon("M16.5 10.5A6 6 0 1 1 4.5 10.5A6 6 0 1 1 16.5 10.5 M15 15L20 20"),
+        ["FrontButton"] = Icon("M4 4H20V20H4Z M4 9H20 M8 13H10 M13 13H16 M8 16H10 M13 16H15"),
         ["NewButton"] = Icon("M5 12H19 M12 5V19"),
         ["OpenButton"] = Icon("M4 18V6H10L12 8H19V11 M4 18L7 11H21L18 18Z"),
         ["SaveButton"] = Icon("M5 5H16L19 8V19H5Z M9 19V13H15V19 M14 5V9"),
@@ -110,6 +111,7 @@ internal sealed partial class MainWindow
         Tool("LinkButton", "링크 삽입 또는 편집   Ctrl+K", Model.EditLink, Model.CanEditLink, Model.Linked),
         Tool("ImageButton", Model.ImageAction, Model.ImageCommand),
         Tool("TableButton", Model.TableActionLabel, ShowTableTools, Model.CanUseTable, Model.InTable),
+        Tool("FrontButton", Metadata == null ? "Frontmatter 삽입" : "Frontmatter 편집", ShowProperties, active: property != null),
         Box("separator"),
         Tool("BulletButton", "글머리 목록", () => Model.ToggleBlock(Kind.Bullet), !Model.InTable, Model.Bullet),
         Tool("NumberButton", "번호 목록", () => Model.ToggleBlock(Kind.Number), !Model.InTable, Model.Number),

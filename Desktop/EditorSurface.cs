@@ -61,7 +61,7 @@ public sealed partial class EditorSurface
         OnWheel = e =>
         {
             EnsureRows();
-            ScrollOffset += e.DeltaY;
+            if (!WheelTable(e)) ScrollOffset += e.DeltaY;
             e.PreventDefault();
         }
     };
@@ -103,6 +103,7 @@ public sealed partial class EditorSurface
         if (!ReferenceEquals(displayedEditor, Editor))
         {
             clickCount = 0;
+            pans.Clear();
             ClearLayoutCache();
             ReleaseImages();
             scroll = 0;
@@ -112,7 +113,11 @@ public sealed partial class EditorSurface
             PruneFigures();
             ResetNavigation();
         }
-        Refresh();
+        // 속성만 바뀌었을 때 본문의 이전 캐럿으로 화면이 다시 내려가지 않게 한다.
+        bool metadata = !Editor.SourceMode && arranged?.IsSource != true &&
+            (arranged?.Frontmatter != null || Editor.Doc.Frontmatter != null) && arranged?.Preamble != Editor.Doc.Preamble;
+        if (metadata) reveal = false;
+        Refresh(follow: !metadata);
     }
 
     internal void UpdateSearch(float inset)
@@ -185,6 +190,7 @@ public sealed partial class EditorSurface
     {
         var pointer = pressedPointer;
         pressedPointer = null;
+        if (slider != null) { slider = null; InvalidateVisual(); }
         pressedTask = null;
         pressedLink = null;
         dragging = false;
@@ -233,8 +239,12 @@ public sealed partial class EditorSurface
 
     private void OnPointerPressed(PointerEvent e)
     {
-        if (Model.Busy || e.Button != PointerButtons.Left) return;
+        if (Model.Busy) return;
         if (pressedPointer != null) CancelPointer();
+        EnsureRows();
+        if (e.Button is PointerButtons.Left or PointerButtons.Right && FrontPressed(e)) return;
+        if (e.Button != PointerButtons.Left) return;
+        if (BeginSlide(Local(e.Position), e.PointerId)) { e.PreventDefault(); return; }
         CountPress(e);
         Focus();
         ime.Finish();
@@ -298,6 +308,12 @@ public sealed partial class EditorSurface
     private void OnPointerMoved(PointerEvent e)
     {
         var point = Local(e.Position);
+        if (slider is { } slide && pressedPointer == e.PointerId)
+        {
+            Slide(slide.Pan, slide.Offset + (point.X - slide.Start) * slide.Pan.Maximum / slide.Pan.Travel);
+            e.PreventDefault();
+            return;
+        }
         if (resize != null && pressedPointer == e.PointerId)
         {
             PreviewResize(point);
@@ -322,6 +338,12 @@ public sealed partial class EditorSurface
         {
             ShowLinkHint(null);
             Cursor = resizeCursor;
+            return;
+        }
+        if (FrontContains(point) || pans.Values.Any(p => p.Track(scroll).Contains(point)))
+        {
+            ShowLinkHint(null);
+            Cursor = handCursor;
             return;
         }
         var link = LinkAt(point);

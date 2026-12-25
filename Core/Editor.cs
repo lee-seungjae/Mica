@@ -493,7 +493,13 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         if (SourceMode) { Insert(text, false); return; }
         if (Doc.Blocks[Doc.Locate(Start).Index] is { Kind: Kind.Code, IsMermaid: false }) { Insert(text, false); return; }
-        var paste = Markdown.Read(text);
+        if (Doc.Preamble.Length == 0 && Doc.Blocks is [{ Kind: Kind.Body, Length: 0 }] &&
+            text.StartsWith("---", StringComparison.Ordinal) && Markdown.ReadFile(text) is { Frontmatter: not null } document)
+        {
+            Apply(new(document, document.Text.Length, document.Text.Length));
+            return;
+        }
+        var paste = Markdown.ReadFragment(text);
         if (paste.Blocks.Count == 1 && paste.Blocks[0].Kind == Kind.Body && paste.Text == text)
             Insert(text, false);
         else Paste(paste);

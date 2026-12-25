@@ -63,6 +63,7 @@ public sealed partial class EditorSurface
             EnsureRows();
             using (Clip(viewport))
             {
+                DrawFront();
                 foreach (var (start, end, panel) in quotes)
                 {
                     float top = rows[start].OuterTop;
@@ -93,6 +94,8 @@ public sealed partial class EditorSurface
                 }
                 foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
                 svgWidths.Clear();
+                DrawTableBars();
+                using var selectionClip = Clip(rows[Editor.Row].TableClip ?? viewport);
                 if (Editor.Current.Cell != null && IsFocused)
                     dc.StrokeRect(rows[Editor.Row].CellBox, Accent, new(1.5f));
                 DrawResizeHandle();

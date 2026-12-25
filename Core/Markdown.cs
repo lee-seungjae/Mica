@@ -93,7 +93,9 @@ public static partial class Markdown
 
     public static Document Read(string source) => Read(source, default);
 
-    private static Document Read(string source, ImageOffsets images)
+    internal static Document ReadFragment(string source) => Read(source, default, false);
+
+    private static Document Read(string source, ImageOffsets images, bool document = true)
     {
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
         if (newline == "") newline = "\n";
@@ -102,9 +104,16 @@ public static partial class Markdown
         string Raw(int i) => lines[i].Text;
         string Eol(int i) => lines[i].Eol;
         ImageOffsets LineOffsets(int i) => images.At(lines[i].Start + lines[i].Raw.Length - Raw(i).Length);
+        int front = document ? Frontmatter.Fence(source).After : 0;
         int first = 0;
-        while (first < lines.Length && lines[first].Blank) first++;
-        var preamble = string.Concat(lines.Take(first).Select(l => l.Raw + l.Eol));
+        while (first < lines.Length && (lines[first].Start < front || lines[first].Blank)) first++;
+        var preamble = first == 0 ? "" : source[..(first == lines.Length ? source.Length : lines[first].Start)];
+        // 단순 구분선 사이의 본문과 최상위 스칼라는 일반 마크다운으로 둔다.
+        if (front != 0 && Frontmatter.From(preamble) is { Columns: 0, Error: null })
+        {
+            first = 0;
+            preamble = "";
+        }
         int consumed = first;
 
         void Finish(int before, int start, int last, ImmutableArray<PathStep> outer)
@@ -661,6 +670,9 @@ public static partial class Markdown
         if (doc.IsSource) return string.Concat(doc.Blocks.Select(b => b.Text + b.Eol));
         if (doc.Verbatim != null) return doc.Verbatim;
         var output = new StringBuilder(doc.Preamble);
+        if (doc.Frontmatter != null && doc.Preamble[^1] is not ('\n' or '\r') &&
+            (doc.Blocks.Count > 1 || doc.Blocks[0].Kind != Kind.Body || doc.Text.Length != 0))
+            output.Append(doc.NewLine);
         var widths = new List<int>();
         for (int i = 0; i < doc.Blocks.Count; i++)
         {
@@ -711,7 +723,15 @@ public static partial class Markdown
             }
             else output.Append(gap);
         }
-        return output.ToString();
+        var markdown = output.ToString();
+        // 첫 구분선 아래에 '제목: 내용' 같은 문단을 추가해도 다시 열 때 속성 표로 바뀌지 않게 한다.
+        if (doc.Preamble.Length == 0 && doc.Blocks[0].Kind == Kind.Rule)
+        {
+            int after = Frontmatter.Fence(markdown).After;
+            if (after != 0 && Frontmatter.From(markdown[..after]) is { Columns: > 0 } or { Error: not null })
+                return "***" + markdown[3..];
+        }
+        return markdown;
     }
 
     private static bool NeedsListGap(Block left, Block right) =>

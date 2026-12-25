@@ -14,6 +14,19 @@ public sealed partial class EditorSurface
             _ => TextAlign.Left
         };
 
+    // 한글처럼 글자마다 줄을 나눌 수 있어도 폭이 좁은 표에서 한 글자씩 세로로 쌓이지 않도록 한다.
+    private static float CellMinimum(float min, float ideal) => Math.Max(min, Math.Min(64, ideal));
+
+    private static float[] FitColumns(float[] minimum, float[] preferred, float space)
+    {
+        float minTotal = minimum.Sum(), ideal = preferred.Sum();
+        float ratio = ideal > minTotal ? Math.Clamp((space - minTotal) / (ideal - minTotal), 0, 1) : 0;
+        var widths = new float[minimum.Length];
+        for (int c = 0; c < widths.Length; c++)
+            widths[c] = minimum[c] + (preferred[c] - minimum[c]) * ratio;
+        return widths;
+    }
+
     private void LayoutTable(TableRange table, float x, float width, ref int pos, ref float y)
     {
         var minimum = new float[table.Columns];
@@ -27,27 +40,28 @@ public sealed partial class EditorSurface
             var cell = block.Cell!;
             var layout = Layout(block, limit, CellAlignment(table, cell)).Layout;
             int c = cell.Column;
-            float min = Math.Clamp(layout.MinIntrinsicWidth, 1, limit);
+            float min = Math.Clamp(CellMinimum(layout.MinIntrinsicWidth, layout.MaxIntrinsicWidth), 1, limit);
             minimum[c] = Math.Max(minimum[c], min);
             preferred[c] = Math.Max(preferred[c], Math.Max(min, layout.MaxIntrinsicWidth));
         }
 
         float space = width - 1 - 2 * CellPadding * table.Columns;
-        float minTotal = minimum.Sum(), ideal = preferred.Sum();
-        float ratio = ideal > minTotal ? Math.Clamp((space - minTotal) / (ideal - minTotal), 0, 1) : 0;
-        var widths = new float[table.Columns];
-        for (int c = 0; c < widths.Length; c++)
-            widths[c] = minimum[c] + (preferred[c] - minimum[c]) * ratio;
+        float minTotal = minimum.Sum();
+        var widths = FitColumns(minimum, preferred, space);
 
         Rect? clip = null;
-        if (minTotal > space)
+        var pan = Pan(table.Start, x, y, width, minTotal - space + width);
+        if (pan != null)
         {
-            // 모든 열이 최소 폭이어도 넘칠 때만 선택한 열이 보이도록 표 전체를 이동한다.
             clip = new Rect(x, viewport.Top, width, viewport.Height);
-            int column = Editor.Row >= table.Start && Editor.Row < table.End ? Editor.Current.Cell!.Column : 0;
-            float center = 0.5f + CellPadding + widths[column] / 2;
-            for (int c = 0; c < column; c++) center += widths[c] + CellPadding * 2;
-            x -= Math.Clamp(center - width / 2, 0, minTotal - space);
+            if ((reveal || arrangedSize != viewport.Size) && Editor.Row >= table.Start && Editor.Row < table.End)
+            {
+                int column = Editor.Current.Cell!.Column;
+                float from = 0;
+                for (int c = 0; c < column; c++) from += widths[c] + CellPadding * 2;
+                pan.Reveal(from, from + widths[column] + 2 * CellPadding + 1);
+            }
+            x -= pan.Offset;
         }
 
         y += 0.5f;
@@ -85,6 +99,7 @@ public sealed partial class EditorSurface
             y += height;
         }
         y += 0.5f;
+        FinishPan(pan, ref y);
     }
 
     private void DrawCell(Row row)

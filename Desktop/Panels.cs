@@ -25,12 +25,14 @@ internal sealed partial class MainWindow
         var box = new Div { Id = panel!, Ref = RefFor(panel!), Key = panel!, Class = "popup" };
         var anchor = panel switch
         {
+            "PropertyMenu" => propertyAnchor,
             "Styles" => Find("ParagraphButton")!.GetBoundingClientRect(),
             "Table" => Find("TableButton")!.GetBoundingClientRect(),
             _ => Surface.GetCaretRect().Offset(Surface.Bounds.X, Surface.Bounds.Y)
         };
         var (w, h) = panel switch
         {
+            "PropertyMenu" => (205, 292),
             "Link" => (356, 270), "Table" => (336, 304), _ => (166, 362)
         };
         var size = Root!.ViewportSize;
@@ -75,6 +77,7 @@ internal sealed partial class MainWindow
                 box.Children.Add(ActionButton("Mermaid", Model.DiagramAction, () => { Dismiss(); ShowDiagram(); }));
                 break;
             case "Table": TableTools(box); break;
+            case "PropertyMenu": PropertyMenu(box); break;
         }
         return box;
     }

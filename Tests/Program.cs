@@ -16,6 +16,7 @@ if (args is ["--roundtrip", .. var options])
     return;
 }
 
+FrontmatterTests.Model();
 SourceEditing.Model();
 Diagrams.Model();
 FileSafety.Model();
@@ -95,6 +96,7 @@ RunDesktop((lifetime, window) =>
         Console.WriteLine($"{Checks.Count} checks passed");
         return;
     }
+    FrontmatterTests.Window(lifetime);
     Images.Window(lifetime);
     FileSafety.Window(lifetime);
     ImageResizing.Window(lifetime);

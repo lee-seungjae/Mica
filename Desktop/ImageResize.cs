@@ -29,7 +29,7 @@ public sealed partial class EditorSurface
         new(image.Right - radius, image.Bottom - radius, radius * 2, radius * 2);
 
     private bool OnGrip(Point point) =>
-        SelectedPicture() is { } selected && Grip(selected.Bounds, 8).Contains(point);
+        SelectedPicture() is { } selected && !selected.Row.Clipped(point) && Grip(selected.Bounds, 8).Contains(point);
 
     private void DrawResizeHandle()
     {
@@ -48,7 +48,7 @@ public sealed partial class EditorSurface
 
     private bool BeginResize(Point point)
     {
-        if (SelectedPicture() is not { } selected || !Grip(selected.Bounds, 8).Contains(point)) return false;
+        if (SelectedPicture() is not { } selected || selected.Row.Clipped(point) || !Grip(selected.Bounds, 8).Contains(point)) return false;
         var row = selected.Row;
         resize = new(row.Block, Editor.Start - row.Start, point, selected.Bounds.Width,
             selected.Slot.Ratio, (int)MathF.Floor(row.Block.Cell == null ? row.Width : row.CellImageLimit));

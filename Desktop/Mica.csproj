@@ -10,7 +10,7 @@
     <InternalsVisibleTo Include="Mica.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="../AwAUI-LICENSE.txt;../PngSharp-LICENSE.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../AwAUI-LICENSE.txt;../PngSharp-LICENSE.txt;../YamlDotNet-LICENSE.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Mermaid/Web/*.js;Mermaid/Web/*.html;Mermaid/Web/*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

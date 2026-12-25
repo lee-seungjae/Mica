@@ -344,10 +344,12 @@ public sealed partial class EditorSurface
         float width = Math.Max(40, Math.Min(MaxContentWidth, viewport.Width - 2 * PageMargin));
         float x = MathF.Round(viewport.Center.X - width / 2);
         float y = viewport.Top + Math.Max(PageMargin, searchInset + 15);
+        BeginTables();
         rows.Clear();
         quotes.Clear();
         markers.Clear();
         int pos = 0;
+        LayoutFront(x, width, ref y);
         if (Editor.SourceMode) LayoutSource(x, width, ref y);
         else for (int index = 0; index < Editor.Doc.Blocks.Count; index++)
         {

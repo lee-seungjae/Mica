@@ -40,6 +40,7 @@ internal sealed partial class MainWindow : WindowView
         Model.LinkRequested += ShowLinkEditor;
         Model.EditorChanged += () => { if (panel == "Link") Dismiss(); };
         Surface.DiagramRequested += ShowDiagram;
+        Surface.PropertyPressed += PropertyPressed;
         Model.ImageRequested += () => Model.EditImage(image =>
             Dialog<DocumentImage?>(new ImageDialog(image, Model.ImageDirectory, Model.Dialogs, Model.RemoteImages)));
         Model.Search.FocusEditor += Surface.Focus;
@@ -55,6 +56,7 @@ internal sealed partial class MainWindow : WindowView
         };
         Window.ClosingRequested += e =>
         {
+            if (!FinishProperty()) { e.Cancel = true; return; }
             if (discard || !Model.Dirty && !Model.Busy) return;
             e.Cancel = true;
             if (Model.Busy) return;
@@ -111,13 +113,19 @@ internal sealed partial class MainWindow : WindowView
 
     protected override Node Build()
     {
-        var body = new Div { Id = "Body", Class = "grow", Style = "position:relative;", Children = { Surface.View() } };
+        var body = new Div { Id = "Body", Class = "grow", Style = "position:relative;overflow:hidden;", Children = { Surface.View() } };
+        if (property != null) PropertyInput(body, property);
         if (Surface.ScrollMaximum > 0) body.Children.Add(ScrollBar());
         if (Model.Search.IsOpen) body.Children.Add(SearchBar());
         var root = new Div
         {
             Class = "root", OnKeyDownCapture = Shortcut,
             OnPointerMove = Observe,
+            OnPointerDownCapture = e =>
+            {
+                if (property != null && Find("PropertyInput")?.IsInclusiveAncestorOf(e.Target!) != true &&
+                    !FinishProperty()) Handled(e);
+            },
             OnPointerDown = e =>
             {
                 Observe(e);
@@ -140,6 +148,7 @@ internal sealed partial class MainWindow : WindowView
     private void Shortcut(KeyEvent e)
     {
         if (Model.Busy || Composing || Model.Editor.Composition != null) return;
+        if (PropertyKey(e)) return;
         if (toolDown && e.PhysicalKey == PhysicalKey.Escape)
         {
             cancelled = true;

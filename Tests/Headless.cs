@@ -174,19 +174,24 @@ internal static class Headless
             view.Pointer(RawPointerEventType.Down, point, modifiers);
         public void MouseUp(Point point, KeyModifiers modifiers = KeyModifiers.None) =>
             view.Pointer(RawPointerEventType.Up, point, modifiers);
-        private void Pointer(RawPointerEventType type, Point point, KeyModifiers modifiers)
+        public void RightClick(Point point)
+        {
+            view.Pointer(RawPointerEventType.Down, point, KeyModifiers.None, PointerButtons.Right);
+            view.Pointer(RawPointerEventType.Up, point, KeyModifiers.None, PointerButtons.Right);
+        }
+        private void Pointer(RawPointerEventType type, Point point, KeyModifiers modifiers, PointerButtons button = PointerButtons.Left)
         {
             if (type != RawPointerEventType.Move)
-                buttons = type == RawPointerEventType.Down ? PointerButtons.Left : PointerButtons.None;
+                buttons = type == RawPointerEventType.Down ? button : PointerButtons.None;
             view.Native.SendPointer(new(type, PointerType.Mouse, 1, point,
-                type == RawPointerEventType.Move ? PointerButtons.None : PointerButtons.Left,
+                type == RawPointerEventType.Move ? PointerButtons.None : button,
                 buttons, modifiers, time += TimeSpan.FromMilliseconds(40)));
             PumpUi();
         }
-        public void Wheel(Point point, float pixels)
+        public void Wheel(Point point, float pixels, float horizontal = 0, KeyModifiers modifiers = KeyModifiers.None)
         {
-            view.Native.SendPointer(RawPointerEvent.CreateWheel(point, 0, -pixels, WheelDeltaMode.Pixel, true,
-                default, default, default, default, time += TimeSpan.FromMilliseconds(40), PointerType.Mouse, 1));
+            view.Native.SendPointer(RawPointerEvent.CreateWheel(point, -horizontal, -pixels, WheelDeltaMode.Pixel, true,
+                default, default, default, modifiers, time += TimeSpan.FromMilliseconds(40), PointerType.Mouse, 1));
             PumpUi();
         }
     }
