@@ -57,7 +57,7 @@
     </Grid>
 
     <Border Grid.Row="1" Background="#F8FAF9" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1">
-      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,1.5*,17,*,*,*,*,*,*" MaxWidth="729" Margin="4,0"
+      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,*,17,*,*,*,*,*,*" MaxWidth="729" Margin="4,0"
             VerticalAlignment="Center" IsEnabled="{Binding !Busy}">
         <Button Grid.Column="0" Name="UndoButton" Classes="tool" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
                 AutomationProperties.Name="실행 취소" ToolTip.Tip="실행 취소   Ctrl+Z">
@@ -118,21 +118,10 @@
                 AutomationProperties.Name="링크 삽입 또는 편집" ToolTip.Tip="링크 삽입 또는 편집   Ctrl+K">
           <Path Classes="icon" StrokeLineCap="Round" Data="M9 15L15 9 M9 11L6.5 13.5A3.54 3.54 0 0 0 11.5 18.5L14 16 M10 8L12.5 5.5A3.54 3.54 0 0 1 17.5 10.5L15 13" />
         </Button>
-        <Grid Grid.Column="10" ColumnDefinitions="*,18">
-          <Button Name="ImageButton" Classes="tool" Command="{Binding ImageCommand}"
-                  AutomationProperties.Name="{Binding ImageAction}" ToolTip.Tip="{Binding ImageAction}">
-            <Path Classes="icon" Data="M5 4.5H19Q20.5 4.5 20.5 6V18Q20.5 19.5 19 19.5H5Q3.5 19.5 3.5 18V6Q3.5 4.5 5 4.5Z M4 17L9 12L12 15L16 10L20 14 M10 8.5A1.3 1.3 0 1 1 7.4 8.5A1.3 1.3 0 1 1 10 8.5" />
-          </Button>
-          <Button Grid.Column="1" Name="ImageOptions" Classes="tool" Padding="0"
-                  AutomationProperties.Name="이미지 삽입 방식" ToolTip.Tip="이미지 삽입 방식">
-            <Button.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedRight" VerticalOffset="5">
-                <MenuItem Header="글자처럼 이미지 삽입" Command="{Binding InsertInlineImage}" IsEnabled="{Binding CanInsertInlineImage}" />
-              </MenuFlyout>
-            </Button.Flyout>
-            <Path Classes="icon" Width="14" Data="M3 10L7 14L11 10" />
-          </Button>
-        </Grid>
+        <Button Grid.Column="10" Name="ImageButton" Classes="tool" Command="{Binding ImageCommand}"
+                AutomationProperties.Name="{Binding ImageAction}" ToolTip.Tip="{Binding ImageAction}">
+          <Path Classes="icon" Data="M5 4.5H19Q20.5 4.5 20.5 6V18Q20.5 19.5 19 19.5H5Q3.5 19.5 3.5 18V6Q3.5 4.5 5 4.5Z M4 17L9 12L12 15L16 10L20 14 M10 8.5A1.3 1.3 0 1 1 7.4 8.5A1.3 1.3 0 1 1 10 8.5" />
+        </Button>
         <Border Grid.Column="11" Classes="divider" />
         <ToggleButton Grid.Column="12" Name="BulletButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Bullet}" IsChecked="{Binding Bullet, Mode=OneWay}"

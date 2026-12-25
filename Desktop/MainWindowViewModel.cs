@@ -98,9 +98,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         else Run(async () => await InsertFiles(await Dialogs.PickImages(true)));
     }
 
-    public bool CanInsertInlineImage => Editor.Current.Kind is not (Kind.Code or Kind.Rule);
-    public void InsertInlineImage() => Run(async () => await InsertFiles(await Dialogs.PickImages(true), inline: true));
-
     internal void EditImage(Func<DocumentImage, Task<DocumentImage?>> dialog) => Run(async () =>
     {
         if (Editor.SelectedImage is { } image && await dialog(image) is { } result)
@@ -110,13 +107,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     internal void DropImages(IReadOnlyList<IStorageFile> files, int position) =>
         Run(() => InsertFiles(files, position));
 
-    private async Task InsertFiles(IReadOnlyList<IStorageFile> files, int? position = null, bool inline = false)
+    private async Task InsertFiles(IReadOnlyList<IStorageFile> files, int? position = null)
     {
         if (files.Count == 0) return;
         var images = new List<DocumentImage>();
         foreach (var image in files) images.Add(await ImageStore.Import(image));
         if (position.HasValue) Editor.Move(position.Value);
-        Editor.InsertImages(images, inline);
+        Editor.InsertImages(images);
     }
     internal void EditDiagram(Func<string, Task<string?>> dialog) => Run(async () =>
     {

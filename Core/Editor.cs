@@ -161,16 +161,10 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         }
     }
 
-    public void InsertImages(IReadOnlyList<DocumentImage> images, bool inline = false)
+    public void InsertImages(IReadOnlyList<DocumentImage> images)
     {
         if (images.Count == 0 || Composition != null) return;
-        if (inline && Doc.Blocks[Doc.Locate(Start).Index].Kind != Kind.Code)
-        {
-            var content = new Rich(new string('\uFFFC', images.Count),
-                [.. images.Select(image => new Ink(Mark.Plain, Image: image))]);
-            Paste(new Document([new Block(Kind.Body, content, "")], Doc.NewLine) { StartsInline = true, EndsInline = true });
-        }
-        else Paste(new Document([.. images.Select(image => new Block(Kind.Body, image.AsRich(), ParagraphGap))], Doc.NewLine));
+        Paste(new Document([.. images.Select(image => new Block(Kind.Body, image.AsRich(), ParagraphGap))], Doc.NewLine));
     }
 
     public void EditImage(DocumentImage image)

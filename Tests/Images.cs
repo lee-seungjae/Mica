@@ -156,12 +156,16 @@ static class Images
         Eq(Markdown.Write(hard.Doc), "앞  \n![하늘](assets/beach.png)  \n뒤", "이미지를 바꿔도 주변 줄 유지");
         var e = new Editor(Markdown.Read("앞뒤"));
         e.Move(1);
-        e.InsertImages([image, image], inline: true);
-        Eq(Markdown.Write(e.Doc), "앞" + badge + badge + "뒤", "문장에 두 장 연속 삽입");
-        Eq(e.Step(false, true), 2, "그림 사이로 단어 단위 이동");
+        e.InsertImages([image, image]);
+        Eq(Markdown.Write(e.Doc), $"앞\n\n{badge}\n\n{badge}\n\n뒤", "여러 그림도 한 장씩 별도 문단에 삽입");
         e.Undo();
         Eq(e.Doc.Text, "앞뒤", "여러 그림을 한 번에 삽입 취소");
-        e.InsertImages([image], inline: true);
+        e.InsertImages([image]);
+        e.Delete(true);
+        e.Move(e.Step(false));
+        e.Delete(true);
+        Eq(Markdown.Write(e.Doc), "앞" + badge + "뒤", "삽입 직후 Backspace, 왼쪽, Backspace로 문장에 합치기");
+        e.Move(e.Step(true));
         e.Enter();
         e.Move(1);
         e.Enter();
@@ -401,20 +405,27 @@ static class Images
         var editor = model.Editor;
         editor.Paste("`코드`앞뒤");
         editor.Move(3);
-        dialogs.Images = [small, small];
-        var options = window.ImageOptions;
-        Click(options.TranslatePoint(new Rect(options.Bounds.Size).Center, window)!.Value);
-        var menu = (MenuFlyout)options.Flyout!;
-        Eq(menu.IsOpen, true, "이미지 버튼 옆 삽입 방식 메뉴");
-        var item = menu.Items.OfType<MenuItem>().Single();
-        var popup = TopLevel.GetTopLevel(item)!;
-        var point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, popup)!.Value;
-        popup.MouseMove(point);
-        popup.MouseDown(point, MouseButton.Left);
-        popup.MouseUp(point, MouseButton.Left);
-        Wait();
-        Eq(editor.Doc.Text, "코드앞\uFFFC\uFFFC뒤", "메뉴로 코드 옆에 두 그림을 글자처럼 삽입");
+        void InsertAndJoin(params IStorageFile[] files)
+        {
+            dialogs.Images = files;
+            var button = window.ImageButton;
+            Click(button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value);
+            Eq(editor.Doc.Blocks.Count, files.Length + 2, "본문 중간에 그림마다 문단 하나씩 생성");
+            window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+            foreach (var _ in files)
+            {
+                window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+                window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+            }
+            Eq(editor.Doc.Blocks.Count, 1, "Backspace로 그림과 앞뒤 문단 합치기");
+        }
+        InsertAndJoin(small, small);
+        Eq(editor.Doc.Text, "코드앞\uFFFC\uFFFC뒤", "두 그림을 코드 옆에 나란히 배치");
+        Eq(editor.Caret, 3, "문단을 합친 뒤 첫 그림 앞에 캐럿");
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
         Eq(editor.Caret, 5, "마지막 이미지와 뒤 글자 사이에 캐럿");
+        Eq(editor.Step(false, true), 4, "그림 사이로 단어 단위 이동");
         using (window.CaptureRenderedFrame()) { }
         Pump(() => surface.GetTextBounds(3, 1).Width == 180 && surface.GetTextBounds(4, 1).Width == 180);
         var first = surface.GetTextBounds(3, 1);
@@ -450,9 +461,7 @@ static class Images
         Wait();
         Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "코드앞제주 바다제주 바다뒤", "혼합 선택의 평문 복사");
         editor.Move(4);
-        dialogs.Images = [large];
-        model.InsertInlineImage();
-        Wait();
+        InsertAndJoin(large);
         using (window.CaptureRenderedFrame()) { }
         Pump(() => surface.GetTextBounds(4, 1).Width > 400);
         var wide = surface.GetTextBounds(4, 1);
@@ -460,7 +469,7 @@ static class Images
         Eq(surface.GetTextBounds(5, 1).Top >= wide.Bottom, true, "이미지 높이를 반영해 다음 줄 배치");
         Click(InWindow(wide.Center));
         Eq((editor.Start, editor.End), (4, 5), "줄이 바뀌어도 이미지 클릭 위치 유지");
-        var folder = root.CreateSubdirectory("글자처럼");
+        var folder = root.CreateSubdirectory("배지");
         var save = new MemoryFile("배지.md", "", Path.Combine(folder.FullName, "배지.md"));
         dialogs.NextSave = save;
         model.Save();
