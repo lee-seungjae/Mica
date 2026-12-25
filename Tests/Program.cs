@@ -13,6 +13,12 @@ using Avalonia.Threading;
 using Mica;
 using static Checks;
 
+if (args is ["--roundtrip", .. var options])
+{
+    Environment.ExitCode = MarkdownProperties.Run(options);
+    return;
+}
+
 Checks.Run();
 Paragraphs.Run();
 NumberedLists.Run();
