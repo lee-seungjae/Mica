@@ -38,7 +38,6 @@ public sealed partial class EditorSurface
                 rows[i] = rows[i] with { CellHeight = height, StripeRow = r > 0 && r % 2 == 0 };
             y += height;
         }
-        y += 20;
     }
 
     private void DrawCell(Row row)

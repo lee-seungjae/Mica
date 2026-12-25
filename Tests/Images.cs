@@ -385,7 +385,7 @@ static class Images
             using (window.Capture()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 100);
             var large = surface.GetTextBounds(0, 1);
-            Eq(large.Width <= 710 && large.Height == Math.Ceiling(large.Width / 2), true, "본문 너비 안에서 비율 유지");
+            Eq(large.Width <= Math.Min(1012, surface.Bounds.Width - 64) && large.Height == Math.Ceiling(large.Width / 2), true, "본문 너비 안에서 비율 유지");
             var failed = new MemoryFile("실패.md", "기존 내용", Path.Combine(imagePath, "실패.md"));
             dialogs.NextSave = failed;
             model.Save();

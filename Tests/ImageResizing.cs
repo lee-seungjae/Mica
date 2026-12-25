@@ -167,7 +167,7 @@ static class ImageResizing
             window.MouseMove(point + new Point(140, 70));
             Draw();
             Eq(Box().Size, new Size(320, 160), "드래그 중 가로세로 비율");
-            Eq(Box(2).Y, nextY + 70, "뒤 문단 실시간 배치");
+            Eq(Math.Abs(Box(2).Y - nextY - 70) < 0.001, true, "뒤 문단 실시간 배치");
             Eq((model.Dirty, editor.CanUndo), (false, false), "미리보기 동안 문서 변경 없음");
             window.KeyDown(PhysicalKey.Escape, KeyModifiers.None);
             window.MouseUp(point);
@@ -201,18 +201,20 @@ static class ImageResizing
             Pump(() => Box().Size == new Size(320, 160));
             Drag(0, -500);
             Eq(model.Editor.SelectedImage?.Width, 16, "드래그 최소 너비");
-            Drag(0, 950);
-            Eq(model.Editor.SelectedImage?.Width, 710, "본문 가용 너비 제한");
+            window.Resize(1200);
+            Draw();
+            Drag(0, 1200);
+            Eq(model.Editor.SelectedImage?.Width, 1012, "본문 가용 너비 제한");
             window.Resize(560);
             Draw();
-            Eq(Box().Width < 560 && model.Editor.SelectedImage?.Width == 710, true, "좁은 창에서는 표시만 축소");
+            Eq(Box().Width < 560 && model.Editor.SelectedImage?.Width == 1012, true, "좁은 창에서는 표시만 축소");
             Drag(0, 100);
-            Eq(model.Editor.SelectedImage?.Width, 710, "이미 화면을 채운 그림을 더 늘려도 원래 너비 유지");
-            window.Resize(1040);
+            Eq(model.Editor.SelectedImage?.Width, 1012, "이미 화면을 채운 그림을 더 늘려도 원래 너비 유지");
+            window.Resize(1200);
             Draw();
-            Eq(Box().Width, 710d, "넓은 창에서 크기 복원");
+            Eq(Box().Width, 1012d, "넓은 창에서 크기 복원");
             var dialog = Dialog();
-            Eq(dialog.Input("ImageWidth").Value, "710", "대화상자에 지정 너비 표시");
+            Eq(dialog.Input("ImageWidth").Value, "1012", "대화상자에 지정 너비 표시");
             dialog.Fill("ImageWidth", "15");
             Click(dialog.Get("ApplyButton"));
             Eq(dialog.Window.IsVisible && dialog.Visible("WidthError"), true, "16 미만은 적용하지 않음");
@@ -228,6 +230,7 @@ static class ImageResizing
             Eq(Box().Width, 180d, "대화상자에서 원본 크기 복귀");
             Eq(Markdown.Write(model.Editor.Doc), src + "\n\n뒤 문단", "원본 크기는 일반 마크다운으로 저장");
 
+            window.Resize(774);
             Open("앞" + src + src + "뒤");
             Pump(() => Box(1).Width == 180 && Box(2).Width == 180);
             Drag(2, 80);

@@ -6,7 +6,7 @@ public sealed partial class EditorSurface
 {
     private static Color C(string hex) => Color.Parse("#" + hex);
     private static readonly Color InkColor = C("202D31"), Accent = C("127669"),
-        Border = C("E1E7E5"), Paper = C("FFFFFD"), MatchColor = C("FFE6A1");
+        Border = C("E1E7E5"), Paper = C("FFFFFF"), MatchColor = C("FFE6A1");
     private DrawingContext dc = null!;
     private void Fill(Rect rect, Color color) => dc.FillRect(rect, color);
     private void Circle(Point p, float radius, Color color) => dc.FillCircle(p, radius, color);
@@ -65,29 +65,28 @@ public sealed partial class EditorSurface
             {
                 foreach (var (start, end, panel) in quotes)
                 {
-                    float top = rows[start].Y - 10;
-                    float height = rows[end - 1].Bottom + 10 - top;
+                    float top = rows[start].OuterTop;
+                    float height = rows[end - 1].OuterBottom - top;
                     if (top + height < viewport.Top || top > viewport.Bottom) continue;
-                    Round(new(panel.X, top, panel.Width, height), 6, C("EFF7F4"));
-                    Round(new(panel.X, top, 3, height), 1.5f, Accent);
+                    Fill(new(panel.X, top, 4, height), RuleColor);
                 }
                 foreach (var (index, marker, x) in markers)
                 {
                     var y = rows[index].MarkerY;
                     if (y + 15 < viewport.Top || y - 15 > viewport.Bottom) continue;
                     if (marker.Done is bool done) CheckBox(new(x - 29, y - 9, 18, 18), done);
-                    else if (marker.Ordered) Label($"{marker.Number}{marker.Symbol}", x - 27, y, 15, Accent, true, rightLimit: x - 6);
-                    else Circle(new(x - 16, y), 3.5f, Accent);
+                    else if (marker.Ordered) Label($"{marker.Number}{marker.Symbol}", x - 18, y, 16, BodyInk, rightLimit: x - 6);
+                    else Circle(new(x - 15, y), 3, BodyInk);
                 }
                 for (int i = 0; i < rows.Count; i++)
-                    if (rows[i].Bottom + 16 > viewport.Top && rows[i].Y - 16 < viewport.Bottom) DrawRow(rows[i]);
+                    if (rows[i].OuterBottom > viewport.Top && rows[i].OuterTop < viewport.Bottom) DrawRow(rows[i]);
                 foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
                 svgWidths.Clear();
                 if (Editor.Current.Cell != null && IsFocused)
                     dc.StrokeRect(rows[Editor.Row].CellBox, Accent, new(1.5f));
                 DrawResizeHandle();
                 if (Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
-                    Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 15, 17, C("A1ABA8"));
+                    Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 12, 16, C("A1ABA8"));
                 if (IsFocused && !Editor.HasSelection)
                 {
                     var caret = GetCaretRect();
@@ -113,9 +112,15 @@ public sealed partial class EditorSurface
                 DrawCell(r);
                 break;
             case Kind.Code:
-                Round(new(x - 19, y - 10, r.Width + 38, r.Layout.Height + 20), 7, C("F5F4F0"));
+                Round(new(x - CodePadding, r.OuterTop, r.Width + 2 * CodePadding, r.OuterBottom - r.OuterTop), 6, MutedFill);
                 break;
-            case Kind.Rule: Line(x, y + 14, x + r.Width, y + 14, Border); break;
+            case Kind.H1:
+            case Kind.H2:
+                Fill(new(x, MathF.Round(r.OuterBottom - 1), r.Width, 1), HeadingRule);
+                break;
+            case Kind.Rule:
+                Fill(new(x, MathF.Round(r.Box.Center.Y), r.Width, 1), RuleColor);
+                break;
         }
         r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Point(x, y));
         if (Model.Search.Results is { } results)

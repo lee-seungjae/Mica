@@ -122,7 +122,7 @@ RunDesktop((lifetime, window) =>
     window.SetScale(1);
 
     // 드래그 중 포커스가 바뀌면 다른 앱이 마우스 버튼을 놓는 이벤트를 받을 수 있다.
-    var start = InEditor(new Point(50, workspace.GetTextBounds(0).Center.Y));
+    var start = InEditor(workspace.GetTextBounds(0).Center - new Point(12, 0));
     window.MouseDown(start);
     Eq(workspace.Element!.HasPointerCapture(1), true, "drag captures the pointer");
     window.Host.Root.FocusManager.ClearFocus();
@@ -512,10 +512,11 @@ RunDesktop((lifetime, window) =>
     WordEditing.Window(window, Open, Key, ctrl);
     Formatting.Window(window, Open, Key, ctrl);
     TypingHistory.Window(window, Open, Key, ctrl);
+    GitHubLayout.Document(window, Open);
     Open(ListSpacing.Sample);
     Element SpacingButton() => window.Get("ListSpacingButton");
     double ItemY(int i) => workspace.GetTextBounds(workspace.Editor.Doc.Start(i), 1).Y;
-    double Gap(int i) => ItemY(i) - ItemY(i - 1);
+    double Gap(int i) => Math.Round(ItemY(i) - ItemY(i - 1), 3);
     Eq(!SpacingButton().IsDisabled, false, "목록 밖에서 목록 간격 비활성화");
     workspace.Editor.Move(workspace.Editor.Doc.Start(1));
     Eq((!SpacingButton().IsDisabled, SpacingButton().HasClass("linked")), (true, true), "기존 문서의 넓은 목록 감지");
@@ -524,7 +525,7 @@ RunDesktop((lifetime, window) =>
     Eq((Gap(4), Gap(5), Gap(6), Gap(9)), (wide, wide, wide, tight), "목록 단위로 같은 간격 표시");
     ClickAt(Center(SpacingButton()));
     Eq((workspace.IsFocused, SpacingButton().HasClass("linked")), (true, false), "간격을 바꿔도 본문에 포커스 유지");
-    Eq((Gap(2), Gap(4), Gap(5), Gap(6)), (tight, tight, tight, wide), "바깥 목록만 좁아짐");
+    Eq((Gap(2), Gap(4), Gap(5), Gap(6)), (tight, tight + 4, tight, wide), "바깥 목록만 좁아지고 형제 사이는 4px 추가");
     Key(PhysicalKey.KeyZ, ctrl);
     Eq((Gap(2), SpacingButton().HasClass("linked")), (wide, true), "키보드 실행 취소로 배치와 버튼 동시 복원");
     ClickAt(InEditor(workspace.GetTextBounds(workspace.Editor.Doc.Start(3), 1).Center));

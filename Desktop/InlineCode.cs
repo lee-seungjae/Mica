@@ -16,18 +16,19 @@ public sealed partial class EditorSurface
     }
 
     // 여백은 줄바꿈에 포함하지만 문서와 입력기에서 쓰는 위치는 원래 UTF-16 기준으로 유지한다.
-    private sealed class InlineCode(float em, float cell)
+    private sealed class InlineCode(float em, float cell, bool heading)
     {
         public const float Scale = 0.85f;
         public static readonly string[] Font = ["SF Mono", "Menlo", "Consolas", "Liberation Mono", "DejaVu Sans Mono", .. Fonts];
-        public static readonly Color Foreground = C("1F2328"), Background = C("F0F1F2");
+        public static readonly Color Background = C("F0F1F2");
         private readonly List<int> edges = [], spaces = [];
 
         public void AddSpace(int offset, ParagraphBuilder builder)
         {
             edges.Add(offset);
             spaces.Add(builder.Length);
-            builder.PushStyle(new TextStyle { FontFamilies = Font, FontSize = em * 0.4f / cell });
+            builder.PushStyle(new TextStyle { FontFamilies = Font, FontSize = em * (heading ? 0.2f : 0.4f) / cell,
+                LineHeight = LineHeight.Multiple(1.5f) });
             builder.AddText("\u00a0");
             builder.Pop();
         }
@@ -58,8 +59,8 @@ public sealed partial class EditorSurface
                 {
                     // 기준선은 문단 시작점부터의 거리다. 한 줄에 여러 영역이 있어도 같은 기준선을 쓴다.
                     while (line < last && layout.GetLine(line + 1).Top <= box.Y) line++;
-                    float top = layout.GetLine(line).Baseline - 1.1f * em;
-                    var rect = new Rect(box.X + origin.X, top + origin.Y, box.Width, em * 1.5f);
+                    float top = layout.GetLine(line).Baseline - (heading ? 0.9f : 1.1f) * em;
+                    var rect = new Rect(box.X + origin.X, top + origin.Y, box.Width, em * (heading ? 1.1f : 1.5f));
                     float left = line == first ? 6 : 0, right = line == last ? 6 : 0;
                     context.FillRoundRect(new(rect, left, right, right, left), Background);
                 }

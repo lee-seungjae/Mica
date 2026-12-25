@@ -5,10 +5,13 @@ namespace Mica;
 public sealed partial class EditorSurface
 {
     internal static readonly string[] Fonts =
-        ["Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Segoe UI", "DejaVu Sans"];
-    private static readonly string[] Mono = ["Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", .. Fonts];
+        ["Mona Sans VF", "Segoe UI", "Noto Sans", "Helvetica", "Arial", "Malgun Gothic",
+         "Apple SD Gothic Neo", "Noto Sans CJK KR", "DejaVu Sans"];
+    private const float PageMargin = 32, MaxContentWidth = 1012, CodePadding = 16;
+    private static readonly Color LinkInk = C("0969DA"), MutedInk = C("59636E"), RuleColor = C("D1D9E0"),
+        HeadingRule = C("DFE4E9"), MutedFill = C("F6F8FA");
     private TextEngine Engine => Element!.Root!.TextEngine!;
-    private static readonly Color BodyInk = C("354244"), CodeInk = C("975336"), DoneInk = C("86918E");
+    private static readonly Color BodyInk = C("1F2328"), CodeInk = C("975336");
 
     // 자동 줄바꿈 경계에서는 문서의 한 위치가 화면의 두 지점에 대응한다.
     // 캐럿을 어느 쪽에 표시할지는 문서와 실행 취소 기록에 저장하지 않는다.
@@ -56,7 +59,11 @@ public sealed partial class EditorSurface
         public float Height => Figure == null ? Layout.Height :
             Figure.Error != null ? Layout.Height + 50 : Figure.Ratio > 0 ? MathF.Ceiling(Width * Figure.Ratio) : 62;
         public float Bottom => CellHeight == 0 ? Y + Height : CellBox.Bottom;
-        public float MarkerY => Entry.Images.Length == 0 ? Y + 15 : Y + Layout.GetLine(0).Baseline - 6;
+        public float MarkerY => Entry.Images.Length == 0 ? Y + Layout.GetLine(0).Height / 2 : Y + Layout.GetLine(0).Baseline - 6;
+        public float PanelInset => Block.Kind == Kind.Code && Figure == null ? CodePadding : 0;
+        public float RuleInset => Block.Kind is Kind.H1 or Kind.H2 ? SizeFor(Block) * 0.3f + 1 : 0;
+        public float OuterTop => CellHeight == 0 ? Y - PanelInset : CellBox.Top;
+        public float OuterBottom => Bottom + PanelInset + RuleInset;
         public Rect Box => new(X, Y, Width, Height);
         public int LineAt(int offset, bool trailing) => Figure != null ? 0 :
             LineIndex(Layout, Display(Math.Clamp(offset - Start, 0, Block.Length)), trailing);
@@ -152,13 +159,13 @@ public sealed partial class EditorSurface
             {
                 if (step.IsStart)
                     quotes.Add((index, Editor.Doc.ContainerEnd(index, d), new Rect(x, 0, Math.Max(40, end - x), 0)));
-                x += 19;
-                end -= 19;
+                x += 20;
+                end -= 16;
             }
             if (step.Kind == ContainerKind.Item)
             {
                 var marker = block.Markers[item++];
-                x += marker.Ordered ? Math.Max(31, marker.Number.ToString().Length * 10 + 16) : 31;
+                x += marker.Ordered ? Math.Max(32, marker.Number.ToString().Length * 10 + 16) : 32;
                 if (step.IsStart) markers.Add((index, marker, x));
             }
         }
@@ -185,9 +192,9 @@ public sealed partial class EditorSurface
     private static bool IsHeading(Block b) => b.Kind is >= Kind.H1 and <= Kind.H6;
     private static float SizeFor(Block b) => b.Kind switch
     {
-        Kind.H1 => 34, Kind.H2 => 23, Kind.H3 => 20,
-        Kind.H4 => 18, Kind.H5 => 16, Kind.H6 => 15,
-        _ => b.Kind == Kind.Code ? 15 : 17
+        Kind.H1 => 32, Kind.H2 => 24, Kind.H3 => 20,
+        Kind.H5 => 14, Kind.H6 or Kind.Code => 13.6f,
+        _ => 16
     };
 
     private TextStyle StyleFor(Block b, Ink ink)
@@ -196,12 +203,12 @@ public sealed partial class EditorSurface
         float size = SizeFor(b);
         return new TextStyle
         {
-            FontFamilies = inline ? InlineCode.Font : b.Kind == Kind.Code ? Mono : Fonts,
-            FontSize = inline ? size * InlineCode.Scale * 0.52f / CellWidth : size,
+            FontFamilies = inline || b.Kind == Kind.Code ? InlineCode.Font : Fonts,
+            FontSize = inline && !IsHeading(b) ? size * InlineCode.Scale : size,
+            LineHeight = inline ? LineHeight.Multiple(IsHeading(b) ? 1.25f : 1.5f) : null,
             FontStyle = ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
-            FontWeight = IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal,
-            Color = ink.Link != null ? Accent : b.Done ? DoneInk : inline ? InlineCode.Foreground :
-                b.Kind == Kind.Quote ? Accent : b.Kind == Kind.Code ? CodeInk : IsHeading(b) ? InkColor : BodyInk,
+            FontWeight = IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.SemiBold : FontWeight.Normal,
+            Color = ink.Link != null ? LinkInk : b.Done || b.Quoted || b.Kind == Kind.H6 ? MutedInk : BodyInk,
             Decoration = b.Done || ink.Has(Mark.Strike) ? TextDecorationLine.LineThrough :
                 ink.Link != null ? TextDecorationLine.Underline : TextDecorationLine.None
         };
@@ -216,7 +223,7 @@ public sealed partial class EditorSurface
         {
             TextStyle = style,
             TextAlign = alignment,
-            LineHeight = LineHeight.Pixels(style.FontSize * (IsHeading(block) ? 1.4f : 1.72f)),
+            LineHeight = LineHeight.Pixels(style.FontSize * (IsHeading(block) ? 1.25f : block.Kind == Kind.Code ? 1.45f : 1.5f)),
             WhiteSpace = WhiteSpace.BreakSpaces,
             OverflowWrap = OverflowWrap.BreakWord
         });
@@ -233,7 +240,7 @@ public sealed partial class EditorSurface
             bool inline = ink.Has(Mark.Code);
             if (inline && (start == 0 || !block.Content.Styles[start - 1].Has(Mark.Code)))
             {
-                code ??= new(style.FontSize * InlineCode.Scale, CellWidth);
+                code ??= new(StyleFor(block, ink).FontSize, CellWidth, IsHeading(block));
                 code.AddSpace(start, builder);
             }
             if (ink.Image is { } image)
@@ -267,6 +274,16 @@ public sealed partial class EditorSurface
         arranged = null;
     }
 
+    // GitHub의 인접 블록 바깥 여백은 한 번만 적용한다. 촘촘한 목록에서는 형제 사이에만 0.25em을 둔다.
+    private float GapBefore(int index, Block block)
+    {
+        if (index == 0) return 0;
+        if (Editor.ListGapBefore(index) == ListGap.Tight)
+            return block.Path.FirstOrDefault(step => step.IsStart).Kind == ContainerKind.Item ? 4 : 0;
+        if (block.Kind == Kind.Rule || rows[^1].Block.Kind == Kind.Rule) return 12;
+        return IsHeading(block) && !block.Path.Any(step => step.IsStart) ? 24 : 16;
+    }
+
     // 다음 화면을 그리기 전에도 IME와 키보드 입력 처리에 최신 줄 배치가 필요하다.
     private void EnsureRows()
     {
@@ -274,9 +291,9 @@ public sealed partial class EditorSurface
         if (ReferenceEquals(arranged, Editor.Doc) && arrangedSize == size && !reveal) return;
         if (cache.Count > Editor.Doc.Blocks.Count * 2 + 30) ClearLayoutCache();
         viewport = new Rect(default, size);
-        float width = Math.Max(40, Math.Min(710, viewport.Width - 88));
+        float width = Math.Max(40, Math.Min(MaxContentWidth, viewport.Width - 2 * PageMargin));
         float x = MathF.Round(viewport.Center.X - width / 2);
-        float y = viewport.Top + Math.Max(39, searchInset + 15);
+        float y = viewport.Top + Math.Max(PageMargin, searchInset + 15);
         rows.Clear();
         quotes.Clear();
         markers.Clear();
@@ -285,8 +302,7 @@ public sealed partial class EditorSurface
         {
             var block = Editor.Doc.Blocks[index];
             var (left, available) = ContainerBounds(index, x, width);
-            if (Editor.ListGapBefore(index) == ListGap.Loose) y += 16;
-            if (block.Path.Any(s => s is { Kind: ContainerKind.Quote, IsStart: true })) y += 14;
+            y += GapBefore(index, block);
             if (block.Cell != null)
             {
                 var table = TableRange.At(Editor.Doc, index);
@@ -297,17 +313,11 @@ public sealed partial class EditorSurface
             bool panel = block.Kind == Kind.Code;
             var figure = SlotFor(block);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
-            float indent = panel && figure == null ? 19 : 0;
+            float indent = panel && figure == null ? CodePadding : 0;
             float w = Math.Max(40, available - indent * 2);
             var layout = Layout(block, figure == null ? w : Math.Max(20, w - 24));
-            if (panel) y += 14;
-            if (IsHeading(block) && pos > 0) y += 20;
-            rows.Add(new(block, layout, pos, left + indent, y, w, figure));
-            // 목록 안에서는 다음 블록 앞에 목록 간격만 둔다. 목록을 벗어날 때는 원래 문단 여백을 쓴다.
-            bool listBoundary = block.Leaf == Kind.Body && block.Path is [.., { Kind: ContainerKind.Item }] &&
-                index + 1 < Editor.Doc.Blocks.Count && Editor.ListGapBefore(index + 1) != ListGap.None;
-            float margin = listBoundary ? 0 : panel || block.Quoted ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10;
-            y += MathF.Ceiling(rows[^1].Height) + margin;
+            rows.Add(new(block, layout, pos, left + indent, y + indent, w, figure));
+            y = rows[^1].OuterBottom;
             pos += block.Length + 1;
         }
         float maximum = Math.Max(0, y + 80 - viewport.Bottom);
@@ -354,6 +364,14 @@ public sealed partial class EditorSurface
     {
         EnsureRows();
         return rows[Editor.Row].Caret(Editor.Caret, upstream);
+    }
+
+    internal Rect GetBlockBounds(int index)
+    {
+        EnsureRows();
+        var row = rows[index];
+        if (row.Block.Cell != null) return row.CellBox;
+        return new(row.X - row.PanelInset, row.OuterTop, row.Width + 2 * row.PanelInset, row.OuterBottom - row.OuterTop);
     }
 
     internal Rect GetTextBounds(int start, int length = 0)
