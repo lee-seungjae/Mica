@@ -55,6 +55,14 @@ static class Links
         var codeLink = Markdown.Read(Markdown.Write(code.Doc));
         Eq(codeLink.Text, "a[0]", "인라인 코드 안의 대괄호는 링크를 닫지 않음");
         Eq(codeLink.Blocks[0].Content.Styles[^1], new Ink(Mark.Code, Address), "인라인 코드와 링크 동시 복원");
+        var pasted = Type("!");
+        pasted.Paste($"[링크\\]]({Address})");
+        string markdown = Markdown.Write(pasted.Doc);
+        Eq(markdown, $"\\![링크\\]]({Address})", "느낌표 뒤에 붙여넣은 링크와 닫는 대괄호 보호");
+        var restored = Markdown.Read(markdown).Blocks.Single();
+        Eq(restored.Text, "!링크]", "링크가 이미지로 바뀌거나 주소가 노출되지 않음");
+        Eq(restored.Content.Styles.Select(s => s.Link).SequenceEqual([null, Address, Address, Address]),
+            true, "닫는 대괄호까지 원래 링크 유지");
         var split = new Editor(Markdown.Read($"[가나]({Address})"));
         split.Move(1);
         split.Insert("x");

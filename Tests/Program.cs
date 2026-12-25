@@ -459,14 +459,14 @@ foreach (var (source, at, fragment, expected) in new[]
         pasted.Blocks.Select(b => (b.Kind, b.Language))), true, "저장 전후에 블록 종류와 언어 유지");
 }
 
-foreach (string prefix in new[] { "## ", "- ", "4) ", "- [x] ", "> " })
+foreach (string prefix in new[] { "", "## ", "- ", "4) ", "- [x] ", "> " })
 {
     var spacedFile = new MemoryFile("spaces.md", prefix + "한글");
     files.NextOpen = spacedFile;
     Key(PhysicalKey.O, ctrl);
     Text("  ");
     Key(PhysicalKey.S, ctrl);
-    string saved = prefix + "&nbsp;&nbsp;한글";
+    string saved = prefix + "&nbsp; 한글";
     Eq(Encoding.UTF8.GetString(spacedFile.ReadAllBytes()), saved, $"{prefix} 선두 공백 저장");
     Key(PhysicalKey.O, ctrl);
     Key(PhysicalKey.A, ctrl);

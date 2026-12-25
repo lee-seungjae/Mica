@@ -11,23 +11,23 @@ public static partial class Markdown
     private static readonly Regex Prefix = new(
         @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|" + ListMarker + ")");
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
-    private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$");
+    // 백틱 펜스의 정보 문자열에는 백틱이 올 수 없다. 한 줄에서 닫힌 인라인 코드와 구별한다.
+    private static readonly Regex Fence = new(@"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$");
+    private static readonly Regex ClosingHashes = new(@"(?<![^ \t])#+[ \t]*$");
     private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
+    private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
     private static readonly Regex ImageSyntax = new(
         """\G!\[(?<alt>(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\([ \t]*""" +
         """(?:<(?<path>[^<>]*)>|(?<path>(?:\\.|[^\s()\\]|\([^()]*\))+)|(?=\)))""" +
         """(?<title>[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?[ \t]*\)""");
     private static readonly Regex LinkDestination = new(
         @"\G\((?:<(?<url>[^<>\n]+)>|(?<url>(?:[^()\n]|\([^()\n]*\))+))\)");
-    private const string Escapable = @"\`*_~[]#>-+.!()|<&";
+    private const string Escapable = @"\`*_~[]#>-+.!()|<&:=";
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
     private const string SpaceEntity = "&nbsp;";
-
-    private static bool UsesLeadingSpaceEntities(Kind kind) =>
-        kind is >= Kind.H1 and <= Kind.H6 or Kind.Bullet or Kind.Number or Kind.Task or Kind.Quote;
 
     private static int Columns(ReadOnlySpan<char> spaces, int column = 0)
     {
@@ -126,23 +126,11 @@ public static partial class Markdown
                     g["quote"].Success ? Kind.Quote : g["task"].Success ? Kind.Task :
                     g["bullet"].Success ? Kind.Bullet : g["number"].Success ? Kind.Number : Kind.Body;
                 string text = raw[m.Length..];
-                if (kind is >= Kind.H1 and <= Kind.H6) text = Regex.Replace(text, @"[ \t]+#+[ \t]*$", "");
+                if (kind is >= Kind.H1 and <= Kind.H6 && ClosingHashes.Match(text) is { Success: true } hashes)
+                    text = text[..hashes.Index].TrimEnd(' ', '\t');
                 var map = ImmutableArray.CreateBuilder<SourceLine>();
                 var visible = new StringBuilder();
                 var ink = ImmutableArray.CreateBuilder<Ink>();
-                // 블록 기호 바로 뒤의 연속된 엔티티만 일반 공백으로 되돌린다.
-                // 본문 중간과 인라인 코드의 엔티티는 기존 인라인 해석에 맡긴다.
-                if (UsesLeadingSpaceEntities(kind))
-                {
-                    int offset = 0;
-                    while (text.AsSpan(offset).StartsWith(SpaceEntity))
-                    {
-                        visible.Append(' ');
-                        ink.Add(default);
-                        offset += SpaceEntity.Length;
-                    }
-                    text = text[offset..];
-                }
                 while (true)
                 {
                     bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1), column) &&
@@ -159,7 +147,7 @@ public static partial class Markdown
                             hard = true;
                         }
                     }
-                    var content = kind == Kind.Body && part.Trim() == SpaceEntity && !more && map.Count == 0
+                    var content = kind == Kind.Body && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
                         ? Rich.Plain("") : Parse(part);
                     // <br> 바로 뒤의 개행은 줄바꿈으로 중복해서 세지 않는다.
                     if (more && content.Text.EndsWith('\n'))
@@ -211,7 +199,7 @@ public static partial class Markdown
         }
         if (kind != Kind.Body || Prefix.IsMatch(next) || Fence.IsMatch(next) || Rule.IsMatch(next)) return false;
         // 주변 문단을 편집해도 파이프로 시작하는 줄과 들여쓴 코드가 문단에 합쳐지지 않도록 한다.
-        return !current.TrimStart().StartsWith('|') && !next.TrimStart().StartsWith('|') &&
+        return !current.TrimStart(' ', '\t').StartsWith('|') && !next.TrimStart(' ', '\t').StartsWith('|') &&
             !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
     }
 
@@ -224,13 +212,31 @@ public static partial class Markdown
         return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) || char.IsSymbol(text, outside);
     }
 
-    // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
     public static Rich Parse(string text, Ink parent = default, int depth = 0)
+    {
+        // 서식이나 링크가 공백 사이에서 열리고 닫힐 수 있으므로 표시할 글자를 모두 읽고 판단한다.
+        // 원문에 직접 들어 있던 줄 바꿈 방지 공백과 코드 안의 글자는 변환 대상에서 뺀다.
+        List<int>? entities = text.Contains(SpaceEntity, StringComparison.Ordinal) ? [] : null;
+        var result = ParseInline(text, parent, depth, entities, 0);
+        if (entities is not { Count: > 0 }) return result;
+        var chars = result.Text.ToCharArray();
+        foreach (int i in entities)
+        {
+            // 앞에서 복원한 공백도 이웃이므로 예전 파일의 연속된 선두 엔티티까지 복원된다.
+            if (i == 0 || chars[i - 1] is ' ' or '\n' || i + 1 == chars.Length || chars[i + 1] is ' ' or '\n')
+                chars[i] = ' ';
+        }
+        return result with { Text = new string(chars) };
+    }
+
+    // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
+    private static Rich ParseInline(string text, Ink parent, int depth, List<int>? entities, int offset)
     {
         if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
         var value = new StringBuilder();
         var styles = ImmutableArray.CreateBuilder<Ink>();
         void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
+        void Nested(string body, Ink ink) => Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length));
         for (int i = 0; i < text.Length;)
         {
             char c = text[i];
@@ -250,13 +256,14 @@ public static partial class Markdown
                 if (end >= start)
                 {
                     var mark = name switch { "strong" => Mark.Bold, "em" => Mark.Italic, _ => Mark.Strike };
-                    Add(Parse(text[start..end], parent.Set(mark, true), depth + 1));
+                    Nested(text[start..end], parent.Set(mark, true));
                     i = end + close.Length;
                     continue;
                 }
             }
             else if (c == '&' && text.AsSpan(i).StartsWith(SpaceEntity))
             {
+                entities?.Add(offset + value.Length);
                 c = '\u00a0';
                 i += SpaceEntity.Length - 1;
             }
@@ -280,7 +287,7 @@ public static partial class Markdown
                 int end = FindClose(text, i + 1, "]");
                 if (end > i + 1 && LinkDestination.Match(text, end + 1) is { Success: true } link)
                 {
-                    Add(Parse(text[(i + 1)..end], parent with { Link = link.Groups["url"].Value }, depth + 1));
+                    Nested(text[(i + 1)..end], parent with { Link = link.Groups["url"].Value });
                     i = end + 1 + link.Length;
                     continue;
                 }
@@ -312,7 +319,7 @@ public static partial class Markdown
                     string body = text[start..end];
                     if (flag == Mark.Code && body.StartsWith(' ') && body.EndsWith(' ') && body.Trim().Length > 0)
                         body = body[1..^1];
-                    Add(Parse(body, parent.Set(flag, true), depth + 1));
+                    Nested(body, parent.Set(flag, true));
                     i = end + width;
                     found = true;
                     break;
@@ -410,8 +417,13 @@ public static partial class Markdown
             else
             {
                 path.Visit(block);
-                if (i + 1 < doc.Blocks.Count && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
-                    output.Append(SpaceEntity);
+                if (block.Kind == Kind.Body && string.IsNullOrEmpty(block.Source) &&
+                    block.Text.AsSpan().Trim(' ').IsEmpty &&
+                    block.Content.Styles.All(s => s.Link == null && !s.Has(Mark.Code | Mark.Strike)))
+                {
+                    // 공백만 입력한 일반 문단도 가운데에서는 한 줄을 차지한다.
+                    if (i + 1 < doc.Blocks.Count) output.Append(SpaceEntity);
+                }
                 else
                     output.Append(Serialize(block, doc.NewLine));
             }
@@ -537,22 +549,21 @@ public static partial class Markdown
             int end = value.Text.IndexOf('\n', start);
             if (end < 0) end = value.Length;
             string part = Inline(value.Slice(start, end - start));
-            if ((kind == Kind.Body || start > 0) && (Prefix.IsMatch(part) || Rule.IsMatch(part)))
+            // 사용자가 쓴 마지막 # 묶음을 제목의 닫는 기호로 읽지 않도록 한다.
+            if (kind is >= Kind.H1 and <= Kind.H6 && end == value.Length &&
+                ClosingHashes.Match(part) is { Success: true } hashes)
+                part = part.Insert(hashes.Index, "\\");
+            // 강제 줄바꿈 뒤의 본문이나 목록·인용 안의 글자가 새 블록으로 해석되지 않게 한다.
+            if (kind is not (>= Kind.H1 and <= Kind.H6) && (Prefix.IsMatch(part) || Rule.IsMatch(part)))
             {
                 int at = Regex.Match(part, @"^ *(?:\d+)?").Length;
                 part = part.Insert(at, "\\");
             }
-            // 인라인 이스케이프를 마친 뒤에 변환해야 직접 입력한 &nbsp;와 구분된다.
-            int offset = 0;
-            if (start == 0 && UsesLeadingSpaceEntities(kind))
-            {
-                while (offset < part.Length && part[offset] == ' ')
-                {
-                    output.Append(SpaceEntity);
-                    offset++;
-                }
-            }
-            output.Append(part.AsSpan(offset));
+            // 앞줄을 제목이나 표 머리글로 바꾸는 밑줄도 보호한다. 앞줄이 보존한 원문일 수 있다.
+            bool continuationLine = start > 0 || output.Length > 0 && output[^1] is '\n' or '\r';
+            if ((kind == Kind.Body && part.StartsWith('|')) || (continuationLine && Underline.IsMatch(part)))
+                output.Append('\\');
+            output.Append(part);
             if (end == value.Length) break;
             int next = end + 1;
             while (next < value.Length && value.Text[next] == '\n') next++;
@@ -568,22 +579,44 @@ public static partial class Markdown
 
     private static int LongestTick(string s) => Regex.Matches(s, @"`+").Select(m => m.Length).DefaultIfEmpty().Max();
 
-    // 서식의 시작과 끝에 있는 공백은 서식 기호 바깥에 둔다.
-    // 그래야 굵은 글자 뒤에 공백을 입력해도 다시 열었을 때 별표가 드러나지 않는다.
+    // 굵게와 기울임의 가장자리 공백만 기호 바깥에 둔다. 취소선과 코드의 범위는 유지한다.
     private static Rich TrimMarkEdges(Rich rich)
     {
+        if (!rich.Text.Contains(' ')) return rich;
         var styles = rich.Styles.ToBuilder();
         for (int i = 0; i < rich.Length; i++)
         {
-            if (!char.IsWhiteSpace(rich.Text[i])) continue;
+            if (rich.Text[i] != ' ') continue;
             int start = i;
-            while (i + 1 < rich.Length && char.IsWhiteSpace(rich.Text[i + 1])) i++;
+            while (i + 1 < rich.Length && rich.Text[i + 1] == ' ') i++;
             var shared = start == 0 || i + 1 == rich.Length ? Mark.Plain :
                 styles[start - 1].Marks & styles[i + 1].Marks;
             for (int j = start; j <= i; j++)
-                styles[j] = styles[j] with { Marks = styles[j].Marks & (shared | Mark.Code) };
+                if (!styles[j].Has(Mark.Code))
+                    styles[j] = styles[j] with { Marks = styles[j].Marks & (shared | Mark.Strike) };
         }
         return rich with { Styles = styles.ToImmutable() };
+    }
+
+    // 서식 경계를 넘어 연속된 공백을 센다. 줄 앞은 엔티티로 시작하고 줄 끝은 엔티티로 끝낸다.
+    private static bool[]? SpaceEntities(Rich rich)
+    {
+        bool[]? positions = null;
+        bool Space(int i) => rich.Text[i] == ' ' && !rich.Styles[i].Has(Mark.Code);
+        for (int i = 0; i < rich.Length; i++)
+        {
+            if (!Space(i)) continue;
+            int start = i;
+            while (i + 1 < rich.Length && Space(i + 1)) i++;
+            int first = start + 1;
+            if (start == 0) first = 0;
+            else if (i == rich.Length - 1) first = start + (i - start) % 2;
+            if (first > i) continue;
+            positions ??= new bool[rich.Length];
+            for (int j = first; j <= i; j += 2) positions[j] = true;
+            if (i == rich.Length - 1) positions[i] = true;
+        }
+        return positions;
     }
 
     // 서식이 교차하면 같은 서식도 여러 쌍으로 나뉜다. 각 쌍의 실제 이웃을 보고
@@ -620,6 +653,7 @@ public static partial class Markdown
     // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
     private static string Inline(Rich rich, bool cell = false)
     {
+        var spaces = cell ? null : SpaceEntities(rich);
         var output = new StringBuilder();
         var parts = new List<string>();
         var openings = new Stack<int>();
@@ -676,6 +710,11 @@ public static partial class Markdown
                 for (int i = 0; i < s.Length; i++)
                 {
                     char c = s[i];
+                    if (spaces?[a + i] == true)
+                    {
+                        output.Append(SpaceEntity);
+                        continue;
+                    }
                     // 식별자 안의 밑줄 묶음은 서식을 열거나 닫을 수 없으므로 원문 그대로 쓴다.
                     if (c == '_' && !UnderscoreBoundary(s, i - 1))
                     {

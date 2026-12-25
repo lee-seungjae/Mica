@@ -114,17 +114,66 @@ static class Paragraphs
         quote.Enter(lineBreak: true);
         quote.Insert("계속");
         RoundTrip(quote, "> 인용  \n> 계속", "quote continuation");
+        foreach (string prefix in new[] { "> ", "- " })
+        {
+            var item = Type(prefix + "앞");
+            item.Enter(lineBreak: true);
+            item.Insert("|---|", false);
+            string indent = prefix == "> " ? "> " : "  ";
+            RoundTrip(item, prefix + "앞  \n" + indent + "\\|---|", "인용과 목록 안의 줄바꿈이 표로 바뀌지 않음");
+        }
         var heading = Type("# 제목");
         heading.Enter(lineBreak: true);
         heading.Insert("계속");
         RoundTrip(heading, "# 제목<br>계속", "single-line heading");
+        foreach (var (first, second, expected) in new[]
+        {
+            ("-", "다음", "\\-  \n다음"),
+            ("|", "다음", "\\|  \n다음"),
+            ("앞", "| 뒤", "앞  \n\\| 뒤"),
+            ("앞", "-|", "앞  \n\\-|"),
+            ("앞", ":---:", "앞  \n\\:---:"),
+            ("앞", "--", "앞  \n\\--"),
+            ("앞", "===", "앞  \n\\==="),
+            ("    첫째", "다음", "&nbsp; &nbsp; 첫째  \n다음"),
+            ("앞", "    다음", "앞<br>&nbsp; &nbsp; 다음"),
+            ("앞  ", " 다음", "앞 &nbsp;<br>&nbsp;다음"),
+            ("앞", "# 제목", "앞  \n\\# 제목")
+        })
+        {
+            var line = Type(first);
+            line.Enter(lineBreak: true);
+            line.Insert(second, false);
+            RoundTrip(line, expected, "강제 줄바꿈 앞뒤의 글자가 블록 기호로 바뀌지 않음");
+            Eq(Markdown.Read(expected).Blocks.Single().Kind, Kind.Body, "강제 줄바꿈 뒤에도 본문 유지");
+        }
+        RoundTrip(Type("# 제목 #"), @"# 제목 \#", "제목 끝에 직접 입력한 번호 기호");
+        RoundTrip(Type("###### #"), @"###### \#", "번호 기호 하나뿐인 제목");
+        RoundTrip(Type("## 글 ###"), @"## 글 \###", "여러 번호 기호로 끝나는 제목");
+        RoundTrip(Type("### C#"), "### C#", "단어 끝의 번호 기호에는 이스케이프 불필요");
+        Eq(Markdown.Read("# 제목 ##  ").Text, "제목", "기존 제목의 닫는 기호 해석");
+        Eq(Markdown.Read("# ###").Text, "", "닫는 기호만 있는 기존 제목");
+
+        var ticks = Type("``");
+        ticks.Enter();
+        ticks.Insert("다음 문단");
+        ticks.Select(0, 2);
+        ticks.Toggle(Mark.Code);
+        RoundTrip(ticks, "``` `` ```\n\n다음 문단", "문단 첫머리의 긴 인라인 코드 구분자");
+        var opened = Markdown.Read(Markdown.Write(ticks.Doc));
+        Eq(opened.Blocks[0].Kind, Kind.Body, "한 줄 안에서 닫힌 백틱은 본문");
+        Eq(opened.Blocks[0].Content.Styles.All(s => s.Has(Mark.Code)), true, "인라인 코드 서식 유지");
+        Eq(Markdown.Read("~~~a`b\n예시\n~~~").Blocks[0].Language, "a`b", "물결표 펜스의 정보 문자열에는 백틱 허용");
         foreach (string prefix in new[]
             { "# ", "## ", "### ", "#### ", "##### ", "###### ", "- ", "5. ", "- [ ] ", "- [x] ", "> " })
         {
             var spaced = Type(prefix + "  **한글**");
             Eq(spaced.Doc.Text, "  한글", $"{prefix} 입력한 선두 공백");
-            string expected = prefix + "&nbsp;&nbsp;**한글**";
+            string expected = prefix + "&nbsp; **한글**";
             RoundTrip(spaced, expected, $"{prefix} 선두 두 칸과 굵은 글자");
+            var legacy = Markdown.Read(prefix + "&nbsp;&nbsp;**한글**");
+            Eq(legacy.Text, spaced.Doc.Text, $"{prefix} 기존 선두 엔티티도 한 칸씩 복원");
+            Eq(Markdown.Write(legacy), prefix + "&nbsp;&nbsp;**한글**", $"{prefix} 손대지 않은 기존 표기 보존");
             var edited = new Editor(Markdown.Read(expected));
             Eq(edited.Current.Kind, spaced.Current.Kind, $"{prefix} 블록 종류 유지");
             Eq(edited.Current.Content.Styles[2].Marks, Mark.Bold, $"{prefix} 공백 다음 서식 유지");
@@ -133,10 +182,32 @@ static class Paragraphs
         }
         RoundTrip(Type("#   "), "# &nbsp;&nbsp;", "공백만 있는 제목");
         RoundTrip(Type("-  &nbsp;"), "- &nbsp;\\&nbsp;", "공백 뒤에 직접 입력한 엔티티 문자열");
-        RoundTrip(Type("  본문"), "  본문", "일반 문단의 선두 공백 유지");
+        RoundTrip(Type("  본문"), "&nbsp; 본문", "일반 문단의 선두 공백 유지");
+        RoundTrip(Type("가 나  다   라    마"), "가 나 &nbsp;다 &nbsp; 라 &nbsp; &nbsp;마", "한 칸부터 네 칸까지 교차 저장");
+        RoundTrip(Type("   글   "), "&nbsp; &nbsp;글&nbsp; &nbsp;", "줄 앞뒤 세 칸");
+        RoundTrip(Type("가\\  나"), @"가\\ &nbsp;나", "역슬래시 뒤 연속 공백");
+        RoundTrip(Type("가  &nbsp;  나"), @"가 &nbsp;\&nbsp; &nbsp;나", "연속 공백 사이에 문자 그대로 입력한 엔티티");
+        RoundTrip(Type("10\u00a0kg  유지"), "10\u00a0kg &nbsp;유지", "실제 줄 바꿈 방지 공백과 연속 공백 구분");
+        RoundTrip(Type("`가  나`"), "`가  나`", "인라인 코드 안의 공백은 변환하지 않음");
+
+        var blank = Type("앞");
+        blank.Enter();
+        blank.Insert("   ");
+        Eq(Markdown.Write(blank.Doc), "앞\n\n", "마지막 공백 문단은 생략");
+        blank.Enter();
+        blank.Insert("뒤");
+        string middle = Markdown.Write(blank.Doc);
+        Eq(middle, "앞\n\n&nbsp;\n\n뒤", "스페이스만 입력한 중간 문단의 자리 유지");
+        Eq(blank.Doc.Blocks[1].Text, "   ", "저장은 편집 중인 문서에 영향을 주지 않음");
+        Eq(Markdown.Read(middle).Blocks[1].Length, 0, "다시 연 중간 문단은 빈 문단");
+        Eq(Markdown.Write(Markdown.Read(middle)), middle, "빈 문단 재저장");
+        var lines = new Editor(Markdown.Read("__앞__  \r\n가나\r\n_뒤_"));
+        lines.Move(lines.Doc.Text.IndexOf('나'));
+        lines.Insert("  ");
+        RoundTrip(lines, "__앞__  \r\n가 &nbsp;나\r\n_뒤_", "다른 줄의 서식과 줄 끝 문자는 보존");
         Eq(Markdown.Read("3) &nbsp;A&nbsp;B").Text, " A\u00a0B", "선두와 중간 공백 구별");
-        Eq(Markdown.Read("> &nbsp;첫째  \n> &nbsp;둘째").Text, " 첫째\n\u00a0둘째", "인용의 첫머리만 변환");
-        Eq(Markdown.Read("&nbsp;본문").Text, "\u00a0본문", "일반 문단의 줄 바꿈 방지 공백 유지");
+        Eq(Markdown.Read("> &nbsp;첫째  \n> &nbsp;둘째").Text, " 첫째\n 둘째", "인용의 각 줄 첫머리 공백 복원");
+        Eq(Markdown.Read("&nbsp;본문").Text, " 본문", "일반 문단의 첫 공백 복원");
         Eq(Markdown.Read("- `&nbsp;`").Text, "&nbsp;", "목록 안의 인라인 코드는 원문 유지");
         Eq(Markdown.Read("`a<br>b` and `&nbsp;`").Text, "a<br>b and &nbsp;", "literal code spans");
         Eq(Markdown.Read("A&nbsp;B").Text, "A\u00a0B", "nonbreaking space inside prose");

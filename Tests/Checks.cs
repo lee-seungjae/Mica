@@ -91,7 +91,7 @@ static class Checks
         whitespace.Move(2);
         whitespace.Toggle(Mark.Bold);
         whitespace.Insert(" ");
-        Eq(Markdown.Write(whitespace.Doc), "**단어** ", "trailing whitespace");
+        Eq(Markdown.Write(whitespace.Doc), "**단어**&nbsp;", "굵게 뒤의 줄 끝 공백");
         whitespace.Insert("강조");
         Eq(Markdown.Write(whitespace.Doc), "**단어 강조**", "internal whitespace");
         whitespace.Select(0, 5);
@@ -206,6 +206,10 @@ static class Checks
             ("`code`", 1, 3, Mark.Bold),
             ("**bold** plain", 2, 10, Mark.Italic),
             ("**bold** plain", 2, 10, Mark.Strike),
+            ("가 나", 0, 2, Mark.Strike),
+            ("가 나", 1, 3, Mark.Strike),
+            ("가 나", 0, 2, Mark.Code),
+            ("가  나", 2, 3, Mark.Strike),
             ("앞 **굵게**  뒤쪽", 8, 3, Mark.Italic),
             ("_기울임_ 글씨", 1, 5, Mark.Bold),
             ("~~취소~~ 선", 1, 4, Mark.Italic),
@@ -217,6 +221,27 @@ static class Checks
             editor.Toggle(mark);
             Verify(editor);
         }
+
+        foreach (var (mark, expected) in new[] { (Mark.Bold, "**Hello** World"), (Mark.Italic, "_Hello_ World") })
+        {
+            var editor = Type("Hello World");
+            editor.Select(0, 6);
+            editor.Toggle(mark);
+            Eq(Markdown.Write(editor.Doc), expected, "경계 공백의 굵게와 기울임에는 태그가 필요 없음");
+            var read = Markdown.Read(expected).Blocks.Single();
+            Eq(read.Content.Styles[4].Marks, mark, "공백 앞 글자에 적용한 서식 유지");
+            Eq(read.Content.Styles[5].Marks, Mark.Plain, "공백의 굵게와 기울임 생략");
+        }
+
+        var crossing = Type("가   나");
+        crossing.Select(2, 4);
+        crossing.Toggle(Mark.Strike);
+        crossing.SetLink("https://example.org");
+        Verify(crossing);
+        var onlySpaces = Type("  ");
+        onlySpaces.Select(0, 2);
+        onlySpaces.Toggle(Mark.Strike);
+        Verify(onlySpaces);
 
         var slash = Type(@"**\**");
         Eq(slash.Doc.Text, @"\", "역슬래시 하나를 굵게 입력");
