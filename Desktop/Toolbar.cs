@@ -119,7 +119,7 @@ internal sealed partial class MainWindow
         Tool("OutdentButton", "목록 내어쓰기   Shift+Tab", Model.Outdent, Model.CanOutdent),
         Tool("IndentButton", "목록 들여쓰기   Tab", Model.Indent, Model.CanIndent),
         Tool("ListSpacingButton", Model.ListSpacingHint, Model.ToggleListSpacing, Model.CanToggleListSpacing, Model.LooseList),
-        Tool("QuoteButton", "인용문", () => Model.ToggleBlock(Kind.Quote), true, Model.Quote));
+        Tool("QuoteButton", "인용문", () => Model.ToggleBlock(Kind.Quote), Model.CanFormatBlock, Model.Quote));
 
     private Node Footer() => Box("row bottom small",
         Label("StatusLabel", Model.Message, "grow ellipsis"),

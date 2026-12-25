@@ -68,11 +68,12 @@ internal sealed partial class MainWindow
             case "Styles":
                 box.Class = "popup menu";
                 box.Style = FormattableString.Invariant($"width:{w}px;left:{x}px;top:{y}px;gap:3px;max-height:95%;overflow-y:auto;");
+                bool canFormatBlock = Model.CanFormatBlock;
                 foreach (var kind in new[] { Kind.Body, Kind.H1, Kind.H2, Kind.H3, Kind.H4, Kind.H5, Kind.H6, Kind.Code })
                 {
                     string title = kind switch { Kind.Body => "본문", Kind.Code => "코드 블록", _ => $"제목 {kind - Kind.H1 + 1}" };
                     box.Children.Add(ActionButton(kind.ToString(), title, () => { Dismiss(); Model.SetStyle(kind); },
-                        picked: Model.Editor.Current.Kind == kind));
+                        enabled: kind == Kind.Body || canFormatBlock, picked: Model.Editor.Current.Kind == kind));
                 }
                 box.Children.Add(ActionButton("Mermaid", Model.DiagramAction, () => { Dismiss(); ShowDiagram(); }));
                 break;

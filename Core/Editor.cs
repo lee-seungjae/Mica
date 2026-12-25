@@ -580,6 +580,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
         // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         var blocks = paste.Blocks.ToBuilder();
+        // 이미 서식이 있는 블록을 항목 맨 앞에 삽입할 때는 체크박스를 첫 줄에 남긴다.
+        bool keepTask = a == 0 && first.Kind == Kind.Task && !blocks[0].IsList && blocks[0].Kind != Kind.Body;
         if (first.IsList && blocks[0].IsList)
         {
             // 붙여넣을 첫 목록은 현재 항목의 깊이에서 시작하고 내부의 상대 깊이는 유지한다.
@@ -603,6 +605,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         }
         else if (!target.IsEmpty && !first.IsMermaid)
         {
+            if (keepTask) target = target.Continued();
             for (int k = 0; k < blocks.Count; k++)
                 blocks[k] = blocks[k] with
                 {
@@ -615,7 +618,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
                 blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
         }
-        else if (a > 0 || insertAfter)
+        else if (a > 0 || insertAfter || keepTask)
         {
             var left = a == first.Length ? first : first.Edit(first.Content.Slice(0, a));
             blocks.Insert(0, Before(left, blocks[0]));
@@ -725,7 +728,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             _ when Regex.IsMatch(left, @"^\d{1,9}[.)] $") => Kind.Number,
             _ => null
         };
-        if (kind.HasValue && row.Leaf == Kind.Body && !value.Styles.Take(at).Any(s => s.Has(Mark.Code)))
+        // 체크박스 뒤에서는 블록 단축키만 끄고 인라인 서식은 그대로 처리한다.
+        if (kind.HasValue && row.Leaf == Kind.Body && row.Kind != Kind.Task &&
+            !value.Styles.Take(at).Any(s => s.Has(Mark.Code)))
         {
             var body = row.Edit(value.Tail(at));
             bool done = left is "[x] " or "[X] ";
@@ -764,6 +769,20 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     }
 
     public bool CanFormatInline => !SourceMode && (HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code);
+
+    // 체크박스가 시작하는 문단에는 블록 서식을 저장할 수 없다. 같은 항목의 후속 문단은 허용한다.
+    public bool CanFormatBlock
+    {
+        get
+        {
+            if (SourceMode) return false;
+            if (!HasSelection) return Current.Kind != Kind.Task;
+            int first = Doc.Locate(Start).Index, last = Doc.Locate(End - 1).Index;
+            for (int i = first; i <= last; i++)
+                if (Doc.Blocks[i].Kind == Kind.Task) return false;
+            return true;
+        }
+    }
 
     public bool CanEditLink => !SourceMode && Current.Kind is not (Kind.Code or Kind.Rule) &&
         !Doc.Text.AsSpan(Start, End - Start).Contains('\n');
@@ -848,7 +867,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     // 인용선은 표의 모든 셀에서 함께 시작하고 끝나야 한다.
     public void ToggleQuote()
     {
-        if (SourceMode) return;
+        if (!CanFormatBlock) return;
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         if (Doc.Blocks[first].Cell != null) first = TableRange.At(Doc, first).Start;
         if (Doc.Blocks[last].Cell != null) last = TableRange.At(Doc, last).End - 1;
@@ -909,6 +928,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (i <= last && block.InList && block.Cell == null)
             {
                 removedEnd = path.Length;
+                // 체크박스 없이도 본문으로 읽히도록 첫 줄의 블록 기호를 다시 이스케이프한다.
+                if (block.Kind == Kind.Task) block = block.As(Kind.Body);
                 yield return block with { Path = path[..depth] };
                 continue;
             }
@@ -931,6 +952,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         if (SourceMode) return;
         if (kind == Kind.Quote) { ToggleQuote(); return; }
+        if (kind is >= Kind.H1 and <= Kind.H6 or Kind.Code or Kind.Rule && !CanFormatBlock) return;
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         var selected = Doc.Blocks.GetRange(first, last - first + 1);
         if (kind == Kind.Cell) return;

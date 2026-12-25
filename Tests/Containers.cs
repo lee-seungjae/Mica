@@ -216,6 +216,9 @@ static class Containers
         RoundTrip(mixed.Doc);
         ConvertListsToBody();
         QuoteSeparators();
+        TaskText();
+        TaskFormatting();
+        TaskBlocks();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
     }
@@ -257,6 +260,126 @@ static class Containers
         edit.Insert("!");
         Eq(Markdown.Write(edit.Doc), original + "!", "기존 빈 인용 줄의 유효한 들여쓰기와 줄 끝 공백 보존");
         RoundTrip(edit.Doc);
+    }
+
+    private static void TaskText()
+    {
+        const string prefix = "- [ ] 가\n- [ ] ";
+        var original = Markdown.ReadFile(prefix + "나");
+        foreach (var token in new[] { "1. ", "2) ", "- ", "* ", "+ ", "# ", "###### ", "> ", "- [ ] ", "[x] ", "```" })
+        {
+            var editor = new Editor(original);
+            editor.Move(original.Start(1));
+            foreach (char c in token) editor.Insert(c.ToString());
+            Eq((editor.Current.Kind, editor.Current.Text, editor.Current.Marker, editor.Caret),
+                (Kind.Task, token + "나", original.Blocks[1].Marker, original.Start(1) + token.Length),
+                $"체크박스 뒤에 입력한 {token}기호와 커서 위치 유지");
+            RoundTrip(editor.Doc);
+
+            string raw = prefix + token + "나";
+            var read = Markdown.Read(raw);
+            Eq((read.Blocks.Count, read.Blocks[1].Kind, read.Blocks[1].Text), (2, Kind.Task, token + "나"),
+                $"파일에서 체크박스 뒤의 {token}기호를 본문으로 인식");
+            Eq(Markdown.Write(read), raw, "체크박스 뒤의 원문 보존");
+        }
+
+        var task = new Editor(original);
+        task.Move(original.Start(1));
+        task.Insert("1. ");
+        Eq(Markdown.Write(task.Doc), prefix + "1. 나", "번호 기호를 체크박스와 같은 줄에 저장");
+        task.Undo();
+        Eq(task.Doc, original, "체크 항목의 텍스트 입력 취소");
+        task.Redo();
+        task.Check(1);
+        Eq(Markdown.Write(task.Doc), "- [ ] 가\n- [x] 1. 나", "체크 상태를 바꿔도 번호는 본문에 유지");
+
+        var typed = Type("3) [x] # **강조**");
+        Eq((typed.Current.Kind, typed.Current.Text, typed.Current.Done), (Kind.Task, "# 강조", true),
+            "번호 작업 항목도 제목 단축키 제외");
+        Eq(typed.Current.Content.Styles[^1].Has(Mark.Bold), true, "작업 항목의 인라인 단축키 유지");
+        Eq(Markdown.Write(typed.Doc), "3) [x] # **강조**", "인라인 서식과 번호 작업 기호 유지");
+        var nested = Markdown.Read("> - [x] # **제목**\r\n>   1. 자식\r\n>   - [ ] > 인용");
+        Eq(nested.Blocks.Select(b => (b.Kind, b.Text, b.Depth)).SequenceEqual(
+            [(Kind.Task, "# 제목", 0), (Kind.Number, "자식", 1), (Kind.Task, "> 인용", 1)]), true,
+            "인용 안에서 체크박스가 있는 줄과 들여쓴 자식 구분");
+        Eq(nested.Blocks[0].Content.Styles[^1].Has(Mark.Bold), true, "파일에서 인라인 서식 인식");
+        RoundTrip(nested);
+        var rule = Type("- [ ] ---");
+        Eq((rule.Current.Kind, rule.Current.Text), (Kind.Task, "---"), "체크박스 옆 하이픈은 구분선으로 바꾸지 않음");
+        RoundTrip(rule.Doc);
+        var hardBreak = Type("- [ ] 1. 가");
+        hardBreak.Enter(lineBreak: true);
+        hardBreak.Insert("2. 나");
+        Eq(Markdown.Write(hardBreak.Doc), "- [ ] 1. 가  \n  2\\. 나", "강제 개행 뒤의 번호만 보호");
+        RoundTrip(hardBreak.Doc);
+        foreach (var (source, kind) in new[] { ("1. 자식", Kind.Number), ("# 자식", Kind.H1),
+            ("> 자식", Kind.Quote), ("```\n  자식\n  ```", Kind.Code) })
+        {
+            var child = new Editor(Markdown.ReadFile("- [x]\n  " + source));
+            Eq((child.Doc.Blocks[1].Kind, child.Doc.Blocks[1].InList), (kind, true), "작업 항목 다음 줄의 하위 블록 유지");
+            child.Move(child.Doc.Text.Length);
+            child.Insert("!");
+            Eq(Markdown.Write(child.Doc), "- [x]\n  " + source.Replace("자식", "자식!"), "하위 블록 편집 후 체크박스 원문 보존");
+            RoundTrip(child.Doc);
+        }
+    }
+
+    private static void TaskFormatting()
+    {
+        var original = Markdown.Read("본문\n\n1. [x] 완료");
+        var editor = new Editor(original);
+        int start = original.Start(1);
+        editor.Move(start);
+        foreach (var kind in new[] { Kind.H1, Kind.H6, Kind.Quote, Kind.Code })
+        {
+            editor.SetKind(kind);
+            Eq(editor.Doc, original, $"체크 항목 첫 문단에 {kind} 적용 방지");
+        }
+        editor.ToggleQuote();
+        Eq((editor.Doc, editor.CanUndo), (original, false), "직접 인용 명령도 변경 이력 없이 무시");
+        editor.Select(original.Text.Length, 0);
+        editor.SetKind(Kind.H2);
+        Eq((editor.Doc, editor.CanFormatBlock), (original, false), "체크 항목을 포함한 역방향 선택 전체 보호");
+        editor.Select(0, start);
+        editor.SetKind(Kind.H2);
+        Eq(editor.Doc.Blocks[0].Kind, Kind.H2, "선택 끝이 체크 항목 시작점이면 앞 문단에만 적용");
+
+        var plain = new Editor(Markdown.ReadFile("- [x] 1. 나"));
+        plain.SetKind(Kind.Body);
+        Eq(Markdown.Write(plain.Doc), "1\\. 나", "체크 목록을 해제해도 번호를 본문으로 유지");
+        RoundTrip(plain.Doc);
+
+        foreach (var kind in new[] { Kind.Body, Kind.H1, Kind.Quote, Kind.Code })
+        {
+            var child = new Editor(Markdown.Read("- [ ]"));
+            child.Enter(after: true, lineBreak: true);
+            child.Insert("내용");
+            child.SetKind(kind);
+            Eq((child.Current.Kind, child.Current.InList), (kind, true), $"체크 항목 후속 문단에서 {kind} 허용");
+            RoundTrip(child.Doc);
+        }
+    }
+
+    private static void TaskBlocks()
+    {
+        foreach (var insert in new Action<Editor>[]
+        {
+            e => e.Paste("# 제목"),
+            e => e.Paste("> 인용"),
+            e => e.ApplyMermaid("graph LR\nA --> B"),
+            e => e.InsertTable(2, 2)
+        })
+        {
+            var original = Markdown.ReadFile("- [x] 내용");
+            var editor = new Editor(original);
+            insert(editor);
+            Eq((editor.Doc.Blocks[0].Kind, editor.Doc.Blocks[0].Done, editor.Doc.Blocks[0].Text),
+                (Kind.Task, true, ""), "맨 앞에 블록을 삽입할 때 체크박스 유지");
+            Eq(editor.Doc.Blocks[1].InList, true, "삽입한 블록은 같은 항목 안에 배치");
+            RoundTrip(editor.Doc);
+            editor.Undo();
+            Eq(editor.Doc, original, "한 번에 체크 항목의 블록 삽입 취소");
+        }
     }
 
     private static void ConvertListsToBody()

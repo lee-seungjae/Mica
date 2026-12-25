@@ -108,6 +108,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     public bool CanUndo => Editor.CanUndo;
     public bool CanRedo => Editor.CanRedo;
     public bool CanFormatInline => Editor.CanFormatInline;
+    public bool CanFormatBlock => Editor.CanFormatBlock;
     public bool CanIndent => Editor.CanIndent();
     public bool LooseList => Editor.IsLooseList;
     public bool CanToggleListSpacing => Editor.CanToggleListSpacing;

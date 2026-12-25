@@ -574,6 +574,28 @@ RunDesktop((lifetime, window) =>
     Eq(window.Get("ParagraphLabel").TextContent, "본문", "본문 변환 후 문단 스타일 표시");
     Key(PhysicalKey.KeyZ, ctrl);
     Eq(Markdown.Write(workspace.Editor.Doc), "- 하나\n- > - 둘", "한 번의 실행 취소로 중첩 목록 복원");
+    Open("- [ ] 가\n- [ ] 나");
+    Key(PhysicalKey.ArrowDown);
+    Eq((window.Get("QuoteButton").IsDisabled, window.Get("CodeButton").IsDisabled), (true, false),
+        "체크 항목 첫 문단에서 인용은 비활성화하고 인라인 코드는 허용");
+    ClickAt(Center(window.Get("ParagraphButton")));
+    Eq((window.Get("H1").IsDisabled, window.Get("H6").IsDisabled, window.Get("Code").IsDisabled, window.Get("Body").IsDisabled),
+        (true, true, true, false), "체크 항목에서 제목과 코드 블록은 비활성화하고 본문 전환은 허용");
+    Key(PhysicalKey.Escape);
+    var taskStart = workspace.GetTextBounds(workspace.Editor.Caret);
+    foreach (char c in "1. ") Text(c.ToString());
+    Eq(workspace.Editor.Current.Text, "1. 나", "체크 항목 맨 앞에서 번호 단축키를 그대로 입력");
+    Eq(workspace.GetTextBounds(workspace.Editor.Doc.Start(1)).X, taskStart.X, "체크박스 아래의 하위 목록으로 들여쓰지 않음");
+    Key(PhysicalKey.KeyS, ctrl);
+    Eq(Encoding.UTF8.GetString(files.NextOpen!.ReadAllBytes()), "- [ ] 가\n- [ ] 1. 나", "체크 항목의 번호 기호를 원문 그대로 저장");
+    window.Model.LoadFixture();
+    Eq((workspace.Editor.Doc.Blocks[1].Kind, workspace.Editor.Doc.Blocks[1].Text), (Kind.Task, "1. 나"),
+        "재열기 후에도 같은 줄의 체크 항목 유지");
+    Key(PhysicalKey.Enter, ctrl | KeyModifiers.Shift);
+    Eq(window.Get("QuoteButton").IsDisabled, false, "체크 항목의 후속 문단에서 인용 허용");
+    ClickAt(Center(window.Get("ParagraphButton")));
+    Eq((window.Get("H1").IsDisabled, window.Get("Code").IsDisabled), (false, false), "후속 문단에서 제목과 코드 블록 허용");
+    Key(PhysicalKey.Escape);
     Open("1. [ ] 일\n2. [x] 이");
     var taskText = workspace.GetTextBounds(0);
     ClickAt(InEditor(new Point(taskText.X - 20, taskText.Center.Y)));

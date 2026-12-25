@@ -172,7 +172,10 @@ public static partial class Markdown
                     i++;
                     continue;
                 }
-                var m = Prefix.Match(Raw(i));
+                // 체크박스와 같은 줄은 이미 시작된 문단이다. 다음 줄부터 다시 하위 블록을 허용한다.
+                bool taskLine = i == begin && outer is [.., { Done: not null }];
+                string head = taskLine ? "" : Raw(i);
+                var m = Prefix.Match(head);
                 if (m.Groups["quote"].Success)
                 {
                     previousMarker = '\0';
@@ -206,8 +209,8 @@ public static partial class Markdown
                     ReadRange(start, i, [.. path, PathStep.Quote]);
                     continue;
                 }
-                var list = ListPrefix.Match(Raw(i));
-                if (list.Success && Columns(list.Groups["indent"].ValueSpan) <= 3 && !Rule.IsMatch(Raw(i)))
+                var list = ListPrefix.Match(head);
+                if (list.Success && Columns(list.Groups["indent"].ValueSpan) <= 3 && !Rule.IsMatch(head))
                 {
                     int column = ContentColumn(list, Columns(list.Groups["indent"].ValueSpan));
                     var number = list.Groups["number"];
@@ -218,7 +221,7 @@ public static partial class Markdown
                     var task = list.Groups["task"];
                     lines[i].Text = Raw(i)[list.Length..];
                     bool empty = lines[i].Blank;
-                    bool paragraphOpen = !empty && !Interrupts(Raw(i)) && !Raw(i).Contains('|');
+                    bool paragraphOpen = !empty && (task.Success || !Interrupts(Raw(i))) && !Raw(i).Contains('|');
                     i++;
                     int next = i;
                     while (next < end)
@@ -241,7 +244,7 @@ public static partial class Markdown
                 }
 
                 previousMarker = '\0';
-                var fence = Fence.Match(Raw(i));
+                var fence = Fence.Match(head);
                 Block block;
                 if (fence.Success)
                 {
@@ -253,13 +256,13 @@ public static partial class Markdown
                         { UnclosedFence = stop == end ? marker : null };
                     i = Math.Min(stop, end - 1);
                 }
-                else if (i + 1 < end && ReadTable(Raw, Eol, end, ref i, blocks, images.Enabled ? LineOffsets : null))
+                else if (!taskLine && i + 1 < end && ReadTable(Raw, Eol, end, ref i, blocks, images.Enabled ? LineOffsets : null))
                 {
                     Finish(before, start, i, path);
                     i++;
                     continue;
                 }
-                else if (Rule.IsMatch(Raw(i))) block = new(Kind.Rule, Rich.Plain(""), "");
+                else if (Rule.IsMatch(head)) block = new(Kind.Rule, Rich.Plain(""), "");
                 else
                 {
                     Kind kind = m.Groups["title"].Success ? Kind.H1 + m.Groups["title"].Length - 1 : Kind.Body;
@@ -663,6 +666,9 @@ public static partial class Markdown
             }
             rest = Prefixes(b, widths: widths, levels: b.Path.Length).Following;
         }
+        // 글머리로 끝나던 빈 줄에 자리 표시자를 쓸 때도 글머리 뒤에는 공백이 필요하다.
+        if (keep && b.IsList && value.Length > 0 && b.Margins[0] is [.., not (' ' or '\t')])
+            value = " " + value;
         int i = 0;
         foreach (Match line in Lines.Matches(value))
         {
@@ -722,7 +728,8 @@ public static partial class Markdown
                 value = row.ToString();
             }
             else if (block.IsList && block.Leaf == Kind.Body && block.Length == 0 && i + 1 < doc.Blocks.Count &&
-                doc.Blocks[i + 1].Path.Shared() == block.Path.Length && doc.Blocks[i + 1].Path.Length == block.Path.Length)
+                doc.Blocks[i + 1].Path.Shared() == block.Path.Length && doc.Blocks[i + 1].Path.Length == block.Path.Length &&
+                (block.Kind != Kind.Task || doc.Blocks[i + 1].Leaf == Kind.Body))
                 value = SpaceEntity;
             else if (block.Leaf == Kind.Body && !block.IsList && (block.Kind != Kind.Quote ||
                 !block.Path[^1].IsStart || i + 1 < doc.Blocks.Count && doc.Blocks[i + 1].Path.Shared() >= block.Path.Length) &&
@@ -779,7 +786,7 @@ public static partial class Markdown
     // 빈 글머리와 첫 하위 블록 사이에 빈 줄을 넣으면 하위 블록이 항목 밖으로 나간다.
     internal static bool NeedsSingleBreak(Block left, Block right) =>
         left.IsList && left.Length == 0 && right.Path.Shared() >= left.Path.Length &&
-        right.Path.Length > left.Path.Length;
+        (right.Path.Length > left.Path.Length || left.Kind == Kind.Task && right.Leaf != Kind.Body);
 
     internal static bool NeedsParagraphGap(Block left, Block right)
     {
@@ -818,7 +825,6 @@ public static partial class Markdown
             string gap = b.Language.StartsWith(marker) ? " " : "";
             return fence + gap + b.Language + nl + b.Text.Replace("\n", nl) + nl + fence;
         }
-        string continuation = "";
         var output = new StringBuilder();
         if (b.Leaf is >= Kind.H1 and <= Kind.H6) output.Append('#', b.Leaf - Kind.H1 + 1).Append(' ');
         int start = 0;
@@ -833,19 +839,20 @@ public static partial class Markdown
                 // 수정하지 않은 줄 앞의 원래 줄 경계를 복원한다.
                 int boundary = line.Start - 1;
                 if (boundary == start || char.IsWhiteSpace(b.Text[boundary - 1])) continue;
-                WriteInline(output, b.Content.Slice(start, boundary - start), nl, b.Leaf, continuation);
+                WriteInline(output, b.Content.Slice(start, boundary - start), nl, b);
                 if (b.Text[boundary] == '\n') output.Append("  ");
                 output.Append(nl);
             }
             output.Append(line.Raw).Append(line.Eol);
             start = line.Start + line.Length + (line.Eol.Length > 0 ? 1 : 0);
         }
-        if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b.Leaf, continuation);
+        if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b);
         return ProtectImageBreak(b, output.ToString());
     }
 
-    private static void WriteInline(StringBuilder output, Rich value, string nl, Kind kind, string continuation)
+    private static void WriteInline(StringBuilder output, Rich value, string nl, Block block)
     {
+        var kind = block.Leaf;
         int start = 0;
         while (start < value.Length)
         {
@@ -857,7 +864,8 @@ public static partial class Markdown
                 ClosingHashes.Match(part) is { Success: true } hashes)
                 part = part.Insert(hashes.Index, "\\");
             // 강제 줄바꿈 뒤의 본문이나 목록·인용 안의 글자가 새 블록으로 해석되지 않게 한다.
-            if (kind is not (>= Kind.H1 and <= Kind.H6) && (Prefix.IsMatch(part) || Rule.IsMatch(part)))
+            bool taskLine = output.Length == 0 && block.Kind == Kind.Task;
+            if (!taskLine && kind is not (>= Kind.H1 and <= Kind.H6) && (Prefix.IsMatch(part) || Rule.IsMatch(part)))
             {
                 int at = Regex.Match(part, @"^ *(?:\d+)?").Length;
                 part = part.Insert(at, "\\");
@@ -873,7 +881,7 @@ public static partial class Markdown
             // 같은 마크다운 블록 안에서 줄바꿈 앞뒤에 글자가 있을 때만 공백 두 칸을 쓴다.
             if (end > start && !char.IsWhiteSpace(value.Text[end - 1]) && next == end + 1 && next < value.Length &&
                 kind is not (>= Kind.H1 and <= Kind.H6) && !char.IsWhiteSpace(value.Text[next]))
-                output.Append("  ").Append(nl).Append(continuation);
+                output.Append("  ").Append(nl);
             else
                 for (int i = end; i < next; i++) output.Append("<br>");
             start = next;
