@@ -61,6 +61,15 @@ public static partial class Markdown
         return end + (padding is >= 1 and <= 4 ? padding : 1);
     }
 
+    private static int ListIndentLength(ReadOnlySpan<char> line, int width, out int indent)
+    {
+        int cut = 0;
+        indent = 0;
+        while (indent < width && cut < line.Length && line[cut] is ' ' or '\t')
+            indent += line[cut++] == '\t' ? 4 - indent % 4 : 1;
+        return cut;
+    }
+
     // AI 답변의 바깥 울타리는 완전한 Mermaid 블록 하나를 붙여 넣을 때만 벗긴다.
     public static string DiagramSource(string text)
     {
@@ -216,9 +225,7 @@ public static partial class Markdown
                     {
                         if (lines[next].Blank) { next++; continue; }
                         if (empty && next > i) break;
-                        int cut = 0, indent = 0;
-                        while (indent < column && cut < Raw(next).Length && Raw(next)[cut] is ' ' or '\t')
-                            indent = Raw(next)[cut++] == '\t' ? indent + 4 - indent % 4 : indent + 1;
+                        int cut = ListIndentLength(Raw(next), column, out int indent);
                         if (indent < column)
                         {
                             if (!paragraphOpen || next != i || !Continues(Raw(i - 1), Raw(next))) break;
@@ -629,12 +636,7 @@ public static partial class Markdown
                 else widths[item] = width;
                 cursor += marker.Length;
             }
-            else
-            {
-                int column = 0;
-                while (column < widths[item] && cursor < prefix.Length && prefix[cursor] is ' ' or '\t')
-                    column += prefix[cursor++] == '\t' ? 4 - column % 4 : 1;
-            }
+            else cursor += ListIndentLength(prefix.AsSpan(cursor), widths[item], out _);
             item++;
         }
         return sameStart;
@@ -673,6 +675,31 @@ public static partial class Markdown
             output.Append(line.Value);
             i++;
         }
+    }
+
+    // 빈 인용 줄도 각 목록의 본문 열을 지나야 같은 인용 안에 남는다.
+    // 마지막 인용 기호 뒤에는 더 안쪽 목록의 들여쓰기를 생략할 수 있다.
+    private static bool MatchesSeparator(ReadOnlySpan<char> line, ReadOnlySpan<PathStep> shared, List<int> widths)
+    {
+        int item = 0;
+        foreach (var step in shared)
+        {
+            if (step.Kind == ContainerKind.Item)
+            {
+                int width = widths[item++];
+                int cut = ListIndentLength(line, width, out int indent);
+                line = line[cut..];
+                if (indent < width && !line.IsEmpty) return false;
+            }
+            else if (step.Kind == ContainerKind.Quote)
+            {
+                int marker = line.IndexOf('>');
+                if (marker is < 0 or > 3 || line[..marker].ContainsAnyExcept(' ')) return false;
+                line = line[(marker + 1)..];
+                if (line is [' ' or '\t', ..]) line = line[1..];
+            }
+        }
+        return line.Trim(" \t").IsEmpty;
     }
 
     public static string Write(Document doc)
@@ -716,7 +743,8 @@ public static partial class Markdown
             else if (single && NeedsParagraphGap(left, right)) gap += gap;
 
             // 구분용 빈 줄은 양쪽에 공통인 인용 안에 놓는다. 별개의 인용 사이에서는 완전히 비운다.
-            var separator = Prefixes(right, right.Path.Shared(), widths).Following.TrimEnd();
+            int shared = right.Path.Shared();
+            var separator = Prefixes(right, shared, widths).Following.TrimEnd();
             if (gap.Contains('>') || separator.Length > 0)
             {
                 var breaks = Lines.Matches(gap);
@@ -725,8 +753,8 @@ public static partial class Markdown
                     var line = breaks[n];
                     if (n > 0)
                     {
-                        var raw = line.Groups[1].Value;
-                        output.Append(raw.Count(c => c == '>') == separator.Count(c => c == '>') ? raw : separator);
+                        var raw = line.Groups[1].ValueSpan;
+                        output.Append(MatchesSeparator(raw, right.Path.AsSpan(0, shared), widths) ? raw : separator);
                     }
                     output.Append(line.Groups[2].Value);
                 }

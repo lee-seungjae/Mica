@@ -215,8 +215,48 @@ static class Containers
         mixed.SetKind(Kind.Body);
         RoundTrip(mixed.Doc);
         ConvertListsToBody();
+        QuoteSeparators();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
+    }
+
+    private static void QuoteSeparators()
+    {
+        const string quote = "> 나\n>\n> 다";
+        foreach (var (source, fragment, expected) in new[]
+        {
+            ("- ", quote, "- > 나\n  >\n  > 다"),
+            ("- 부모\n  - ", quote, "- 부모\n  - > 나\n    >\n    > 다"),
+            ("10. ", "> 나\r\n>\r\n>\r\n> 다", "10. > 나\r\n    >\r\n    >\r\n    > 다"),
+            ("- [ ] 할 일", "> > 나\n> >\n> > 다", "- [ ] 할 일\n\n  > > 나\n  > >\n  > > 다")
+        })
+        {
+            var editor = new Editor(Markdown.ReadFile(source));
+            editor.Move(editor.Doc.Text.Length);
+            editor.Paste(fragment);
+            Eq(Markdown.Write(editor.Doc), expected, "붙여넣은 빈 인용 줄을 목록의 본문 열에 맞춤");
+            RoundTrip(editor.Doc);
+        }
+
+        foreach (var (source, expected) in new[]
+        {
+            ("- 앞\n- > 나\n  >\n  > 다", "- 앞\n  - > 나\n    >\n    > 다"),
+            ("> - 앞\n> - > 나\n>   >\n>   > 다", "> - 앞\n>   - > 나\n>     >\n>     > 다")
+        })
+        {
+            var move = new Editor(Markdown.ReadFile(source));
+            move.Move(move.Doc.Start(1));
+            move.Indent();
+            Eq(Markdown.Write(move.Doc), expected, "들여쓸 때 빈 인용 줄도 자식 항목으로 이동");
+            RoundTrip(move.Doc);
+        }
+
+        const string original = "- > 나\r\n   > \t\r\n\t>\r\n  > 다\r\n\r\n끝";
+        var edit = new Editor(Markdown.ReadFile(original));
+        edit.Move(edit.Doc.Text.Length);
+        edit.Insert("!");
+        Eq(Markdown.Write(edit.Doc), original + "!", "기존 빈 인용 줄의 유효한 들여쓰기와 줄 끝 공백 보존");
+        RoundTrip(edit.Doc);
     }
 
     private static void ConvertListsToBody()

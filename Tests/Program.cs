@@ -455,6 +455,7 @@ RunDesktop((lifetime, window) =>
 
     foreach (var (source, at, fragment, expected) in new[]
     {
+        ("- 부모\n  - ", 3, "> 나\n>\n> 후속", "- 부모\n  - > 나\n    >\n    > 후속"),
         ("- [ ] 가\n- [ ] 나", 2, "1. x\r\n", "- [ ] 가\n1. x\n- [ ] 나"),
         ("- [ ] 가\n- [x] 나", 2, "1) [ ] 새 항목\n", "- [ ] 가\n1) [ ] 새 항목\n- [x] 나"),
         ("abcd", 2, "```cs\nvar x = 1;", $"ab\n\n{fence}\n\ncd"),
