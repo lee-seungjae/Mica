@@ -15,12 +15,14 @@ public sealed partial class MainWindow : Window
 
     public MainWindow()
     {
-        Model = new MainWindowViewModel(new DocumentDialogs(this));
+        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Launcher.LaunchUriAsync(uri));
         DataContext = Model;
         InitializeComponent();
         Model.BeforeCommand += CancelToolPress;
         Model.BeforeCommand += Surface.PrepareCommand;
         Model.EditorChanged += Surface.OnEditorChanged;
+        Model.LinkRequested += ShowLinkEditor;
+        Model.EditorChanged += CloseLinkEditor;
 
         Opened += (_, _) =>
         {
@@ -34,6 +36,7 @@ public sealed partial class MainWindow : Window
         };
         Deactivated += (_, _) =>
         {
+            CloseLinkEditor();
             Surface.CancelPointer();
             CancelToolPress();
         };
@@ -60,6 +63,57 @@ public sealed partial class MainWindow : Window
             }
         }, RoutingStrategies.Tunnel);
     }
+
+    private void ShowLinkEditor()
+    {
+        var url = Model.Editor.CurrentLink;
+        bool insert = url == null && !Model.Editor.HasSelection;
+        LinkTitle.Text = url != null ? "링크 편집" : "링크 삽입";
+        LinkLabelField.IsVisible = insert;
+        LinkLabel.Text = "";
+        LinkAddress.Text = url ?? "";
+        LinkError.IsVisible = false;
+        RemoveLinkButton.IsVisible = url != null;
+        ApplyLinkButton.Content = url != null ? "적용" : "삽입";
+        LinkPopup.PlacementRect = Surface.GetCaretRect();
+        LinkPopup.IsOpen = true;
+        var field = insert ? LinkLabel : LinkAddress;
+        field.Focus();
+        field.SelectAll();
+    }
+
+    private void CloseLinkEditor() => LinkPopup.IsOpen = false;
+
+    private void LinkClosed(object? sender, EventArgs e) => Surface.Focus();
+
+    private void LinkKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) CloseLinkEditor();
+        else if (e.Key == Key.Enter && LinkLabel.IsFocused) LinkAddress.Focus();
+        else if (e.Key == Key.Enter && LinkAddress.IsFocused) ApplyLink();
+        else return;
+        e.Handled = true;
+    }
+
+    private void ApplyLink()
+    {
+        string url = LinkAddress.Text?.Trim() ?? "";
+        if (MainWindowViewModel.WebAddress(url) == null)
+        {
+            LinkError.Text = "http:// 또는 https://로 시작하는 웹 주소를 입력하세요.";
+            LinkError.IsVisible = true;
+            LinkAddress.Focus();
+            return;
+        }
+        // 표시할 글자를 비워 두면 입력한 주소를 그대로 쓴다.
+        string label = string.IsNullOrWhiteSpace(LinkLabel.Text) ? url : LinkLabel.Text;
+        Model.SetLink(url, label);
+        CloseLinkEditor();
+    }
+
+    private void ApplyLinkClick(object? sender, RoutedEventArgs e) => ApplyLink();
+    private void RemoveLinkClick(object? sender, RoutedEventArgs e) => Model.SetLink(null);
+    private void CancelLinkClick(object? sender, RoutedEventArgs e) => CloseLinkEditor();
 
     private void StyleMenuOpening(object? sender, EventArgs e)
     {

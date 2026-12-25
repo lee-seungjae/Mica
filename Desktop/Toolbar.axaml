@@ -24,7 +24,7 @@
   <Style Selector=":is(Button).tool:pointerover">
     <Setter Property="Background" Value="#ECF0EE" />
   </Style>
-  <Style Selector=":is(Button).tool:pressed, ToggleButton.tool:checked, Button.tool:flyout-open">
+  <Style Selector=":is(Button).tool:pressed, ToggleButton.tool:checked, Button.tool:flyout-open, Button.tool.linked">
     <Setter Property="Background" Value="#D9F0E9" />
     <Setter Property="Foreground" Value="{StaticResource AccentInk}" />
   </Style>

@@ -42,15 +42,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private string? hint;
     private bool bom;
 
-    internal MainWindowViewModel(IDocumentDialogs dialogs)
+    internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri)
     {
         Dialogs = dialogs;
+        LaunchUri = launchUri;
         saved = Editor.Doc;
         Editor.Changed += OnEditorChanged;
     }
 
     internal IDocumentDialogs Dialogs { get; set; }
     internal IClipboard? Clipboard { get; set; }
+    internal Func<Uri, Task<bool>> LaunchUri { get; set; }
     public bool Busy { get; private set; }
     public bool Dirty => Editor.Doc != saved;
     public string FileName => name + (Dirty ? "  •" : "");
@@ -66,6 +68,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool CanUndo => Editor.CanUndo;
     public bool CanRedo => Editor.CanRedo;
     public bool CanFormatInline => Editor.CanFormatInline;
+    public bool CanEditLink => Editor.CanEditLink;
+    public bool Linked => Editor.CurrentLink != null;
     public bool Bold => Editor.Style.Has(Mark.Bold);
     public bool Italic => Editor.Style.Has(Mark.Italic);
     public bool Strike => Editor.Style.Has(Mark.Strike);
@@ -91,6 +95,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public event PropertyChangedEventHandler? PropertyChanged;
     internal event Action? BeforeCommand;
     internal event Action? EditorChanged;
+    internal event Action? LinkRequested;
 
     private void OnEditorChanged()
     {
@@ -115,6 +120,31 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public void Toggle(Mark mark) => Edit(() => Editor.Toggle(mark));
     public void SetStyle(Kind kind) => Edit(() => Editor.SetKind(kind));
     public void ToggleBlock(Kind kind) => Edit(() => Editor.SetKind(Editor.Current.Kind == kind ? Kind.Body : kind));
+
+    public void EditLink() => Edit(() =>
+    {
+        if (CanEditLink) LinkRequested?.Invoke();
+        else
+        {
+            status = "링크를 만들려면 코드 블록 밖에서 한 줄의 글자를 선택하세요.";
+            Changed(nameof(Message));
+        }
+    });
+
+    internal void SetLink(string? url, string? label = null) => Edit(() => Editor.SetLink(url, label));
+
+    // 파일에서 읽은 주소도 실행하기 직전에 검사한다. 로컬 파일이나 외부 앱을 여는 스킴은 허용하지 않는다.
+    internal static Uri? WebAddress(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" &&
+        uri.Host.Length != 0 && !address.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or '\\')
+            ? uri : null;
+
+    internal void OpenLink(string address) => Run(async () =>
+    {
+        hint = null;
+        if (WebAddress(address) is not { } uri) status = "http 또는 https 웹 주소만 열 수 있습니다.";
+        else if (!await LaunchUri(uri)) status = "브라우저에서 링크를 열 수 없습니다.";
+    });
 
     private void Edit(Action edit)
     {

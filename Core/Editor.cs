@@ -124,6 +124,10 @@ public sealed class Editor(Document initial)
         var suffix = last.Content.Tail(b);
         if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
         var ink = first.Kind == Kind.Code ? default : Style;
+        // 링크 안에서만 새 글자에 주소를 이어 붙인다. 양 끝에서 입력하면 링크 밖에 쓴다.
+        if (!HasSelection && ink.Link != null &&
+            (a == 0 || a == first.Length || first.Content.Styles[a].Link != ink.Link))
+            ink = ink with { Link = null };
         string[] lines = withinBlock || first.Kind == Kind.Code ? [text] : text.Split('\n');
         var blocks = new List<Block>();
         for (int k = 0; k < lines.Length; k++)
@@ -346,6 +350,49 @@ public sealed class Editor(Document initial)
     }
 
     public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code;
+
+    public bool CanEditLink => Current.Kind is not (Kind.Code or Kind.Rule) &&
+        !Doc.Text.AsSpan(Start, End - Start).Contains('\n');
+
+    public string? CurrentLink => CanEditLink ? LinkRange().Url : null;
+
+    // 한 링크 안에서도 글자별 서식은 다를 수 있다. 주소가 같은 구간을 한 번에 편집한다.
+    private (int From, int To, string? Url) LinkRange()
+    {
+        int from = Doc.Locate(Start).Offset, to = from + End - Start;
+        var styles = Current.Content.Styles;
+        string? url = from < styles.Length ? styles[from].Link : null;
+        if (!HasSelection && url == null && from > 0) url = styles[from - 1].Link;
+        if (url == null) return (from, to, null);
+        for (int i = from; i < to; i++)
+            if (styles[i].Link != url) return (from, to, null);
+        while (from > 0 && styles[from - 1].Link == url) from--;
+        while (to < styles.Length && styles[to].Link == url) to++;
+        return (from, to, url);
+    }
+
+    public void SetLink(string? url, string? label = null)
+    {
+        if (!CanEditLink || Composition != null) return;
+        var (from, to, previous) = LinkRange();
+        if (previous == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
+        var block = Current;
+        var content = block.Content;
+        if (from == to)
+        {
+            if (string.IsNullOrWhiteSpace(label) || label.IndexOfAny(['\r', '\n']) >= 0) return;
+            var inserted = Rich.Plain(label, Style with { Link = url });
+            var updated = content.Slice(0, from) + inserted + content.Tail(to);
+            int pos = Caret + label.Length;
+            Apply(new(Doc.Change(Row, 1, block.Edit(updated)), pos, pos));
+            return;
+        }
+
+        var styles = content.Styles.ToBuilder();
+        for (int i = from; i < to; i++) styles[i] = styles[i] with { Link = url };
+        var edited = block.Edit(content with { Styles = styles.ToImmutable() });
+        Apply(new(Doc.Change(Row, 1, edited), Anchor, Caret));
+    }
 
     private IEnumerable<(int Index, int From, int To)> FormattableRanges()
     {

@@ -17,6 +17,8 @@ public sealed partial class EditorSurface : Control
     private readonly Cursor handCursor = new(StandardCursorType.Hand);
     private bool dragging;
     private int? pressedTask;
+    private string? pressedLink;
+    private string? hoveredLink;
     private IPointer? pressedPointer;
     private Editor? displayedEditor;
 
@@ -32,6 +34,7 @@ public sealed partial class EditorSurface : Control
         {
             if (pressedPointer == e.Pointer) CancelPointer();
         };
+        PointerExited += (_, _) => ShowLinkHint(null);
         GotFocus += (_, _) => InvalidateVisual();
         LostFocus += (_, _) =>
         {
@@ -69,6 +72,7 @@ public sealed partial class EditorSurface : Control
 
     internal void OnEditorChanged()
     {
+        if (!ReferenceEquals(arranged, Editor.Doc)) ShowLinkHint(null);
         if (!ReferenceEquals(displayedEditor, Editor))
         {
             ClearLayoutCache();
@@ -120,11 +124,41 @@ public sealed partial class EditorSurface : Control
         return null;
     }
 
+    private static bool CommandModifier(KeyModifiers modifiers) =>
+        modifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+        && !modifiers.HasFlag(KeyModifiers.Alt);
+
+    private string? LinkAt(Point point)
+    {
+        EnsureRows();
+        if (!viewport.Contains(point)) return null;
+        // 캐럿은 글자 사이에 놓이지만 링크는 글자의 오른쪽 절반을 눌러도 같은 주소를 가리킨다.
+        foreach (var row in rows)
+        {
+            if (row.Y > point.Y) break;
+            if (row.Bottom <= point.Y) continue;
+            var hit = row.Layout.HitTestPoint(new Point(point.X - row.X, point.Y - row.Y));
+            int index = hit.CharacterHit.FirstCharacterIndex;
+            return hit.IsInside && (uint)index < (uint)row.Block.Length ? row.Block.Content.Styles[index].Link : null;
+        }
+        return null;
+    }
+
+    private void ShowLinkHint(string? url)
+    {
+        if (hoveredLink == url) return;
+        hoveredLink = url;
+        string modifier = OperatingSystem.IsMacOS() ? "⌘" : "Ctrl";
+        Model.ShowHint(url == null ? null : MainWindowViewModel.WebAddress(url) == null
+            ? $"열 수 없는 주소   {url}" : $"{modifier}+클릭으로 열기   {url}");
+    }
+
     internal void CancelPointer()
     {
         var pointer = pressedPointer;
         pressedPointer = null;
         pressedTask = null;
+        pressedLink = null;
         dragging = false;
         if (pointer?.Captured == this) pointer.Capture(null);
     }
@@ -139,7 +173,8 @@ public sealed partial class EditorSurface : Control
         var point = e.GetPosition(this);
         pressedPointer = e.Pointer;
         pressedTask = TaskAt(point);
-        if (pressedTask == null)
+        pressedLink = CommandModifier(e.KeyModifiers) ? LinkAt(point) : null;
+        if (pressedTask == null && pressedLink == null)
         {
             int pos = Hit(point, out bool trailing);
             if (e.ClickCount >= 2) SelectWord(pos);
@@ -162,16 +197,25 @@ public sealed partial class EditorSurface : Control
             MoveVisualCaret(pos, true, trailing);
             return;
         }
-        Cursor = TaskAt(point) != null ? handCursor : textCursor;
+        var link = LinkAt(point);
+        ShowLinkHint(link);
+        Cursor = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null ? handCursor : textCursor;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         if (e.Pointer != pressedPointer) return;
         var task = pressedTask;
+        var link = pressedLink;
         CancelPointer();
         e.Handled = true;
-        if (!Model.Busy && task is int index && TaskAt(e.GetPosition(this)) == index)
+        if (Model.Busy) return;
+        if (link != null && LinkAt(e.GetPosition(this)) == link)
+        {
+            ShowLinkHint(null);
+            Model.OpenLink(link);
+        }
+        else if (task is int index && TaskAt(e.GetPosition(this)) == index)
             Editor.Check(index);
     }
 
@@ -179,11 +223,10 @@ public sealed partial class EditorSurface : Control
     {
         if (Model.Busy) return;
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        bool ctrl = e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
-                    && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        bool ctrl = CommandModifier(e.KeyModifiers);
         if (Editor.Composition != null)
         {
-            if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.X or Key.Z or Key.Y) e.Handled = true;
+            if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y) e.Handled = true;
             return;
         }
         if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
@@ -202,6 +245,7 @@ public sealed partial class EditorSurface : Control
             case Key.B when ctrl: Command(() => Model.Toggle(Mark.Bold)); return;
             case Key.I when ctrl: Command(() => Model.Toggle(Mark.Italic)); return;
             case Key.E when ctrl: Command(() => Model.Toggle(Mark.Code)); return;
+            case Key.K when ctrl && !shift: Command(Model.EditLink); return;
             case Key.X when ctrl && shift: Command(() => Model.Toggle(Mark.Strike)); return;
             case Key.S when ctrl: Command(() => Model.SaveDocument(shift)); return;
             case Key.O when ctrl: Command(Model.Open); return;

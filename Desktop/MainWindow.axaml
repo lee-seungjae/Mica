@@ -53,7 +53,7 @@
     </Grid>
 
     <Border Grid.Row="1" Background="#F8FAF9" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1">
-      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,17,*,*,*,*" MaxWidth="565" Margin="4,0"
+      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,17,*,*,*,*" MaxWidth="606" Margin="4,0"
             VerticalAlignment="Center" IsEnabled="{Binding !Busy}">
         <Button Grid.Column="0" Name="UndoButton" Classes="tool" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
                 AutomationProperties.Name="실행 취소" ToolTip.Tip="실행 취소   Ctrl+Z">
@@ -108,13 +108,18 @@
                       AutomationProperties.Name="인라인 코드" ToolTip.Tip="인라인 코드   Ctrl+E">
           <Path Classes="icon" Data="M7 7L2 12L7 17 M17 7L22 12L17 17 M10 20L14 4" />
         </ToggleButton>
-        <Border Grid.Column="9" Classes="divider" />
-        <ToggleButton Grid.Column="10" Name="BulletButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <Button Grid.Column="9" Name="LinkButton" Classes="tool" Classes.linked="{Binding Linked}"
+                Command="{Binding EditLink}" IsEnabled="{Binding CanEditLink}"
+                AutomationProperties.Name="링크 삽입 또는 편집" ToolTip.Tip="링크 삽입 또는 편집   Ctrl+K">
+          <Path Classes="icon" StrokeLineCap="Round" Data="M9 15L15 9 M9 11L6.5 13.5A3.54 3.54 0 0 0 11.5 18.5L14 16 M10 8L12.5 5.5A3.54 3.54 0 0 1 17.5 10.5L15 13" />
+        </Button>
+        <Border Grid.Column="10" Classes="divider" />
+        <ToggleButton Grid.Column="11" Name="BulletButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Bullet}" IsChecked="{Binding Bullet, Mode=OneWay}"
                       AutomationProperties.Name="글머리 목록" ToolTip.Tip="글머리 목록">
           <Path Classes="icon" Data="M9 6H21 M9 12H21 M9 18H21 M3 6H6 M3 12H6 M3 18H6" />
         </ToggleButton>
-        <ToggleButton Grid.Column="11" Name="NumberButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="12" Name="NumberButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Number}" IsChecked="{Binding Number, Mode=OneWay}"
                       AutomationProperties.Name="번호 목록" ToolTip.Tip="번호 목록">
           <Grid>
@@ -122,12 +127,12 @@
             <Path Classes="icon" Data="M9 6H21 M9 12H21 M9 18H21" />
           </Grid>
         </ToggleButton>
-        <ToggleButton Grid.Column="12" Name="TaskButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="13" Name="TaskButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Task}" IsChecked="{Binding TaskList, Mode=OneWay}"
                       AutomationProperties.Name="체크리스트" ToolTip.Tip="체크리스트">
           <Path Classes="icon" Data="M8 5H16Q19 5 19 8V16Q19 19 16 19H8Q5 19 5 16V8Q5 5 8 5Z M8 12L11 15L16 9" />
         </ToggleButton>
-        <ToggleButton Grid.Column="13" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="14" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Quote}" IsChecked="{Binding Quote, Mode=OneWay}"
                       AutomationProperties.Name="인용문" ToolTip.Tip="인용문">
           <Path Classes="icon" StrokeThickness="0" Fill="{Binding $parent[Button].Foreground}"
@@ -137,6 +142,49 @@
     </Border>
 
     <local:EditorSurface Grid.Row="2" Name="Surface" />
+    <Popup Name="LinkPopup" Grid.Row="2" PlacementTarget="{Binding #Surface}" Placement="BottomEdgeAlignedLeft"
+           HorizontalOffset="-16" IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" Closed="LinkClosed">
+      <Border Width="356" Margin="16,8,16,20" Padding="18,16" CornerRadius="12"
+              Background="{StaticResource Paper}" BorderBrush="{StaticResource Hairline}" BorderThickness="1"
+              BoxShadow="0 5 16 0 #250F302B" KeyDown="LinkKeyDown" KeyboardNavigation.TabNavigation="Cycle">
+        <Border.Styles>
+          <Style Selector="TextBox">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="BorderBrush" Value="#CAD6D2" />
+            <Setter Property="SelectionBrush" Value="#BCE5DB" />
+          </Style>
+          <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentInk}" />
+          </Style>
+          <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="14,6" />
+            <Setter Property="Cursor" Value="Hand" />
+          </Style>
+        </Border.Styles>
+        <StackPanel Spacing="12" TextElement.FontFamily="{StaticResource UiFont}" TextElement.Foreground="{StaticResource Ink}">
+          <TextBlock Name="LinkTitle" FontSize="16" FontWeight="Bold" />
+          <StackPanel Name="LinkLabelField" Spacing="5">
+            <TextBlock Text="표시할 텍스트" Foreground="#536665" FontSize="13" />
+            <TextBox Name="LinkLabel" AutomationProperties.Name="표시할 텍스트" PlaceholderText="비워 두면 웹 주소가 표시됩니다" />
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <TextBlock Text="웹 주소" Foreground="#536665" FontSize="13" />
+            <TextBox Name="LinkAddress" AutomationProperties.Name="웹 주소" PlaceholderText="https://example.com" />
+            <TextBlock Name="LinkError" IsVisible="False" TextWrapping="Wrap" Foreground="#AC3D34" FontSize="12" />
+          </StackPanel>
+          <Grid ColumnDefinitions="Auto,*,Auto,8,Auto" Margin="0,2,0,0">
+            <Button Name="RemoveLinkButton" Content="링크 해제" Click="RemoveLinkClick" Background="Transparent"
+                    Foreground="#A73932" BorderThickness="0" Padding="4,6" />
+            <Button Grid.Column="2" Name="CancelLinkButton" Content="취소" Click="CancelLinkClick"
+                    Background="#F3F6F5" BorderBrush="#D6E1DD" Foreground="#384843" />
+            <Button Grid.Column="4" Name="ApplyLinkButton" Click="ApplyLinkClick" FontWeight="Bold"
+                    Background="{StaticResource AccentInk}" Foreground="White" BorderThickness="0" />
+          </Grid>
+        </StackPanel>
+      </Border>
+    </Popup>
     <ScrollBar Grid.Row="2" Name="DocumentScroll" Orientation="Vertical" HorizontalAlignment="Right"
                Focusable="False" Visibility="Auto" AllowAutoHide="False" Width="11"
                Maximum="{Binding #Surface.ScrollMaximum}" Value="{Binding #Surface.ScrollOffset, Mode=TwoWay}"

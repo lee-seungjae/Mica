@@ -10,7 +10,8 @@ public static class Markdown
         @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|(?<bullet>[-*+])[ \t]+(?:\[(?<task>[ xX])\](?:[ \t]+|$))?|(?<number>\d{1,9})[.)][ \t]+)");
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$");
     private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
-    private static readonly Regex Link = new(@"\G\[([^\]\n]+)\]\(([^)\n]+)\)");
+    private static readonly Regex LinkDestination = new(
+        @"\G\((?:<(?<url>[^<>\n]+)>|(?<url>(?:[^()\n]|\([^()\n]*\))+))\)");
     private const string Escapable = @"\`*_~[]#>-+.!()|<&";
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -190,11 +191,16 @@ public static class Markdown
                 c = '\u00a0';
                 i += SpaceEntity.Length - 1;
             }
-            else if (c == '[' && (i == 0 || text[i - 1] != '!') && Link.Match(text, i) is { Success: true } link)
+            else if (c == '[' && (i == 0 || text[i - 1] != '!' || i > 1 && text[i - 2] == '\\'))
             {
-                Add(Parse(link.Groups[1].Value, parent with { Link = link.Groups[2].Value }, depth + 1));
-                i += link.Length;
-                continue;
+                // 표시 글자 안의 이스케이프된 대괄호와 인라인 코드 안의 대괄호는 건너뛴다.
+                int end = FindClose(text, i + 1, "]");
+                if (end > i + 1 && LinkDestination.Match(text, end + 1) is { Success: true } link)
+                {
+                    Add(Parse(text[(i + 1)..end], parent with { Link = link.Groups["url"].Value }, depth + 1));
+                    i = end + 1 + link.Length;
+                    continue;
+                }
             }
             else if (c is '*' or '_' or '~' or '`')
             {
@@ -271,7 +277,7 @@ public static class Markdown
                 continue;
             }
             if (text[j] != token[0] || !text.AsSpan(j).StartsWith(token, StringComparison.Ordinal)) continue;
-            if (token[0] == '<') return j;
+            if (token[0] is '<' or ']') return j;
             int end = j + token.Length;
             if (token[0] == '_')
             {
@@ -492,7 +498,12 @@ public static class Markdown
         foreach (var (a, z, ink) in TrimMarkEdges(rich).Runs())
         {
             var marks = new List<(string, string)>();
-            if (ink.Link is { } url) marks.Add(("[", "](" + url + ")"));
+            if (ink.Link is { } url)
+            {
+                // 주소 안의 괄호가 링크를 닫지 않도록 목적지를 꺾쇠로 감싼다.
+                if (url.IndexOfAny(['(', ')', ' ']) >= 0) url = "<" + url + ">";
+                marks.Add(("[", "](" + url + ")"));
+            }
             if (ink.Has(Mark.Bold)) marks.Add(("**", "**"));
             if (ink.Has(Mark.Italic)) marks.Add(("_", "_"));
             if (ink.Has(Mark.Strike)) marks.Add(("~~", "~~"));
@@ -524,7 +535,9 @@ public static class Markdown
                     }
                     if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i))) ||
                         (c == '&' && s.AsSpan(i).StartsWith(SpaceEntity))) output.Append('\\');
-                    if ("\\*`_~[]".Contains(c)) output.Append('\\');
+                    if ("\\*`_~[]".Contains(c) ||
+                        (c == '!' && i == s.Length - 1 && z < rich.Length && rich.Styles[z].Link != null && ink.Link == null))
+                        output.Append('\\');
                     output.Append(c);
                 }
             }
