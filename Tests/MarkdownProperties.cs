@@ -52,6 +52,7 @@ internal static class MarkdownProperties
             }
             foreach (var (before, after) in doc.Blocks.Zip(read.Blocks))
             {
+                if (!before.Path.SequenceEqual(after.Path)) result.Errors.Add("ContainerPath");
                 if (before.Kind != after.Kind) result.Errors.Add("BlockKind");
                 else if (before.Depth != after.Depth || before.NumberMarker != after.NumberMarker || before.Done != after.Done ||
                          before.Language != after.Language) result.Errors.Add("BlockAttribute");
@@ -93,7 +94,7 @@ internal static class MarkdownProperties
 
     private static object? Describe(Document? doc) => doc?.Blocks.Select(b => new
     {
-        Kind = b.Kind.ToString(), b.Text, b.Depth,
+        Kind = b.Kind.ToString(), b.Text, b.Depth, b.Path,
         Number = b.Kind == Kind.Number ? b.NumberMarker : null,
         Checked = b.Kind == Kind.Task ? (bool?)b.Done : null,
         Language = b.Kind == Kind.Code ? b.Language : null,
@@ -113,12 +114,14 @@ internal static class MarkdownProperties
 
     public static int Run(string[] args)
     {
+        bool nested = args is ["--containers", ..];
+        if (nested) args = args[1..];
         int first = 1, count = 10_000;
         if (args.Length > 2 || (args.Length >= 1 && !int.TryParse(args[0], out first)) ||
             (args.Length == 2 && !int.TryParse(args[1], out count)) ||
             first < 0 || count <= 0 || first > int.MaxValue - count)
         {
-            Console.Error.WriteLine("사용법: dotnet run --project Tests -- --roundtrip [첫 시드] [문서 수]");
+            Console.Error.WriteLine("사용법: dotnet run --project Tests -- --roundtrip [--containers] [첫 시드] [문서 수]");
             return 2;
         }
 
@@ -127,7 +130,7 @@ internal static class MarkdownProperties
         var examples = new List<object>();
         for (int seed = first; seed < first + count; seed++)
         {
-            var input = GeneratedDocument.Create(seed);
+            var input = nested ? GeneratedDocument.CreateNested(seed) : GeneratedDocument.Create(seed);
             if (input.Source != null) edited++;
             var result = Check(input);
             if (result.LastEmptyOmitted) omitted++;

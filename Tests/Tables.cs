@@ -283,6 +283,25 @@ static class Tables
             RoundTrip(e.Doc);
 
             var files = (TestDialogs)model.Dialogs;
+            files.NextOpen = new MemoryFile("인용 안 표.md", Containers.Sample);
+            model.Open();
+            Pump();
+            e = model.Editor;
+            e.Move(e.Doc.Start(3));
+            Pump();
+            Eq(model.InTable && model.Quote && model.Bullet, true, "표·인용·목록 상태를 동시에 표시");
+            Eq(window.QuoteButton.IsEnabled, true, "표 전체에 인용 명령 사용 가능");
+            var heading = surface.GetTextBounds(e.Doc.Start(3), 1);
+            var data = surface.GetTextBounds(e.Doc.Start(5), 1);
+            Eq(data.Top > heading.Top, true, "인용 안 표의 행 위치");
+            Click(surface, data.Center);
+            Eq(e.Row, 5, "인용과 글머리 여백을 반영한 셀 클릭");
+            Key(PhysicalKey.ArrowUp);
+            Eq(e.Row, 3, "같은 열 머리글로 이동");
+            Key(PhysicalKey.Enter, RawInputModifiers.Control | RawInputModifiers.Shift);
+            Eq(Containers.Shape(e.Current), "Q/L/I", "셀을 벗어나도 바깥 항목 유지");
+            e.Undo();
+            Eq(Markdown.Write(e.Doc), Containers.Sample, "표 아래 문단 삽입 취소");
             files.NextOpen = new MemoryFile("표.md", "앞\n\n" + Sample + "\n\n뒤");
             model.Open();
             Pump();

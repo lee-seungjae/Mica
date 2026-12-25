@@ -26,6 +26,7 @@ ImageResizing.Model();
 RemoteImages.Model();
 Tables.Model();
 Containers.Legacy();
+Containers.Structure();
 if (Environment.GetEnvironmentVariable("MICA_TEST_WEBVIEW") == "1")
     Diagrams.Native().GetAwaiter().GetResult();
 
