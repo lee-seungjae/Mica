@@ -11,6 +11,7 @@ public sealed class Editor(Document initial)
     private readonly LinkedList<State> undo = new();
     private readonly Stack<State> redo = new();
     private State? beforeComposition;
+    private State? afterImeDelete;
 
     public Document Doc => state.Doc;
     public int Anchor => state.Anchor;
@@ -24,6 +25,14 @@ public sealed class Editor(Document initial)
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
     public (int Start, int End)? Composition { get; private set; }
+    public (string Text, int Anchor, int Caret) CommittedInput
+    {
+        get
+        {
+            var s = beforeComposition ?? state;
+            return (s.Doc.Text, s.Anchor, s.Caret);
+        }
+    }
     public Ink Style
     {
         get
@@ -42,6 +51,7 @@ public sealed class Editor(Document initial)
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
     private void Apply(State next)
     {
+        afterImeDelete = null;
         undo.AddLast(state);
         if (undo.Count > 256) undo.RemoveFirst();
         redo.Clear();
@@ -49,6 +59,7 @@ public sealed class Editor(Document initial)
     }
     public void Undo()
     {
+        afterImeDelete = null;
         if (undo.Last is not { } old) return;
         redo.Push(state);
         state = old.Value;
@@ -88,6 +99,17 @@ public sealed class Editor(Document initial)
         return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? state.Pending : null);
     }
 
+    // Some IMEs delete the selection before sending any preedit text. The deletion
+    // must survive cancellation, but the first commit shares its undo boundary.
+    public void BeginImeReplacement()
+    {
+        if (!HasSelection || Composition != null) return;
+        Apply(Replace("") with { Pending = Style });
+        afterImeDelete = state;
+    }
+
+    public void EndImeReplacement() => afterImeDelete = null;
+
     public void Compose(string text, int a, int b)
     {
         CancelComposition();
@@ -113,7 +135,13 @@ public sealed class Editor(Document initial)
         CancelComposition();
         if (text == "" && !HasSelection) return;
         text = text.ReplaceLineEndings("\n");
-        Apply(Replace(text));
+        var next = Replace(text);
+        if (ReferenceEquals(state, afterImeDelete))
+        {
+            state = next;
+            afterImeDelete = null;
+        }
+        else Apply(next);
         if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
     }
 
