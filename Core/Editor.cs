@@ -335,16 +335,21 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     {
         var (first, from) = Doc.Locate(Start);
         var (last, to) = Doc.Locate(End);
+        if (first < last && to == 0 && Doc.Blocks[last - 1].IsList)
+            to = Doc.Blocks[--last].Length;
         var blocks = ImmutableList.CreateBuilder<Block>();
+        int baseDepth = Doc.Blocks[first].Depth;
         for (int i = first; i <= last; i++)
         {
             var block = Doc.Blocks[i];
+            baseDepth = Math.Min(baseDepth, block.Depth);
             int a = i == first ? from : 0, b = i == last ? to : block.Length;
             // 제목이나 할 일 항목의 일부만 복사하면 붙여넣을 문단의 서식을 유지한다.
             if (first == last && (a != 0 || b != block.Length)) block = block.As(Kind.Body);
             blocks.Add(block with
             {
                 Content = block.Content.Slice(a, b - a), Source = null, Lines = [],
+                Depth = block.IsList ? block.Depth - baseDepth : 0,
                 Eol = i == last ? "" : block.IsList ? Doc.NewLine : ParagraphGap
             });
         }
@@ -374,6 +379,23 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
 
         // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         var blocks = paste.Blocks.ToBuilder();
+        if (first.IsList && blocks[0].IsList)
+        {
+            // 붙여넣을 첫 목록은 현재 항목의 깊이에서 시작하고 내부의 상대 깊이는 유지한다.
+            for (int k = 0; k < blocks.Count && blocks[k].IsList; k++)
+                blocks[k] = blocks[k] with { Depth = first.Depth + blocks[k].Depth };
+            int end = !HasSelection && a == first.Length && a > 0 ? Doc.SubtreeEnd(i) : i + 1;
+            if (end > i + 1)
+            {
+                var tail = Doc.Blocks[end - 1];
+                blocks[^1] = blocks[^1] with { Eol = tail.Eol };
+                blocks.Insert(0, Before(tail, blocks[0]));
+                var inserted = Doc.Change(end - 1, 1, blocks);
+                int at = inserted.Start(end) + paste.Text.Length;
+                Apply(new(inserted, at, at));
+                return;
+            }
+        }
         if (paste.Blocks[0].Kind == Kind.Body && !first.IsMermaid)
         {
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
@@ -592,6 +614,79 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             Apply(Snapshot with { Doc = Doc.Change(index, 1, b with { Done = !b.Done, Source = null }) });
     }
 
+    // 선택 끝이 다음 항목의 맨 앞이면 그 항목은 포함하지 않는다.
+    private (int First, int Last, int Depth)? ListRange(bool outdent)
+    {
+        if (Composition != null) return null;
+        int first = Doc.Locate(Start).Index;
+        int last = Doc.Locate(Math.Max(Start, End - 1)).Index;
+        int depth = Doc.Blocks[first].Depth;
+        if (!outdent && (first == 0 || !Doc.Blocks[first - 1].IsList || Doc.Blocks[first - 1].Depth < depth))
+            return null;
+        for (int i = first; i <= last; i++)
+        {
+            if (!Doc.Blocks[i].IsList) return null;
+            depth = Math.Min(depth, Doc.Blocks[i].Depth);
+        }
+        if (outdent && depth == 0) return null;
+        return (first, last, depth);
+    }
+
+    public bool CanIndent(bool outdent = false) => ListRange(outdent) != null;
+
+    public void Indent(bool outdent = false)
+    {
+        if (ListRange(outdent) is not { } range) return;
+        int end = range.Last + 1;
+        // 선택에 부모와 자식이 함께 들어 있어도 한 번씩만 옮긴다.
+        while (end < Doc.Blocks.Count && Doc.Blocks[end].Depth > range.Depth) end++;
+        var items = Doc.Blocks.GetRange(range.First, end - range.First).ToBuilder();
+        int root = items[0].Depth;
+        Block lastRoot = items[0];
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (item.Depth <= root)
+            {
+                root = item.Depth;
+                lastRoot = item;
+            }
+            items[i] = item with
+            {
+                Depth = item.Depth + (outdent ? -1 : 1),
+                // 새로 시작한 번호 목록은 1부터, 이어지는 목록은 문서에서 형제 번호로 보정한다.
+                Number = item.Depth == root && item.Kind == Kind.Number ? 1 : item.Number
+            };
+        }
+        // 내어쓴 항목 뒤의 형제들이 그 자식이 되면 이전 부모의 번호를 이어가지 않는다.
+        if (outdent && end < Doc.Blocks.Count && Doc.Blocks[end] is { Kind: Kind.Number } next &&
+            next.Depth == root && lastRoot.IsNumbered(next.NumberDelimiter))
+            items.Add(next with { Number = 1 });
+        Apply(Snapshot with { Doc = Doc.Change(range.First, items.Count, items) });
+    }
+
+    private void SplitListItem()
+    {
+        var (index, at) = Doc.Locate(Caret);
+        var item = Doc.Blocks[index];
+        if (at == 0)
+        {
+            var blank = item.Edit(Rich.Plain("")) with { Eol = Doc.NewLine, Done = false };
+            Apply(new(Doc.Change(index, 0, blank), Caret + 1, Caret + 1));
+            return;
+        }
+        // 새 형제는 기존 자손 뒤에 둔다. 항목 중간에서 나누면 오른쪽 글자만 함께 옮긴다.
+        int end = Doc.SubtreeEnd(index);
+        var branch = Doc.Blocks.GetRange(index, end - index).ToBuilder();
+        if (at < item.Length) branch[0] = item.Edit(item.Content.Slice(0, at));
+        var sibling = item.Edit(item.Content.Tail(at)) with { Eol = branch[^1].Eol, Done = false };
+        branch[^1] = branch[^1] with { Eol = Doc.NewLine };
+        branch.Add(sibling);
+        var next = Doc.Change(index, end - index, branch);
+        int pos = next.Start(end);
+        Apply(new(next, pos, pos));
+    }
+
     public void Enter(bool after = false, bool lineBreak = false)
     {
         var row = Current;
@@ -604,26 +699,30 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         }
         if (!HasSelection && row.Length == 0 && (row.IsList || row.Kind == Kind.Quote))
         {
-            SetKind(Kind.Body);
+            if (row.Depth > 0) Indent(outdent: true);
+            else SetKind(Kind.Body);
             return;
         }
         if (after || row.Kind == Kind.Rule || row.IsMermaid)
         {
-            int pos = Doc.Start(Row) + row.Length + 1;
-            Apply(new(Doc.Change(Row, 1, row with { Eol = ParagraphGap },
-                new Block(Kind.Body, Rich.Plain(""), row.Eol)), pos, pos));
+            int tail = row.IsList ? Doc.SubtreeEnd(Row) - 1 : Row;
+            var last = Doc.Blocks[tail];
+            int pos = Doc.Start(tail) + last.Length + 1;
+            Apply(new(Doc.Change(tail, 1, last with { Eol = ParagraphGap },
+                new Block(Kind.Body, Rich.Plain(""), last.Eol)), pos, pos));
             return;
         }
+        if (!HasSelection && row.IsList) { SplitListItem(); return; }
         var next = Replace("\n");
         // 블록의 시작이나 끝에서 나누면 내용이 그대로인 쪽의 원문을 보존한다.
         if (!HasSelection && row.Kind != Kind.Code)
         {
             var (i, at) = Doc.Locate(Caret);
             if (at == row.Length)
-                next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = row.IsList ? Doc.NewLine : ParagraphGap }) };
-            else if (at == 0 && row.Kind is Kind.Number or Kind.Quote)
+                next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = ParagraphGap }) };
+            else if (at == 0 && row.Kind == Kind.Quote)
                 next = next with { Doc = next.Doc.Change(i + 1, 1, row) };
-            else if (at == 0 && !row.IsList)
+            else if (at == 0)
                 next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), ParagraphGap), row) };
         }
         Apply(next with { Pending = default });
@@ -687,7 +786,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         if (!byWord && backward && offset == 0 &&
             current.Kind != Kind.Body && (current.Kind != Kind.Code || current.Length == 0))
         {
-            SetKind(Kind.Body);
+            if (current.Depth > 0) Indent(outdent: true);
+            else SetKind(Kind.Body);
             return;
         }
         int target = Step(!backward, byWord);

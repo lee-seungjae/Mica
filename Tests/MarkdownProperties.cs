@@ -46,7 +46,7 @@ internal static class MarkdownProperties
             foreach (var (before, after) in doc.Blocks.Zip(read.Blocks))
             {
                 if (before.Kind != after.Kind) result.Errors.Add("BlockKind");
-                else if (before.NumberMarker != after.NumberMarker || before.Done != after.Done ||
+                else if (before.Depth != after.Depth || before.NumberMarker != after.NumberMarker || before.Done != after.Done ||
                          before.Language != after.Language) result.Errors.Add("BlockAttribute");
                 if (before.Text != after.Text)
                 {
@@ -78,7 +78,7 @@ internal static class MarkdownProperties
 
     private static object? Describe(Document? doc) => doc?.Blocks.Select(b => new
     {
-        Kind = b.Kind.ToString(), b.Text,
+        Kind = b.Kind.ToString(), b.Text, b.Depth,
         Number = b.Kind == Kind.Number ? b.NumberMarker : null,
         Checked = b.Kind == Kind.Task ? (bool?)b.Done : null,
         Language = b.Kind == Kind.Code ? b.Language : null,

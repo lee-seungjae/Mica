@@ -171,7 +171,9 @@ public sealed partial class EditorSurface
         {
             bool panel = block.Kind is Kind.Quote or Kind.Code;
             var diagram = SlotFor(block);
-            double indent = block.IsList ? 31 : panel && diagram == null ? 19 : 0;
+            // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
+            double indent = block.IsList ? Math.Min(31 + 28d * block.Depth, Math.Max(31, width - 100))
+                : panel && diagram == null ? 19 : 0;
             double w = Math.Max(40, width - indent - (panel && diagram == null ? 19 : 0));
             var layout = Layout(block, diagram == null ? w : Math.Max(20, w - 24));
             if (panel) y += 14;

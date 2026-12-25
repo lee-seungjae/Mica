@@ -6,8 +6,11 @@ namespace Mica;
 
 public static class Markdown
 {
+    private const string ListMarker =
+        @"(?:(?<bullet>[-*+])(?<gap>[ \t]+|$)(?:\[(?<task>[ xX])\](?:[ \t]+|$))?|(?<number>\d{1,9})[.)](?<gap>[ \t]+|$))";
     private static readonly Regex Prefix = new(
-        @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|(?<bullet>[-*+])[ \t]+(?:\[(?<task>[ xX])\](?:[ \t]+|$))?|(?<number>\d{1,9})[.)][ \t]+)");
+        @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|" + ListMarker + ")");
+    private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$");
     private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
     private static readonly Regex LinkDestination = new(
@@ -21,6 +24,21 @@ public static class Markdown
 
     private static bool UsesLeadingSpaceEntities(Kind kind) =>
         kind is >= Kind.H1 and <= Kind.H6 or Kind.Bullet or Kind.Number or Kind.Task or Kind.Quote;
+
+    private static int Columns(ReadOnlySpan<char> spaces, int column = 0)
+    {
+        foreach (char c in spaces) column += c == '\t' ? 4 - column % 4 : 1;
+        return column;
+    }
+
+    // 자식 목록의 기준은 부모의 본문 시작 열이다. 체크박스는 본문에 속한다.
+    private static int ContentColumn(Match marker, int indent)
+    {
+        var gap = marker.Groups["gap"];
+        int end = indent + gap.Index - marker.Groups["indent"].Length;
+        int padding = Columns(gap.ValueSpan, end) - end;
+        return end + (padding is >= 1 and <= 4 ? padding : 1);
+    }
 
     // AI 답변의 바깥 울타리는 완전한 Mermaid 블록 하나를 붙여 넣을 때만 벗긴다.
     public static string DiagramSource(string text)
@@ -51,11 +69,13 @@ public static class Markdown
         while (i < count && Blank(i)) i++;
         string preamble = source[..lines[i].Index];
         var blocks = ImmutableList.CreateBuilder<Block>();
+        var path = new ListPath();
         while (i < count)
         {
             int start = lines[i].Index;
             string raw = Raw(i);
             Block block;
+            int column = 0;
             var fence = Fence.Match(raw);
             if (fence.Success)
             {
@@ -76,7 +96,19 @@ public static class Markdown
                 block = new(Kind.Rule, Rich.Plain(""), "");
             else
             {
-                var m = Prefix.Match(raw);
+                var m = ListPrefix.Match(raw);
+                int depth = 0;
+                if (m.Success)
+                {
+                    int indent = Columns(m.Groups["indent"].ValueSpan);
+                    depth = path.DepthAt(indent);
+                    if (indent - path.ParentColumn(depth) <= 3) column = ContentColumn(m, indent);
+                }
+                if (column == 0)
+                {
+                    m = Prefix.Match(raw);
+                    depth = 0;
+                }
                 var g = m.Groups;
                 Kind kind = g["title"].Success ? Kind.H1 + g["title"].Length - 1 :
                     g["quote"].Success ? Kind.Quote : g["task"].Success ? Kind.Task :
@@ -101,7 +133,7 @@ public static class Markdown
                 }
                 while (true)
                 {
-                    bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1));
+                    bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1), column);
                     string part = text;
                     bool hard = false;
                     if (more)
@@ -136,26 +168,34 @@ public static class Markdown
                 // GFM은 같은 구분 기호로 이어지는 목록의 첫 번호만 시작값으로 사용한다.
                 var marker = g["number"];
                 char delimiter = marker.Success ? raw[marker.Index + marker.Length] : '.';
-                int number = kind != Kind.Number ? 1 :
-                    blocks.Count > 0 && blocks[^1].IsNumbered(delimiter) ? blocks[^1].Number + 1 : int.Parse(marker.Value);
+                int number = kind != Kind.Number ? 1 : path.Number(depth, delimiter, int.Parse(marker.Value));
                 block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "",
-                    Done: g["task"].Value is "x" or "X", Number: number)
-                    { Lines = map.ToImmutable(), NumberDelimiter = delimiter };
+                    Done: g["task"].Value is "x" or "X", Number: number, Depth: depth)
+                    { Lines = map.ToImmutable(), NumberDelimiter = delimiter, OriginalParentColumn = path.ParentColumn(depth) };
             }
             int contentEnd = lines[i].Index + Raw(i).Length;
             i++;
             while (i < count && Blank(i)) i++;
-            blocks.Add(block with { Source = source[start..contentEnd], Eol = source[contentEnd..lines[i].Index] });
+            blocks.Add(block with
+            {
+                Source = source[start..contentEnd], Eol = source[contentEnd..lines[i].Index],
+                OriginalTightStart = blocks.Count > 0 && blocks[^1].Eol is "\n" or "\r\n" or "\r" &&
+                    NeedsListGap(blocks[^1], block)
+            });
+            path.Visit(blocks[^1], column);
         }
         if (blocks.Count == 0) blocks.Add(new(Kind.Body, Rich.Plain(""), "", ""));
         return new(blocks.ToImmutable(), newline, preamble);
     }
 
-    private static bool Continues(Kind kind, string current, string next)
+    private static bool Continues(Kind kind, string current, string next, int column = 2)
     {
         if (kind == Kind.Quote) return Prefix.Match(next).Groups["quote"].Success;
         if (kind is Kind.Bullet or Kind.Task or Kind.Number)
-            return next.StartsWith("  ", StringComparison.Ordinal) && !Prefix.IsMatch(next.TrimStart());
+        {
+            string trimmed = next.TrimStart(' ', '\t');
+            return Columns(next.AsSpan(0, next.Length - trimmed.Length)) >= column && !Prefix.IsMatch(trimmed);
+        }
         if (kind != Kind.Body || Prefix.IsMatch(next) || Fence.IsMatch(next) || Rule.IsMatch(next)) return false;
         // 주변 문단을 편집해도 아직 지원하지 않는 표의 행과 들여쓴 코드가 문단에 합쳐지지 않도록 한다.
         return !current.TrimStart().StartsWith('|') && !next.TrimStart().StartsWith('|') &&
@@ -317,26 +357,48 @@ public static class Markdown
     public static string Write(Document doc)
     {
         var output = new StringBuilder(doc.Preamble);
+        var path = new ListPath();
         for (int i = 0; i < doc.Blocks.Count; i++)
         {
             var block = doc.Blocks[i];
             bool last = i == doc.Blocks.Count - 1;
-            if (!last && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
-                output.Append(SpaceEntity);
+            if (block.IsList)
+                output.Append(SerializeList(block, doc.NewLine, path));
             else
-                output.Append(Serialize(block, doc.NewLine));
+            {
+                path.Visit(block);
+                if (!last && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
+                    output.Append(SpaceEntity);
+                else
+                    output.Append(Serialize(block, doc.NewLine));
+            }
             // 파일 끝은 닫는 펜스를 대신한다. 원문 뒤에 다른 블록이 생긴 경우에만 직접 닫는다.
             if (!last && block.Source != null && block.UnclosedFence is { } marker)
                 output.Append(doc.NewLine).Append(marker);
+            if (!last && block.IsList && block.Length == 0 && doc.Blocks[i + 1].Depth > block.Depth &&
+                block.Eol is not ("\n" or "\r\n" or "\r"))
+            {
+                output.Append(doc.NewLine);
+                continue;
+            }
             output.Append(block.Eol);
-            if (!last && block.Eol is "\n" or "\r\n" or "\r" && NeedsParagraphGap(block, doc.Blocks[i + 1]))
+            if (!last && block.Eol is "\n" or "\r\n" or "\r" && NeedsParagraphGap(block, doc.Blocks[i + 1], path))
                 output.Append(block.Eol);
         }
         return output.ToString();
     }
 
-    private static bool NeedsParagraphGap(Block left, Block right)
+    // GFM에서 빈 항목과 1 이외의 번호는 앞 문단을 바로 끊지 못한다.
+    private static bool NeedsListGap(Block left, Block right) =>
+        right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth) &&
+        (right.Kind == Kind.Number && right.Number != 1 || right.Length == 0 && right.Kind != Kind.Task);
+
+    private static bool NeedsParagraphGap(Block left, Block right, ListPath path)
     {
+        // 내어쓰기만으로 기존 형제가 새 부모와 자식이 될 수 있다. 원래 붙어 있던 원문만 예외로 둔다.
+        if (NeedsListGap(left, right))
+            return !right.OriginalTightStart || left.Source == null || right.Source == null || right.OriginalNumber != right.Number ||
+                right.OriginalParentColumn != path.ParentColumn(right.Depth);
         if (right.Kind != Kind.Body) return false;
         if (left.Source == null || right.Source == null)
             return left.Kind is Kind.Body or Kind.Quote || left.IsList;
@@ -347,15 +409,41 @@ public static class Markdown
             right.Lines.IsEmpty ? right.Source : right.Lines[0].Raw);
     }
 
-    private static string Serialize(Block b, string nl)
+    private static string SerializeList(Block b, string nl, ListPath path)
     {
-        if (b.Source is { } source)
+        int parent = path.ParentColumn(b.Depth);
+        if (b.Source is not { } source)
         {
-            if (b.Kind != Kind.Number || b.Number == b.OriginalNumber) return source;
-            // 번호만 밀린 항목은 들여쓰기, 기호, 공백과 본문을 원문 그대로 둔다.
-            var marker = Prefix.Match(source).Groups["number"];
-            return source[..marker.Index] + b.Number + source[(marker.Index + marker.Length)..];
+            int column = parent + (b.Kind == Kind.Number ? b.NumberMarker.Length + 1 : 2);
+            path.Visit(b, column);
+            return Serialize(b, nl, parent, column);
         }
+
+        // 같은 항목을 옮기거나 번호가 바뀌어도 원문의 기호, 본문, 개행은 그대로 둔다.
+        var match = ListPrefix.Match(source);
+        var margin = match.Groups["indent"];
+        int indent = Columns(margin.ValueSpan);
+        int oldColumn = ContentColumn(match, indent);
+        var number = match.Groups["number"];
+        if (number.Success && (b.Number != b.OriginalNumber ||
+            !path.ContinuesNumber(b.Depth, b.NumberDelimiter) && int.Parse(number.Value) != b.Number))
+            source = source[..number.Index] + b.Number + source[(number.Index + number.Length)..];
+        if (parent != b.OriginalParentColumn || path.DepthAt(indent) != b.Depth)
+        {
+            indent = parent;
+            source = new string(' ', indent) + source[margin.Length..];
+        }
+        int newColumn = ContentColumn(ListPrefix.Match(source), indent);
+        path.Visit(b, newColumn);
+        if (oldColumn == newColumn) return source;
+        // 9.에서 10.으로 넘어가는 경우처럼 본문 시작 열이 달라지면 이어지는 줄도 맞춘다.
+        return Regex.Replace(source, @"(?<=[\r\n])[ \t]+", m =>
+            new string(' ', newColumn + Math.Max(0, Columns(m.ValueSpan) - oldColumn)));
+    }
+
+    private static string Serialize(Block b, string nl, int indent = 0, int column = 0)
+    {
+        if (b.Source is { } source) return source;
         if (b.Kind == Kind.Rule) return "---";
         if (b.Kind == Kind.Code)
         {
@@ -370,12 +458,8 @@ public static class Markdown
             Kind.Number => b.NumberMarker + " ",
             Kind.Task => b.Done ? "- [x] " : "- [ ] ", _ => ""
         };
-        string continuation = b.Kind switch
-        {
-            Kind.Quote => "> ", Kind.Bullet or Kind.Task => "  ",
-            Kind.Number => new string(' ', prefix.Length), _ => ""
-        };
-        var output = new StringBuilder(prefix);
+        string continuation = b.Kind == Kind.Quote ? "> " : new string(' ', column);
+        var output = new StringBuilder().Append(' ', indent).Append(prefix);
         int start = 0;
         foreach (var line in b.Lines)
         {

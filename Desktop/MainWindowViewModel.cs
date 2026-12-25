@@ -68,6 +68,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool CanUndo => Editor.CanUndo;
     public bool CanRedo => Editor.CanRedo;
     public bool CanFormatInline => Editor.CanFormatInline;
+    public bool CanIndent => Editor.CanIndent();
+    public bool CanOutdent => Editor.CanIndent(outdent: true);
     public bool CanEditLink => Editor.CanEditLink;
     public bool Linked => (Editor.HasSelection ? Editor.CurrentLink : Editor.Style.Link) != null;
     public bool Bold => Editor.Style.Has(Mark.Bold);
@@ -124,6 +126,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public void Undo() => Edit(Editor.Undo);
     public void Redo() => Edit(Editor.Redo);
     public void Toggle(Mark mark) => Edit(() => Editor.Toggle(mark));
+    public void Indent() => Edit(() => Editor.Indent());
+    public void Outdent() => Edit(() => Editor.Indent(outdent: true));
     public void SetStyle(Kind kind) => Edit(() => Editor.SetKind(kind));
     public void ToggleBlock(Kind kind) => Edit(() => Editor.SetKind(Editor.Current.Kind == kind ? Kind.Body : kind));
 

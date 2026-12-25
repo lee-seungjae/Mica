@@ -36,13 +36,15 @@ internal readonly record struct SourceLine(int Start, int Length, string Raw, st
 
 // Eol에는 다음 블록까지의 줄바꿈과 빈 줄이 모두 들어 있다.
 public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source = null,
-    bool Done = false, int Number = 1, string Language = "")
+    bool Done = false, int Number = 1, string Language = "", int Depth = 0)
 {
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
     internal string? UnclosedFence { get; init; }
     internal char NumberDelimiter { get; init; } = '.';
     // 원문에 모두 1을 쓴 목록도 있으므로 열었을 때의 표시 번호를 기준으로 변경 여부를 판단한다.
     internal int OriginalNumber { get; init; } = Number;
+    internal int OriginalParentColumn { get; init; }
+    internal bool OriginalTightStart { get; init; }
     internal bool IsNumbered(char delimiter) => Kind == Kind.Number && NumberDelimiter == delimiter;
     public string NumberMarker => $"{Number}{NumberDelimiter}";
     public string Text => Content.Text;
@@ -67,7 +69,37 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
         }
         return next with { Lines = kept.ToImmutable() };
     }
-    public Block As(Kind kind) => new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol);
+    public Block As(Kind kind) => new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol,
+        Depth: kind is Kind.Bullet or Kind.Number or Kind.Task ? Depth : 0);
+}
+
+// 문서 순서로 읽을 때 각 깊이에서 마지막으로 만난 항목만 기억한다.
+// 부모가 바뀌면 이전 부모의 자식 번호와 들여쓰기 기준도 함께 버린다.
+internal sealed class ListPath
+{
+    private readonly List<(Block Item, int Column)> path = [];
+    public int Count => path.Count;
+    public int ParentColumn(int depth) => depth == 0 ? 0 : path[depth - 1].Column;
+    public int DepthAt(int column)
+    {
+        int depth = Count;
+        // GitHub에서는 빈 항목 뒤에 빈 줄까지 있으면 그 항목이 끝난다.
+        if (depth > 0 && path[^1].Item is { Length: 0, Eol: not ("\n" or "\r\n" or "\r") })
+            depth--;
+        while (depth > 0 && column < ParentColumn(depth)) depth--;
+        return depth;
+    }
+    public bool ContinuesNumber(int depth, char delimiter) =>
+        depth < Count && path[depth].Item.IsNumbered(delimiter);
+    public int Number(int depth, char delimiter, int start) =>
+        ContinuesNumber(depth, delimiter) ? path[depth].Item.Number + 1 : start;
+
+    public void Visit(Block block, int column = 0)
+    {
+        if (!block.IsList) { path.Clear(); return; }
+        if (block.Depth < Count) path.RemoveRange(block.Depth, Count - block.Depth);
+        path.Add((block, column));
+    }
 }
 
 public sealed record Document(ImmutableList<Block> Blocks, string NewLine, string Preamble = "")
@@ -85,6 +117,38 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine, strin
         throw new InvalidOperationException();
     }
 
+    // 자손은 부모 다음부터 같은 깊이 또는 더 얕은 항목 직전까지 연속해서 놓인다.
+    public int SubtreeEnd(int index)
+    {
+        var parent = Blocks[index];
+        int end = index + 1;
+        while (end < Blocks.Count && Blocks[end].IsList && Blocks[end].Depth > parent.Depth) end++;
+        return end;
+    }
+
+    private static void NormalizeLists(ImmutableList<Block>.Builder blocks, int start, int end)
+    {
+        while (start > 0 && blocks[start - 1].IsList) start--;
+        var path = new ListPath();
+        int shift = 0, orphanBase = 0;
+        for (int i = start; i < blocks.Count && (i < end || blocks[i].IsList); i++)
+        {
+            var block = blocks[i];
+            // 부모가 사라지면 남은 하위 목록의 상대 깊이를 보존한 채 함께 올린다.
+            shift = Math.Clamp(block.Depth - orphanBase, 0, shift);
+            if (block.Depth - shift > path.Count)
+            {
+                orphanBase = path.Count;
+                shift = block.Depth - orphanBase;
+            }
+            int depth = block.Depth - shift;
+            int number = block.Kind == Kind.Number ? path.Number(depth, block.NumberDelimiter, block.Number) : block.Number;
+            if (depth != block.Depth || number != block.Number)
+                blocks[i] = block = block with { Depth = depth, Number = number };
+            path.Visit(block);
+        }
+    }
+
     public Document Change(int start, int count, params IEnumerable<Block> replacement)
     {
         var blocks = Blocks.ToBuilder();
@@ -93,26 +157,26 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine, strin
         int added = blocks.Count - (Blocks.Count - count);
         int end = start + added;
 
-        // 첫 항목부터 통째로 지웠다면 남은 첫 항목이 기존 목록의 시작 번호를 이어받는다.
-        if (added == 0 && count > 0 && start < blocks.Count && blocks[start].Kind == Kind.Number &&
-            (start == 0 || !blocks[start - 1].IsNumbered(blocks[start].NumberDelimiter)) &&
-            Blocks.GetRange(start, count).All(b => b.IsNumbered(blocks[start].NumberDelimiter)))
+        // 본문만 편집할 때는 목록 전체를 다시 순회하지 않는다.
+        if (count == 1 && added == 1)
         {
-            blocks[start] = blocks[start] with { Number = Blocks[start].Number };
-            end++;
+            var old = Blocks[start];
+            var next = blocks[start];
+            if (old.Kind == next.Kind && old.Depth == next.Depth &&
+                old.Number == next.Number && old.NumberDelimiter == next.NumberDelimiter)
+                return new(blocks.ToImmutable(), NewLine, Preamble);
         }
 
-        // 교체한 범위와 그 뒤에 이어지는 번호 목록만 갱신한다. 변경 범위 밖에서
-        // 번호가 일치하면 이후 항목도 그대로이므로 일반 글자 입력은 목록을 순회하지 않는다.
-        for (int i = Math.Max(1, start); i < blocks.Count; i++)
+        // 첫 항목을 자손과 함께 지웠다면 남은 첫 형제가 시작 번호를 이어받는다.
+        if (added == 0 && count > 0 && start < blocks.Count && blocks[start].Kind == Kind.Number &&
+            Blocks[start].Depth == blocks[start].Depth && Blocks[start].IsNumbered(blocks[start].NumberDelimiter))
         {
-            var current = blocks[i];
-            var previous = blocks[i - 1];
-            if (current.Kind == Kind.Number && previous.IsNumbered(current.NumberDelimiter) &&
-                current.Number != previous.Number + 1)
-                blocks[i] = current with { Number = previous.Number + 1 };
-            else if (i >= end) break;
+            var item = blocks[start];
+            if (Blocks.GetRange(start, count).All(b => b.IsList && (b.Depth > item.Depth ||
+                b.Depth == item.Depth && b.IsNumbered(item.NumberDelimiter))))
+                blocks[start] = item with { Number = Blocks[start].Number };
         }
+        NormalizeLists(blocks, start, end);
         return new(blocks.ToImmutable(), NewLine, Preamble);
     }
 }

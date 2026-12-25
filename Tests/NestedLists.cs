@@ -1,0 +1,181 @@
+using Mica;
+using static Checks;
+
+static class NestedLists
+{
+    private static void Check(Editor editor, string expected, params int[] depths)
+    {
+        var doc = editor.Doc;
+        Eq(doc.Blocks.Select(b => b.Depth).SequenceEqual(depths), true, $"화면의 목록 깊이 {expected}");
+        var saved = Markdown.Write(doc);
+        Eq(saved, expected, "들여쓰기와 번호를 반영한 저장");
+        var read = Markdown.Read(saved);
+        Eq(read.Text, doc.Text, "재열기 후 보이는 글자와 줄바꿈");
+        static IEnumerable<(Kind, int, int, bool)> Shape(Document d) =>
+            d.Blocks.Select(b => (b.Kind, b.Depth, b.Number, b.Done));
+        Eq(Shape(read).SequenceEqual(Shape(doc)), true, $"재열기 후 계층과 번호, 체크 상태 {saved}");
+        Eq(read.Blocks.SelectMany(b => b.Content.Styles).SequenceEqual(doc.Blocks.SelectMany(b => b.Content.Styles)),
+            true, "목록의 글자별 서식 보존");
+        Eq(Markdown.Write(read), saved, "재저장 후 원문 유지");
+    }
+
+    public static void Run()
+    {
+        const string mixed = "5. 교통\r\n   - [x] 항공권\r\n     * __날짜__  \r\n       확인\r\n" +
+            "   - [ ] 차량\r\n1. 숙소\r\n   1)  호텔\r\n   1)  민박\r\n1. 짐";
+        var read = new Editor(Markdown.Read(mixed));
+        Check(read, mixed, 0, 1, 2, 1, 0, 1, 1, 0);
+        Eq(read.Doc.Blocks.Where(b => b.Kind == Kind.Number).Select(b => b.Number).SequenceEqual([5, 6, 1, 2, 7]),
+            true, "부모와 자식 목록의 번호를 독립적으로 계산");
+        Eq(read.Doc.Text, "교통\n항공권\n날짜\n확인\n차량\n숙소\n호텔\n민박\n짐", "목록 기호와 들여쓰기는 편집 글자에서 제외");
+        read.Move(read.Doc.Start(3) + 2);
+        read.Insert(" 예약");
+        Check(read, mixed.Replace("차량", "차량 예약"), 0, 1, 2, 1, 0, 1, 1, 0);
+        var tab = new Editor(Markdown.Read("- 부모\n\t- 자식\n\t\t- 손자"));
+        Check(tab, "- 부모\n\t- 자식\n\t\t- 손자", 0, 1, 2);
+        var code = new Editor(Markdown.Read("    - 코드\n\n```\n- 항목\n  - 내부\n```"));
+        Eq(code.Doc.Blocks.Any(b => b.IsList), false, "들여쓴 코드와 코드 블록 내부는 목록에서 제외");
+
+        Indent();
+        Enter();
+        Numbers();
+        Clipboard();
+    }
+
+    private static void Indent()
+    {
+        var edit = new Editor(Markdown.Read("- 여행 준비\n  - 숙소\n  - 항공권\n- 여행 일정"));
+        edit.Indent();
+        edit.Indent(outdent: true);
+        Eq(edit.CanUndo, false, "부모가 될 앞 항목이 없거나 이미 최상위이면 목록 깊이 유지");
+        edit.Move(edit.Doc.Start(1));
+        edit.Indent();
+        Eq(edit.CanUndo, false, "첫 자식을 두 단계 아래로 건너뛰어 들여쓰지 않음");
+        edit.Indent(outdent: true);
+        Check(edit, "- 여행 준비\n- 숙소\n  - 항공권\n- 여행 일정", 0, 0, 1, 0);
+        edit.Undo();
+        edit.Delete(true);
+        Check(edit, "- 여행 준비\n- 숙소\n  - 항공권\n- 여행 일정", 0, 0, 1, 0);
+        edit.Delete(true);
+        Eq(edit.Current.Kind, Kind.Body, "최상위에서 Backspace로 본문 전환");
+        Eq(edit.Doc.Blocks[2].Depth, 0, "부모가 본문이 된 자식은 최상위로 이동");
+
+        const string source = "- 앞\n- 부모\n  - [x] 자식\n    - 손자\n- 형제\n  - 자식2\n- 끝";
+        var multi = new Editor(Markdown.Read(source));
+        int anchor = multi.Doc.Start(5), caret = multi.Doc.Start(1);
+        multi.Select(anchor, caret);
+        int changes = 0;
+        multi.Changed += () => changes++;
+        multi.Indent();
+        Eq(changes, 1, "여러 항목과 자손을 한 번에 이동");
+        Eq((multi.Anchor, multi.Caret), (anchor, caret), "역방향 선택 범위 보존");
+        Check(multi, "- 앞\n  - 부모\n    - [x] 자식\n      - 손자\n  - 형제\n    - 자식2\n- 끝", 0, 1, 2, 3, 1, 2, 0);
+        multi.Undo();
+        Eq(Markdown.Write(multi.Doc), source, "한 번에 전체 들여쓰기 취소");
+        multi.Redo();
+        multi.Indent(outdent: true);
+        Check(multi, source, 0, 0, 1, 2, 0, 1, 0);
+        multi.Select(caret, multi.Doc.Start(4));
+        multi.Indent();
+        Eq(multi.Doc.Blocks[4].Depth, 0, "선택 끝에 걸친 다음 항목은 이동하지 않음");
+    }
+
+    private static void Enter()
+    {
+        var edit = new Editor(Markdown.Read("5. 부모\n   - 자식\n     - 손자\n6. 마지막"));
+        edit.Move(2);
+        edit.Enter();
+        Eq(edit.Caret, edit.Doc.Start(3), "자손 다음의 새 형제에 캐럿 배치");
+        edit.Compose("ㅎ", 1, 1);
+        edit.Insert("한");
+        Check(edit, "5. 부모\n   - 자식\n     - 손자\n6. 한\n7. 마지막", 0, 1, 2, 0, 0);
+        edit.Undo();
+        edit.Undo();
+        edit.Move(edit.Doc.Start(1) + 1);
+        edit.Enter();
+        Check(edit, "5. 부모\n   - 자\n     - 손자\n   - 식\n6. 마지막", 0, 1, 2, 1, 0);
+        edit.Move(edit.Doc.Start(3) + 1);
+        edit.Enter(lineBreak: true);
+        edit.Insert("계속");
+        Check(edit, "5. 부모\n   - 자\n     - 손자\n   - 식  \n     계속\n6. 마지막", 0, 1, 2, 1, 0);
+
+        var task = new Editor(Markdown.Read("- 준비\n  - [x] 확인"));
+        task.Move(task.Doc.Text.Length);
+        task.Enter();
+        Eq((task.Current.Depth, task.Current.Done), (1, false), "새 하위 체크 항목은 미완료");
+        task.Enter();
+        Eq((task.Current.Depth, task.Current.Kind), (0, Kind.Task), "빈 하위 항목은 한 단계만 내어쓰기");
+        task.Enter();
+        Eq(task.Current.Kind, Kind.Body, "최상위 빈 항목에서 목록 종료");
+
+        var after = new Editor(Markdown.Read("- 부모\n  - 자식\n    - 손자"));
+        after.Enter(after: true);
+        after.Insert("본문");
+        Check(after, "- 부모\n  - 자식\n    - 손자\n\n본문", 0, 1, 2, 0);
+    }
+
+    private static void Numbers()
+    {
+        var edit = new Editor(Markdown.Read("8. 앞\n9. 부모\n   - __자식__  \n     계속\n10. 뒤"));
+        edit.Move(1);
+        edit.Enter();
+        edit.Insert("추가");
+        Check(edit, "8. 앞\n9. 추가\n10. 부모\n    - __자식__  \n      계속\n11. 뒤", 0, 0, 0, 1, 0);
+        edit.Select(edit.Doc.Start(1), edit.Doc.Start(2));
+        edit.Delete(false);
+        Check(edit, "8. 앞\n9. 부모\n   - __자식__  \n     계속\n10. 뒤", 0, 0, 1, 0);
+        edit.Select(0, edit.Doc.Start(3));
+        edit.Delete(false);
+        Check(edit, "8. 뒤", 0);
+
+        var group = new Editor(Markdown.Read("5. 가\n6. 나\n7. 다\n8. 라"));
+        group.Select(group.Doc.Start(1), group.Doc.Start(3));
+        group.Indent();
+        Check(group, "5. 가\n   1. 나\n   2. 다\n6. 라", 0, 1, 1, 0);
+        group.Indent(outdent: true);
+        Check(group, "5. 가\n6. 나\n7. 다\n8. 라", 0, 0, 0, 0);
+
+        var reset = new Editor(Markdown.Read("1. 가\n   1. 나\n   2. 다\n   3. 라\n2. 마"));
+        reset.Move(reset.Doc.Start(1));
+        reset.Indent(outdent: true);
+        Check(reset, "1. 가\n2. 나\n   1. 다\n   2. 라\n3. 마", 0, 0, 1, 1, 0);
+
+        // 빈 줄이 없으면 GitHub에서 '3. 뒤'를 앞 항목의 본문으로 해석한다.
+        var promoted = new Editor(Markdown.Read("- 상위\n  - 중간\n    - 앞\n    3. 뒤"));
+        promoted.Move(promoted.Doc.Start(2));
+        promoted.Indent(outdent: true);
+        Check(promoted, "- 상위\n  - 중간\n  - 앞\n\n    3. 뒤", 0, 1, 1, 2);
+        var empty = Type("- 부모");
+        empty.Enter();
+        empty.Indent();
+        Check(empty, "- 부모\n\n  - ", 0, 1);
+        empty.Select(0, 2);
+        empty.Delete(true);
+        Check(empty, "- \n  - ", 0, 1);
+        var separated = new Editor(Markdown.Read("- \n\n  - 다음"));
+        Check(separated, "- \n\n  - 다음", 0, 0);
+        var loose = new Editor(Markdown.Read("- 부모\n\n  - 다음"));
+        loose.Select(0, 2);
+        loose.Delete(true);
+        Check(loose, "- \n  - 다음", 0, 1);
+    }
+
+    private static void Clipboard()
+    {
+        var edit = new Editor(Markdown.Read("- 여행\n  - [x] **숙소**\n    - [위치](https://example.org)\n  - 교통"));
+        edit.Select(edit.Doc.Start(1), edit.Doc.Start(3));
+        var copy = edit.CopySelection();
+        Eq(Markdown.Write(copy), "- [x] **숙소**\n  - [위치](https://example.org)", "복사한 하위 목록을 독립된 목록으로 변환");
+        var paste = new Editor(Markdown.Read("- 새 목록\n  - "));
+        paste.Move(paste.Doc.Text.Length);
+        paste.Paste(copy);
+        Check(paste, "- 새 목록\n  - [x] **숙소**\n    - [위치](https://example.org)", 0, 1, 2);
+        paste.Move(paste.Doc.Start(1) + 2);
+        paste.Paste("- 다른 숙소\n  - 주소");
+        Check(paste, "- 새 목록\n  - [x] **숙소**\n    - [위치](https://example.org)\n  - 다른 숙소\n    - 주소",
+            0, 1, 2, 1, 2);
+        paste.Undo();
+        paste.SetKind(Kind.Number);
+        Check(paste, "- 새 목록\n  1. **숙소**\n     - [위치](https://example.org)", 0, 1, 2);
+    }
+}

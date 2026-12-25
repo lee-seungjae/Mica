@@ -53,7 +53,7 @@
     </Grid>
 
     <Border Grid.Row="1" Background="#F8FAF9" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1">
-      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,17,*,*,*,*" MaxWidth="606" Margin="4,0"
+      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,17,*,*,*,*,*,*" MaxWidth="688" Margin="4,0"
             VerticalAlignment="Center" IsEnabled="{Binding !Busy}">
         <Button Grid.Column="0" Name="UndoButton" Classes="tool" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
                 AutomationProperties.Name="실행 취소" ToolTip.Tip="실행 취소   Ctrl+Z">
@@ -133,7 +133,15 @@
                       AutomationProperties.Name="체크리스트" ToolTip.Tip="체크리스트">
           <Path Classes="icon" Data="M8 5H16Q19 5 19 8V16Q19 19 16 19H8Q5 19 5 16V8Q5 5 8 5Z M8 12L11 15L16 9" />
         </ToggleButton>
-        <ToggleButton Grid.Column="14" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <Button Grid.Column="14" Name="OutdentButton" Classes="tool" Command="{Binding Outdent}" IsEnabled="{Binding CanOutdent}"
+                AutomationProperties.Name="목록 내어쓰기" ToolTip.Tip="목록 내어쓰기   Shift+Tab">
+          <Path Classes="icon" StrokeLineCap="Round" Data="M4 5H20 M11 10H20 M11 14H20 M4 19H20 M7 9L4 12L7 15" />
+        </Button>
+        <Button Grid.Column="15" Name="IndentButton" Classes="tool" Command="{Binding Indent}" IsEnabled="{Binding CanIndent}"
+                AutomationProperties.Name="목록 들여쓰기" ToolTip.Tip="목록 들여쓰기   Tab">
+          <Path Classes="icon" StrokeLineCap="Round" Data="M4 5H20 M11 10H20 M11 14H20 M4 19H20 M4 9L7 12L4 15" />
+        </Button>
+        <ToggleButton Grid.Column="16" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Quote}" IsChecked="{Binding Quote, Mode=OneWay}"
                       AutomationProperties.Name="인용문" ToolTip.Tip="인용문">
           <Path Classes="icon" StrokeThickness="0" Fill="{Binding $parent[Button].Foreground}"

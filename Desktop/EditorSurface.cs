@@ -262,6 +262,7 @@ public sealed partial class EditorSurface : Control
         if (Editor.Composition != null)
         {
             if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y) e.Handled = true;
+            if (e.Key == Key.Tab && Editor.Current.IsList) e.Handled = true;
             return;
         }
         if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
@@ -296,6 +297,10 @@ public sealed partial class EditorSurface : Control
             case Key.Enter when !ctrl && !shift && Editor.Current.IsMermaid:
                 Command(() => DiagramRequested?.Invoke()); return;
             case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
+            case Key.Tab when !ctrl && Editor.Current.IsList:
+                if (shift) Command(Model.Outdent);
+                else Command(Model.Indent);
+                return;
             case Key.Tab when Editor.Current.Kind == Kind.Code && !Editor.Current.IsMermaid: Editor.Insert("    "); break;
             case Key.Escape: CancelPointer(); Editor.Move(Editor.Caret); break;
             case Key.Left or Key.Right:
