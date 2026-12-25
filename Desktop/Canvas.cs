@@ -16,7 +16,8 @@ public sealed partial class Workspace
     private sealed record Row(Block Block, TextLayout Layout, int Start, float X, float Y, float Width)
     {
         public float Bottom => Y + Layout.Height;
-        public Rect Caret(int offset) => Layout.GetCaretRect(new(Math.Clamp(offset - Start, 0, Block.Length))).Offset(X, Y);
+        public Rect Caret(int offset, TextAffinity affinity = TextAffinity.Downstream) =>
+            Layout.GetCaretRect(new(Math.Clamp(offset - Start, 0, Block.Length), affinity)).Offset(X, Y);
         public List<Rect> Boxes(int a, int b)
         {
             List<Rect> rects = [];
@@ -81,9 +82,12 @@ public sealed partial class Workspace
         return layout;
     }
 
-    public Rect GetCaretRect() => rows.Count > Editor.Row ? rows[Editor.Row].Caret(Editor.Caret) : new(0, 0, 2, 22);
+    public Rect GetCaretRect() => rows.Count > Editor.Row
+        ? rows[Editor.Row].Caret(Editor.Caret, vertical?.Affinity ?? TextAffinity.Downstream)
+        : new(0, 0, 2, 22);
     public Rect GetTextBounds(TextInputRange range)
     {
+        if (range.IsEmpty && range.Start == Editor.Caret) return GetCaretRect();
         int index = Editor.Doc.Locate(range.Start).Index;
         if (index >= rows.Count) return GetCaretRect();
         var r = rows[index];

@@ -30,7 +30,7 @@ public sealed partial class Workspace : Component, ITextInputClient
     private readonly Ref<Element> surface = new();
     private int revision;
     private float scroll, maxScroll;
-    private float? desiredX;
+    private (float X, TextAffinity Affinity)? vertical;
     private string? hover;
     private bool Dirty => Editor.Doc != saved;
     public Workspace() => saved = Editor.Doc;
@@ -50,7 +50,8 @@ public sealed partial class Workspace : Component, ITextInputClient
         OnKeyDown = HandleKey,
         OnWheel = e =>
         {
-            scroll = Math.Clamp(scroll - e.DeltaY * (e.DeltaMode == WheelDeltaMode.Line ? 36 : 1), 0, maxScroll);
+            // AwAUI dispatches viewport deltas in logical pixels, including line-mode wheels.
+            scroll = Math.Clamp(scroll + e.DeltaY, 0, maxScroll);
             menu = false;
             e.PreventDefault();
             Refresh(false);
@@ -97,7 +98,7 @@ public sealed partial class Workspace : Component, ITextInputClient
         if (busy || e.Button != PointerButtons.Left) return;
         surface.Current?.Focus();
         Editor.FinishComposition();
-        desiredX = null;
+        vertical = null;
         status = "";
         var hit = buttons.LastOrDefault(b => b.Bounds.Contains(e.Position));
         bool open = menu;
@@ -145,7 +146,8 @@ public sealed partial class Workspace : Component, ITextInputClient
         bool ctrl = e.HasPrimaryModifier;
         status = "";
         if (menu) menu = false;
-        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown)) desiredX = null;
+        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown or PhysicalKey.ShiftLeft or PhysicalKey.ShiftRight))
+            vertical = null;
         switch (e.PhysicalKey)
         {
             case PhysicalKey.KeyA when ctrl: Editor.Select(0, Length); break;
@@ -199,20 +201,39 @@ public sealed partial class Workspace : Component, ITextInputClient
                 }
                 break;
             case PhysicalKey.ArrowUp or PhysicalKey.ArrowDown:
-                if (Editor.Row >= rows.Count) break;
-                var row = rows[Editor.Row];
-                var rect = GetCaretRect();
-                desiredX ??= rect.X;
-                bool down = e.PhysicalKey == PhysicalKey.ArrowDown;
-                float y = down ? rect.Bottom + 1 : rect.Top - 1;
-                if (down && y >= row.Y + row.Layout.Height && Editor.Row + 1 < rows.Count) y = rows[Editor.Row + 1].Y + 1;
-                if (!down && y <= row.Y && Editor.Row > 0) y = rows[Editor.Row - 1].Bottom - 1;
-                Editor.Move(Hit(new Point(desiredX.Value, y)), shift);
+                MoveVertical(e.PhysicalKey == PhysicalKey.ArrowDown, shift);
                 break;
             default: return;
         }
         e.PreventDefault();
         Refresh();
+    }
+
+    private void MoveVertical(bool down, bool extend)
+    {
+        int index = Editor.Row;
+        if (index >= rows.Count) return;
+        var row = rows[index];
+        var caret = GetCaretRect();
+        float x = vertical?.X ?? caret.X;
+
+        // Pick the adjacent visual line directly. A global pointer hit test can
+        // resolve back to the same block when a compact blank line overlaps it.
+        int line = 0;
+        while (line + 1 < row.Layout.LineCount && row.Layout.GetLine(line + 1).Top <= caret.Center.Y - row.Y)
+            line++;
+        int step = down ? 1 : -1;
+        line += step;
+        if (line < 0 || line >= row.Layout.LineCount)
+        {
+            index += step;
+            if (index < 0 || index >= rows.Count) return;
+            row = rows[index];
+            line = down ? 0 : row.Layout.LineCount - 1;
+        }
+        var pos = row.Layout.HitTestLine(line, x - row.X);
+        vertical = (x, pos.Affinity);
+        Editor.Move(row.Start + Math.Min(pos.Offset, row.Block.Length), extend);
     }
 
     private async void Run(Func<Task> action)
@@ -277,7 +298,7 @@ public sealed partial class Workspace : Component, ITextInputClient
     public TextInputRange Selection
     {
         get => new(Editor.Start, Editor.End);
-        set { Editor.Select(value.Start, value.End); Refresh(); }
+        set { vertical = null; Editor.Select(value.Start, value.End); Refresh(); }
     }
     public TextInputRange? Composition => Editor.Composition is { } c ? new(c.Start, c.End) : null;
     public string GetText(TextInputRange range)
@@ -288,6 +309,7 @@ public sealed partial class Workspace : Component, ITextInputClient
     public void SetComposition(string text, TextInputRange selection)
     {
         if (busy) return;
+        vertical = null;
         Editor.Compose(text, selection.Start, selection.End);
         Refresh();
     }
@@ -295,7 +317,7 @@ public sealed partial class Workspace : Component, ITextInputClient
     {
         if (busy) return;
         status = "";
-        desiredX = null;
+        vertical = null;
         menu = false;
         Editor.Insert(text);
         Refresh();
@@ -303,6 +325,7 @@ public sealed partial class Workspace : Component, ITextInputClient
     public void ReplaceRange(TextInputRange range, string text)
     {
         if (busy) return;
+        vertical = null;
         Editor.FinishComposition();
         Editor.Select(range.Start, range.End);
         Editor.Insert(text);

@@ -39,6 +39,17 @@ void Pointer(RawPointerEventType type, int x, int y)
     Frames();
 }
 Eq(window.TextInput!.Client == workspace, true, "surface focus");
+// Walk the opening heading, its subtitle, the blank line and the next heading.
+for (int i = 1; i <= 3; i++)
+{
+    Key(PhysicalKey.ArrowDown);
+    Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(i), $"sample down to row {i}");
+}
+for (int i = 2; i >= 0; i--)
+{
+    Key(PhysicalKey.ArrowUp);
+    Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(i), $"sample up to row {i}");
+}
 var task = workspace.GetTextBounds(TextInputRange.Caret(workspace.Editor.Doc.Start(10)));
 Pointer(RawPointerEventType.Down, (int)task.X - 20, (int)task.Center.Y);
 Pointer(RawPointerEventType.Up, (int)task.X - 20, (int)task.Center.Y);
@@ -70,6 +81,40 @@ var output = files.CreateFile("test.md", "");
 files.EnqueueSaveFile(output);
 Key(PhysicalKey.KeyS, KeyModifiers.Control);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n**본문**", "save file");
+
+void Wheel(float delta, WheelDeltaMode mode)
+{
+    window.SendPointer(RawPointerEvent.CreateWheel(new Point(500, 400), 0, delta, mode,
+        mode == WheelDeltaMode.Pixel, ScrollPhase.None, ScrollPhase.None,
+        PointerButtons.None, KeyModifiers.None, TimeSpan.Zero));
+    Frames();
+}
+string navigation = "# 제목\n본문\n\n\n다음 문단\n" + string.Join('\n', Enumerable.Repeat("긴 문서", 40));
+files.EnqueueOpenFile(files.CreateFile("navigation.md", navigation));
+Key(PhysicalKey.KeyO, KeyModifiers.Control);
+float top = workspace.GetCaretRect().Y;
+// Raw wheel events are positive upwards and already use logical pixels.
+Wheel(-48, WheelDeltaMode.Line);
+Eq(workspace.GetCaretRect().Y, top - 48, "wheel down scrolls once by the supplied distance");
+Wheel(48, WheelDeltaMode.Line);
+Eq(workspace.GetCaretRect().Y, top, "wheel up returns to top");
+Wheel(-12.5f, WheelDeltaMode.Pixel);
+Eq(workspace.GetCaretRect().Y, top - 12.5f, "trackpad down");
+Wheel(20, WheelDeltaMode.Pixel);
+Eq(workspace.GetCaretRect().Y, top, "trackpad up stops at top");
+Eq(workspace.Editor.Caret, 0, "scrolling leaves the caret in place");
+for (int i = 1; i <= 4; i++)
+{
+    Key(PhysicalKey.ArrowDown, KeyModifiers.Shift);
+    Eq(workspace.Editor.Anchor, 0, "Shift+Down preserves the selection anchor");
+    Eq(workspace.Editor.Row, i, "Shift+Down crosses consecutive empty rows");
+}
+Eq(workspace.Editor.SelectedText, "제목\n본문\n\n\n", "selection through empty rows");
+workspace.Selection = TextInputRange.Caret(workspace.Editor.Doc.Start(1) + 1);
+Frames();
+for (int i = 0; i < 3; i++) Key(PhysicalKey.ArrowDown);
+Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(4) + 1, "restore column after empty rows");
+
 files.EnqueueOpenFile(files.CreateFile("notes.md", "\uFEFF#   제목\r\n__내용__\r\n*  끝"));
 Key(PhysicalKey.KeyO, KeyModifiers.Control);
 Eq(workspace.Editor.Doc.Text, "제목\n내용\n끝", "open file");
@@ -95,4 +140,8 @@ Text(new string('가', 160));
 var wrapped = workspace.GetCaretRect();
 Key(PhysicalKey.ArrowUp);
 Eq(workspace.GetCaretRect().Y < wrapped.Y, true, "wrapped line navigation");
+Key(PhysicalKey.ArrowDown);
+Eq(workspace.GetCaretRect(), wrapped, "down returns to the same column on the last wrapped line");
+Key(PhysicalKey.ArrowDown);
+Eq(workspace.Editor.Caret, workspace.Length, "down at document end stays in place");
 Console.WriteLine($"{Checks.Count} checks passed");
