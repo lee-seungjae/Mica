@@ -98,7 +98,13 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             var (i, at) = state.Doc.Locate(Math.Min(state.Anchor, state.Caret));
             var line = state.Doc.Blocks[i];
             var styles = line.Content.Styles;
-            if (state.Anchor != state.Caret) return line.Length == 0 ? default : styles[Math.Min(at, line.Length - 1)];
+            if (state.Anchor != state.Caret)
+            {
+                if (line.Length == 0) return default;
+                int end = Math.Min(line.Length, at + Math.Abs(state.Anchor - state.Caret));
+                while (at + 1 < end && styles[at].Image != null) at++;
+                return styles[Math.Min(at, line.Length - 1)] with { Image = null };
+            }
 
             // 서식마다 양옆이 같을 때만 이어받는다. 블록 가장자리의 바깥쪽은 평문이다.
             // 직접 켠 서식은 커서를 옮길 때까지 우선하지만 링크 주소는 항상 양옆에서 구한다.
@@ -116,7 +122,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             pos = Math.Clamp(pos, 0, Doc.Text.Length);
             var (i, offset) = Doc.Locate(pos);
             var b = Doc.Blocks[i];
-            if (!b.IsFigure || offset == 0 || offset == b.Length) return pos;
+            if (!b.IsMermaid || offset == 0 || offset == b.Length) return pos;
             return pos - offset + (right ? b.Length : 0);
         }
         Snapshot = new(Doc, Edge(anchor, anchor > caret), Edge(caret, caret > anchor));
@@ -144,17 +150,35 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     }
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
 
-    public void InsertImages(IReadOnlyList<DocumentImage> images)
+    public DocumentImage? SelectedImage
+    {
+        get
+        {
+            if (End - Start != 1) return null;
+            var (index, offset) = Doc.Locate(Start);
+            var block = Doc.Blocks[index];
+            return offset < block.Length ? block.Content.Styles[offset].Image : null;
+        }
+    }
+
+    public void InsertImages(IReadOnlyList<DocumentImage> images, bool inline = false)
     {
         if (images.Count == 0 || Composition != null) return;
-        Paste(new Document([.. images.Select(image => image.AsBlock(ParagraphGap))], Doc.NewLine));
+        if (inline && Doc.Blocks[Doc.Locate(Start).Index].Kind != Kind.Code)
+        {
+            var content = new Rich(new string('\uFFFC', images.Count),
+                [.. images.Select(image => new Ink(Mark.Plain, Image: image))]);
+            Paste(new Document([new Block(Kind.Body, content, "")], Doc.NewLine) { StartsInline = true, EndsInline = true });
+        }
+        else Paste(new Document([.. images.Select(image => new Block(Kind.Body, image.AsRich(), ParagraphGap))], Doc.NewLine));
     }
 
     public void EditImage(DocumentImage image)
     {
-        if (Current.Image is not { } old || image == old || Composition != null) return;
-        int at = Doc.Start(Row);
-        Apply(new(Doc.Change(Row, 1, image.AsBlock(Current.Eol)), at, at + 1));
+        if (SelectedImage is not { } old || image == old || Composition != null) return;
+        var (index, offset) = Doc.Locate(Start);
+        var edited = Doc.Blocks[index].WithImage(offset, image);
+        Apply(Snapshot with { Doc = Doc.Change(index, 1, edited) });
     }
 
     // 디스크에 기록한 경로를 반영하되 저장 자체는 편집 기록을 만들지 않는다.
@@ -243,7 +267,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         var (j, b) = doc.Locate(to);
         var first = doc.Blocks[i];
         var last = doc.Blocks[j];
-        if (i < j && !first.IsFigure && !last.IsFigure && (first.Kind == Kind.Code || last.Kind == Kind.Code))
+        if (i < j && !first.IsMermaid && !last.IsMermaid && (first.Kind == Kind.Code || last.Kind == Kind.Code))
         {
             // 일반 입력도 IME의 선택 교체와 같이 삭제 후 남은 블록에 입력한다.
             // 중간 문서는 화면이나 실행 취소 기록에 따로 노출하지 않는다.
@@ -262,10 +286,10 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
                 return new(doc.Change(i, j - i + 1, first with { Eol = last.Eol }), from, from);
         }
         int insertion = from;
-        // 선택 범위가 그림 경계에서 시작하거나 끝나면 범위 밖의 그림을 합치지 않는다.
-        if (i < j && first.IsFigure && a == first.Length)
+        // 선택 범위가 도표 경계에서 시작하거나 끝나면 범위 밖의 도표를 합치지 않는다.
+        if (i < j && first.IsMermaid && a == first.Length)
         {
-            if (i + 1 == j && last.IsFigure && b == 0)
+            if (i + 1 == j && last.IsMermaid && b == 0)
             {
                 if (text.Length == 0) return Snapshot;
                 var between = new Block(Kind.Body, Rich.Plain(text), ParagraphGap);
@@ -276,12 +300,12 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             insertion++;
             a = 0;
         }
-        if (i < j && last.IsFigure && b == 0)
+        if (i < j && last.IsMermaid && b == 0)
         {
             last = doc.Blocks[--j];
             b = last.Length;
         }
-        if (first.IsFigure && from == to && first.Length > 0)
+        if (first.IsMermaid && from == to && first.Length > 0)
         {
             // 그림 앞뒤에 입력한 글은 별도 문단에 둔다.
             var body = new Block(Kind.Body, Rich.Plain(text), a == 0 ? ParagraphGap : first.Eol);
@@ -290,7 +314,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             int at = from + (a == 0 ? 0 : 1) + text.Length;
             return new(doc, at, at);
         }
-        if (first.IsFigure) first = first.As(Kind.Body);
+        if (first.IsMermaid) first = first.As(Kind.Body);
         var prefix = first.Content.Slice(0, a);
         var suffix = last.Content.Tail(b);
         if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
@@ -367,12 +391,12 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     {
         var (first, from) = Doc.Locate(Start);
         var (last, to) = Doc.Locate(End);
-        if (first < last && from == Doc.Blocks[first].Length && Doc.Blocks[first].IsFigure)
+        if (first < last && from == Doc.Blocks[first].Length && Doc.Blocks[first].IsMermaid)
         {
             first++;
             from = 0;
         }
-        if (first < last && to == 0 && Doc.Blocks[last].IsFigure)
+        if (first < last && to == 0 && Doc.Blocks[last].IsMermaid)
             to = Doc.Blocks[--last].Length;
         if (first < last && to == 0 && Doc.Blocks[last - 1].IsList)
             to = Doc.Blocks[--last].Length;
@@ -392,7 +416,11 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
                 Eol = i == last ? "" : block.IsList ? Doc.NewLine : ParagraphGap
             });
         }
-        return new Document(blocks.ToImmutable(), Doc.NewLine);
+        return new Document(blocks.ToImmutable(), Doc.NewLine)
+        {
+            StartsInline = from > 0 || first == last && to < Doc.Blocks[last].Length,
+            EndsInline = to < Doc.Blocks[last].Length || first == last && from > 0
+        };
     }
 
     public void Paste(string text)
@@ -410,7 +438,9 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
         var last = Doc.Blocks[j];
-        bool images = paste.Blocks.All(block => block.Kind == Kind.Image);
+        bool separateFirst = paste.Blocks[0].IsImageParagraph && !paste.StartsInline;
+        bool separateLast = paste.Blocks[^1].IsImageParagraph && !paste.EndsInline;
+        bool images = separateFirst && separateLast && paste.Blocks.All(block => block.IsImageParagraph);
         if (images && (first is { Kind: Kind.Code, IsMermaid: false } ||
             !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1))
         {
@@ -420,7 +450,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             a = b = first.Length;
         }
         else if (first is { Kind: Kind.Code, IsMermaid: false }) { Insert(paste.PlainText, false); return; }
-        if (first.IsFigure && a == 0 && End > Start) first = first.As(Kind.Body);
+        if (first.IsMermaid && a == 0 && End > Start) first = first.As(Kind.Body);
 
         Block Before(Block left, Block right) =>
             left with { Eol = left.IsList && right.IsList ? Doc.NewLine : ParagraphGap };
@@ -444,7 +474,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
                 return;
             }
         }
-        if (paste.Blocks[0].Kind == Kind.Body && !first.IsFigure)
+        if (paste.Blocks[0].Kind == Kind.Body && !separateFirst && !first.IsMermaid)
         {
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
                 blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
@@ -457,7 +487,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         if (b < last.Length)
         {
             var tail = blocks[^1];
-            if (paste.Blocks[^1].Kind == Kind.Body && !last.IsFigure)
+            if (paste.Blocks[^1].Kind == Kind.Body && !separateLast && !last.IsMermaid)
                 blocks[^1] = tail.Edit(tail.Content + last.Content.Tail(b));
             else
             {
@@ -467,7 +497,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             }
         }
         // 그림 뒤에 이어 쓸 문단이 없으면 빈 본문을 같은 편집 명령으로 만든다.
-        bool follow = paste.Blocks[^1].Kind == Kind.Image && b == last.Length;
+        bool follow = separateLast && b == last.Length;
         if (follow && (j + 1 == Doc.Blocks.Count || Doc.Blocks[j + 1].Kind != Kind.Body))
         {
             blocks[^1] = blocks[^1] with { Eol = ParagraphGap };
@@ -531,7 +561,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             "> " => Kind.Quote,
             "- " or "* " or "+ " => Kind.Bullet,
             "[] " or "[ ] " or "[x] " or "[X] " => Kind.Task,
-            "```" => Kind.Code,
+            "```" when !value.HasImages => Kind.Code,
             "---" when row.Length == at => Kind.Rule,
             _ when Regex.IsMatch(left, @"^\d{1,9}\. $") => Kind.Number,
             _ => null
@@ -558,6 +588,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         if (open > 0 && left[open - 1] == '\\') return;
         var flag = token switch { "**" or "__" => Mark.Bold, "~~" => Mark.Strike, "`" => Mark.Code, _ => Mark.Italic };
         var middle = value.Slice(open + token.Length, at - open - token.Length * 2);
+        if (flag == Mark.Code && middle.HasImages) return;
         middle = middle with { Styles = [.. middle.Styles.Select(s => s.Set(flag, true))] };
         var result = value.Slice(0, open) + middle + value.Tail(at);
         int next = Caret - token.Length * 2;
@@ -568,9 +599,9 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, pending));
     }
 
-    public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind is not (Kind.Code or Kind.Image);
+    public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code;
 
-    public bool CanEditLink => Current.Kind is not (Kind.Code or Kind.Rule or Kind.Image) &&
+    public bool CanEditLink => Current.Kind is not (Kind.Code or Kind.Rule) &&
         !Doc.Text.AsSpan(Start, End - Start).Contains('\n');
 
     public string? CurrentLink => CanEditLink ? LinkRange().Url : null;
@@ -620,17 +651,22 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         {
             var block = Doc.Blocks[i];
             int from = Math.Max(0, Start - start), to = Math.Min(block.Length, End - start);
-            if (from < to && block.Kind is not (Kind.Code or Kind.Image)) yield return (i, from, to);
+            if (from < to && block.Kind != Kind.Code)
+            {
+                while (from < to && block.Content.Styles[from].Image != null) from++;
+                if (from < to) yield return (i, from, to);
+            }
             start += block.Length + 1;
         }
     }
 
     public void Toggle(Mark mark)
     {
+        if (!CanFormatInline) return;
         bool on = !Style.Has(mark);
         if (!HasSelection)
         {
-            if (CanFormatInline) Snapshot = Snapshot with { Pending = Snapshot.Pending.Set(mark, on) };
+            Snapshot = Snapshot with { Pending = Snapshot.Pending.Set(mark, on) };
             return;
         }
         var blocks = Doc.Blocks.ToBuilder();
@@ -638,7 +674,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         {
             var block = blocks[i];
             var ink = block.Content.Styles.ToBuilder();
-            for (int j = from; j < to; j++) ink[j] = ink[j].Set(mark, on);
+            for (int j = from; j < to; j++)
+                if (ink[j].Image == null) ink[j] = ink[j].Set(mark, on);
             blocks[i] = block.Edit(new(block.Text, ink.ToImmutable()));
         }
         Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
@@ -648,11 +685,12 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     {
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         var selected = Doc.Blocks.GetRange(first, last - first + 1);
-        if (kind == Kind.Image || selected.All(b => b.Kind == kind || b.Kind == Kind.Image)) return;
+        bool Keep(Block block) => block.Kind == kind || kind is Kind.Code or Kind.Rule && block.Content.HasImages;
+        if (selected.All(Keep)) return;
         var blocks = new List<Block>();
         foreach (var block in selected)
         {
-            if (block.Kind == kind || block.Kind == Kind.Image) blocks.Add(block);
+            if (Keep(block)) blocks.Add(block);
             else if (block.Kind == Kind.Code && block.Text.Contains('\n'))
             {
                 var lines = block.Text.Split('\n');
@@ -747,7 +785,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     public void Enter(bool after = false, bool lineBreak = false)
     {
         var row = Current;
-        if (lineBreak && !after && row.Kind != Kind.Rule && !row.IsFigure)
+        if (lineBreak && !after && row.Kind != Kind.Rule && !row.IsMermaid)
         {
             // 줄바꿈 자체에는 서식을 저장하지 않고 다음 입력에만 본문 서식을 이어 준다.
             var marks = Style.Marks & (Mark.Bold | Mark.Italic | Mark.Strike);
@@ -760,7 +798,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             else SetKind(Kind.Body);
             return;
         }
-        if (after || row.Kind == Kind.Rule || row.IsFigure)
+        if (after || row.Kind == Kind.Rule || row.IsMermaid)
         {
             int tail = row.IsList ? Doc.SubtreeEnd(Row) - 1 : Row;
             var last = Doc.Blocks[tail];
@@ -790,7 +828,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         var (index, offset) = Doc.Locate(position);
         var block = Doc.Blocks[index];
         int origin = position - offset;
-        if (block.IsFigure) return (origin, origin + block.Length);
+        if (block.IsMermaid) return (origin, origin + block.Length);
         var (start, end) = new WordBoundaries(block.Text).At(offset);
         return (origin + start, origin + end);
     }
@@ -801,7 +839,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         var block = Doc.Blocks[index];
         if (forward ? offset < block.Length : offset > 0)
         {
-            if (block.IsFigure) return Caret - offset + (forward ? block.Length : 0);
+            if (block.IsMermaid) return Caret - offset + (forward ? block.Length : 0);
             if (byWord) return Caret - offset + new WordBoundaries(block.Text).Move(offset, forward);
         }
         // 문단 경계에서는 일반 방향키처럼 경계 하나만 넘는다.
@@ -816,7 +854,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         var (row, offset) = Doc.Locate(Caret);
         var current = Doc.Blocks[row];
         int start = Caret - offset;
-        if (current.IsFigure && (!HasSelection || Start == start && End == start + current.Length))
+        if (current.IsMermaid && !HasSelection ||
+            (current.IsMermaid || current.IsImageParagraph) && Start == start && End == start + current.Length)
         {
             if (!HasSelection && current.Length > 0)
             {
@@ -833,8 +872,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             return;
         }
         if (HasSelection) { Insert(""); return; }
-        if (backward && offset == 0 && row > 0 && Doc.Blocks[row - 1].IsFigure ||
-            !backward && offset == current.Length && row + 1 < Doc.Blocks.Count && Doc.Blocks[row + 1].IsFigure)
+        if (backward && offset == 0 && row > 0 && Doc.Blocks[row - 1].IsMermaid ||
+            !backward && offset == current.Length && row + 1 < Doc.Blocks.Count && Doc.Blocks[row + 1].IsMermaid)
         {
             int index = row + (backward ? -1 : 1), at = Doc.Start(index);
             Select(at, at + Doc.Blocks[index].Length);

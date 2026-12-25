@@ -66,9 +66,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     {
         get
         {
-            if (Editor.Current.Image != null && Editor.End - Editor.Start == 1 && Editor.Start == Editor.Doc.Start(Editor.Row))
+            if (Editor.SelectedImage != null)
                 return "이미지 선택";
-            var text = Editor.HasSelection ? Editor.SelectedText : Editor.Doc.Text;
+            var text = Editor.HasSelection ? Editor.Doc.Text[Editor.Start..Editor.End] : Editor.Doc.Text;
             return (text.Length - text.Count(c => c is '\n' or '\uFFFC')).ToString("N0") + (Editor.HasSelection ? "자 선택" : "자");
         }
     }
@@ -89,31 +89,34 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool Quote => Editor.Current.Kind == Kind.Quote;
     public string ParagraphStyle => Editor.Current.IsMermaid ? "Mermaid" : Title(Editor.Current.Kind);
     public string DiagramAction => Editor.Current.IsMermaid ? "Mermaid 편집" : "Mermaid 삽입";
-    public string ImageAction => Editor.Current.Image != null ? "이미지 편집" : "이미지 삽입";
+    public string ImageAction => Editor.SelectedImage != null ? "이미지 편집" : "이미지 삽입";
     internal event Action? ImageRequested;
 
     public void ImageCommand()
     {
-        if (Editor.Current.Image != null) ImageRequested?.Invoke();
+        if (Editor.SelectedImage != null) ImageRequested?.Invoke();
         else Run(async () => await InsertFiles(await Dialogs.PickImages(true)));
     }
 
+    public bool CanInsertInlineImage => Editor.Current.Kind is not (Kind.Code or Kind.Rule);
+    public void InsertInlineImage() => Run(async () => await InsertFiles(await Dialogs.PickImages(true), inline: true));
+
     internal void EditImage(Func<DocumentImage, Task<DocumentImage?>> dialog) => Run(async () =>
     {
-        if (Editor.Current.Image is { } image && await dialog(image) is { } result)
+        if (Editor.SelectedImage is { } image && await dialog(image) is { } result)
             Editor.EditImage(result);
     });
 
     internal void DropImages(IReadOnlyList<IStorageFile> files, int position) =>
         Run(() => InsertFiles(files, position));
 
-    private async Task InsertFiles(IReadOnlyList<IStorageFile> files, int? position = null)
+    private async Task InsertFiles(IReadOnlyList<IStorageFile> files, int? position = null, bool inline = false)
     {
         if (files.Count == 0) return;
         var images = new List<DocumentImage>();
         foreach (var image in files) images.Add(await ImageStore.Import(image));
         if (position.HasValue) Editor.Move(position.Value);
-        Editor.InsertImages(images);
+        Editor.InsertImages(images, inline);
     }
     internal void EditDiagram(Func<string, Task<string?>> dialog) => Run(async () =>
     {
@@ -130,7 +133,6 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         Kind.Number => "번호 목록",
         Kind.Code => "코드 블록",
         Kind.Rule => "구분선",
-        Kind.Image => "이미지",
         _ => "인용문"
     };
 
@@ -294,7 +296,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
             var fragment = ImageStore.Bind(Editor.CopySelection(), ImageDirectory);
             var item = DataTransferItem.CreateText(fragment.PlainText);
             item.Set(Fragment, fragment);
-            if (fragment.Blocks is [{ Image: { } image }])
+            if (fragment.Blocks is [{ Content.OnlyImage: { } image }])
             {
                 // 파일을 찾을 수 없어도 대체 텍스트와 내부 이미지 참조는 복사한다.
                 try { item.SetBitmap(await ImageStore.Load(image, ImageDirectory)); }

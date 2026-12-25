@@ -15,13 +15,13 @@ public sealed class SearchResults
     {
         Source = source;
         Matches = [];
-        if (query.Length == 0 || query.AsSpan().ContainsAny('\r', '\n')) return;
+        if (query.Length == 0 || query.AsSpan().ContainsAny('\r', '\n', '\uFFFC')) return;
         var comparison = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var matches = ImmutableArray.CreateBuilder<TextMatch>();
         int start = 0, index = 0;
         foreach (var block in source.Blocks)
         {
-            if (!block.IsFigure && block.Kind != Kind.Rule)
+            if (!block.IsMermaid && block.Kind != Kind.Rule)
             {
                 var text = block.Text;
                 int at = text.IndexOf(query, comparison);

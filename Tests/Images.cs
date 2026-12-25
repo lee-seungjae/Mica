@@ -18,14 +18,15 @@ static class Images
     {
         const string source = "앞\r\n![첫 \\[사진\\]](<assets/a b.png> \"원본\")\r\n뒤";
         var doc = Markdown.Read(source);
-        Eq(doc.Blocks.Count, 3, "한 줄 이미지의 문단 경계");
-        Eq(doc.Blocks[1].Image?.Target, "assets/a b.png", "꺾쇠 안의 이미지 주소");
-        Eq(doc.Blocks[1].Image?.Alt, "첫 [사진]", "이스케이프한 대체 텍스트");
+        Eq(doc.Blocks.Count, 1, "이미지만 있는 줄도 단일 개행은 같은 문단");
+        Eq(doc.PlainText, "앞 첫 [사진] 뒤", "단일 개행은 공백으로 연결");
+        Eq(doc.Blocks[0].Content.Styles[2].Image?.Target, "assets/a b.png", "꺾쇠 안의 이미지 주소");
+        Eq(doc.Blocks[0].Content.Styles[2].Image?.Alt, "첫 [사진]", "이스케이프한 대체 텍스트");
         Eq(Markdown.Write(doc), source, "수정하지 않은 이미지와 개행 보존");
-        foreach (var original in new[] { "문장 ![인라인](a.png) 끝", "`![코드](a.png)`", "```\n![코드](a.png)\n```" })
+        foreach (var original in new[] { "\\![일반](a.png)", "`![코드](a.png)`", "```\n![코드](a.png)\n```" })
         {
             var parsed = Markdown.Read(original);
-            Eq(parsed.Blocks.Any(b => b.IsFigure), false, "인라인 구문과 코드 블록은 이미지에서 제외");
+            Eq(parsed.Blocks.Any(b => b.Content.HasImages), false, "이스케이프와 코드는 이미지에서 제외");
             Eq(Markdown.Write(parsed), original, "지원 범위 밖의 원문 보존");
         }
         var editor = new Editor(Markdown.Read("앞뒤"));
@@ -35,20 +36,24 @@ static class Images
         Eq(Markdown.Write(editor.Doc), "앞\n\n![바다](assets/beach.png)\n\n뒤", "본문 중간 삽입");
         Eq((editor.Row, editor.Caret), (2, editor.Doc.Start(2)), "이미지 뒤에서 바로 입력");
         editor.Delete(true);
-        Eq(editor.SelectedText, "바다", "그림 앞뒤의 삭제는 먼저 그림을 선택");
-        Eq(editor.CanFormatInline || editor.CanEditLink, false, "이미지에 글자 서식 적용 금지");
-        editor.SetKind(Kind.H1);
-        Eq(editor.Current.Image, image, "블록 변환으로 이미지 유실 방지");
+        Eq(Markdown.Write(editor.Doc), "앞\n\n![바다](assets/beach.png)뒤", "문단 경계를 지우면 뒷글자와 합치기");
+        editor.Undo();
+        editor.Select(editor.Doc.Start(1), editor.Doc.Start(1) + 1);
+        Eq(editor.SelectedText, "바다", "선택한 그림의 대체 텍스트");
+        Eq(editor.CanFormatInline, false, "이미지에 글자 서식 적용 금지");
+        Eq(editor.CanEditLink, true, "이미지 링크 허용");
+        editor.SetKind(Kind.Code);
+        Eq(editor.Current.Content.OnlyImage, image, "블록 변환으로 이미지 유실 방지");
         Eq(new SearchResults(editor.Doc, "바다").Matches.Length, 0, "이미지 설명은 본문 검색에서 제외");
         var fragment = editor.CopySelection();
         Eq(fragment.PlainText, "바다", "클립보드 평문에는 대체 텍스트만 전달");
         editor.EditImage(image with { Alt = @"[풍경] \ *새 사진*" });
-        Eq(Markdown.Read(Markdown.Write(editor.Doc)).Blocks[1].Image, editor.Current.Image, "대체 텍스트 수정과 재열기");
+        Eq(Markdown.Read(Markdown.Write(editor.Doc)).Blocks[1].Content.OnlyImage, editor.Current.Content.OnlyImage, "대체 텍스트 수정과 재열기");
         editor.Undo();
         editor.Delete(false);
         Eq(Markdown.Write(editor.Doc), "앞\n\n뒤", "이미지 한 개만 삭제");
         editor.Undo();
-        Eq(editor.Current.Image, image, "이미지 복원");
+        Eq(editor.Current.Content.OnlyImage, image, "이미지 복원");
         editor.Undo();
         Eq(editor.Doc.Text, "앞뒤", "실행 취소 한 번으로 삽입 전 복원");
         editor.Redo();
@@ -57,10 +62,10 @@ static class Images
         editor.Move(editor.Step(true));
         Eq(editor.Step(false), editor.Doc.Start(1), "이미지 뒤에서 앞으로 이동");
         editor.Insert("추가");
-        Eq(editor.Doc.Blocks[1].Image, image, "그림 경계에서 바로 타이핑해도 원본 유지");
+        Eq(editor.Doc.Blocks[1].Content.Styles[0].Image, image, "그림 경계에서 바로 타이핑해도 원본 유지");
         var empty = new Editor(Markdown.Read(""));
         empty.Paste(fragment);
-        Eq(empty.Doc.Blocks[0].Image, image, "빈 문서에 이미지 붙여넣기");
+        Eq(empty.Doc.Blocks[0].Content.OnlyImage, image, "빈 문서에 이미지 붙여넣기");
         Eq(empty.Current.Kind, Kind.Body, "문서 끝에 그림 다음 입력 자리 생성");
         empty.Compose("한", 1, 1);
         empty.Insert("한");
@@ -69,14 +74,15 @@ static class Images
         var code = new Editor(Markdown.Read("```cs\nabc\n```"));
         code.Move(1);
         code.InsertImages([image]);
-        Eq(code.Doc.Blocks[1].Image, image, "코드에서 파일 삽입 시 코드 다음에 배치");
+        Eq(code.Doc.Blocks[1].Content.OnlyImage, image, "코드에서 파일 삽입 시 코드 다음에 배치");
         Eq(code.Doc.Blocks[0].Text, "abc", "코드 원문 유지");
         var before = new Editor(Markdown.Read("![바다](assets/beach.png)"));
         before.Paste("문단");
-        Eq(before.Current.Kind, Kind.Body, "이미지 앞에 입력한 글자는 독립 문단");
-        Eq(before.Doc.Blocks[1].Image, image, "그림 앞에 입력해도 기존 이미지 유지");
+        Eq(before.Doc.Blocks.Count, 1, "이미지 앞에 입력한 글자도 같은 문단");
+        Eq(before.Doc.Blocks[0].Content.Styles[2].Image, image, "그림 앞에 입력해도 기존 이미지 유지");
         var caption = new Editor(Markdown.Read("![설명](assets/x.png \"참고\")"));
-        caption.EditImage(caption.Current.Image! with { Alt = "변경" });
+        caption.Select(0, 1);
+        caption.EditImage(caption.Current.Content.OnlyImage! with { Alt = "변경" });
         Eq(Markdown.Write(caption.Doc), "![변경](assets/x.png \"참고\")", "설명을 바꿔도 기존 제목과 주소 보존");
         var multiple = new Editor(Markdown.Read("기존 문단\n\n다음 문단"));
         multiple.Select(0, 5);
@@ -85,10 +91,94 @@ static class Images
         Eq(multiple.Doc.Blocks.Count, 3, "여러 이미지 뒤의 기존 문단 재사용");
         multiple.Undo();
         Eq(multiple.SelectedText, "기존 문단", "다중 삽입 취소로 선택 원문 복원");
+        Inline(image);
         var web = Markdown.Read("![외부](https://example.com/photo.png)");
-        Eq(ImageStore.Resolve(web.Blocks[0].Image!, "/work"), null, "외부 주소는 열지 않음");
+        Eq(ImageStore.Resolve(web.Blocks[0].Content.OnlyImage!, "/work"), null, "외부 주소는 열지 않음");
         Eq(Markdown.Write(web), "![외부](https://example.com/photo.png)", "외부 주소 유지");
         Eq(ImageStore.Resolve(new("", "%5C%5Cserver/f.png"), "/work"), null, "인코딩된 네트워크 경로 차단");
+    }
+
+    private static void Inline(DocumentImage image)
+    {
+        const string badge = "![바다](assets/beach.png)";
+        const string link = "[![바다](assets/beach.png)](https://example.com)";
+        foreach (var prefix in new[] { "", "# ", "- ", "1. ", "- [x] ", "> " })
+        {
+            var editor = new Editor(Markdown.Read(prefix + "앞" + link + badge + badge + "뒤"));
+            Eq(editor.Doc.Text, "앞\uFFFC\uFFFC\uFFFC뒤", "연속 이미지와 글자 위치");
+            Eq(editor.Doc.PlainText, "앞바다바다바다뒤", "연속 이미지의 대체 텍스트");
+            editor.Select(1, 2);
+            Eq(editor.CurrentLink, "https://example.com", "링크 안의 이미지");
+            Eq(editor.SelectedImage, image, "문장 속 이미지 선택");
+            editor.EditImage(image with { Alt = "풍경" });
+            Eq(Markdown.Write(editor.Doc), prefix + "앞" + link.Replace("바다", "풍경") + badge + badge + "뒤", "링크와 이웃 이미지 보존");
+            editor.SetLink(null);
+            Eq(editor.SelectedImage?.Alt, "풍경", "링크만 제거");
+            editor.SetLink("https://example.com");
+            editor.EditImage(image);
+            var reopened = Markdown.Read(Markdown.Write(editor.Doc));
+            Eq(reopened.Blocks[0].Content.Styles.SequenceEqual(editor.Current.Content.Styles), true, "이미지 세 장과 링크 왕복");
+            var fragment = editor.CopySelection();
+            editor.Move(4);
+            editor.Paste(fragment);
+            Eq(editor.Doc.Blocks.Count, 1, "문장 속 이미지 하나를 복사해도 인라인으로 삽입");
+            Eq(editor.Current.Content.Styles[4].Link, "https://example.com", "링크도 함께 복사");
+            editor.Delete(true);
+            Eq(editor.Doc.PlainText, "앞바다바다바다뒤", "이미지 하나씩 삭제");
+            Eq(editor.WordAt(2), (2, 3), "연속 이미지도 각각 한 단위");
+            editor.Select(1, 4);
+            editor.Insert("한1");
+            Eq(editor.Doc.PlainText, "앞한1뒤", "선택 교체 시 이미지 속성이 글자로 옮겨가지 않음");
+        }
+        var special = new Editor(Markdown.Read("![바다 [봄]](<assets/(봄.png>)![]()"));
+        Eq(special.Current.Content.Images().Count(), 2, "괄호가 있는 설명과 경로, 빈 경로");
+        special.Insert("제주 ");
+        var saved = Markdown.Read(Markdown.Write(special.Doc));
+        Eq(saved.Blocks[0].Content.Images().SequenceEqual(special.Current.Content.Images()), true, "설명과 주소의 괄호 보존");
+        var edges = new Editor(Markdown.Read("앞" + badge + "\n\n중간\n\n" + badge + "뒤"));
+        edges.Select(1, edges.Doc.Text.Length - 1);
+        var destination = new Editor(Markdown.Read("가나"));
+        destination.Move(1);
+        destination.Paste(edges.CopySelection());
+        Eq(Markdown.Write(destination.Doc), "가" + badge + "\n\n중간\n\n" + badge + "나", "첫 문장과 마지막 문장의 일부분 복사");
+        var mixed = new Editor(Markdown.Read(badge + "글자"));
+        mixed.Select(0, 3);
+        mixed.Toggle(Mark.Bold);
+        Eq(Markdown.Write(mixed.Doc), badge + "**글자**", "이미지에서 시작한 범위의 글자만 굵게 표시");
+        mixed.Toggle(Mark.Bold);
+        Eq(Markdown.Write(mixed.Doc), badge + "글자", "그림 뒤의 글자를 기준으로 굵게 해제");
+        mixed.SetKind(Kind.H2);
+        Eq(Markdown.Write(mixed.Doc), "## " + badge + "글자", "이미지를 포함한 문단을 제목으로 전환");
+        var hard = new Editor(Markdown.Read("앞  \n" + badge + "  \n뒤"));
+        Eq(hard.Doc.Text, "앞\n\uFFFC\n뒤", "강제 개행 다음 이미지도 같은 문단");
+        hard.Select(2, 3);
+        hard.EditImage(image with { Alt = "하늘" });
+        Eq(Markdown.Write(hard.Doc), "앞  \n![하늘](assets/beach.png)  \n뒤", "이미지를 바꿔도 주변 줄 유지");
+        var e = new Editor(Markdown.Read("앞뒤"));
+        e.Move(1);
+        e.InsertImages([image, image], inline: true);
+        Eq(Markdown.Write(e.Doc), "앞" + badge + badge + "뒤", "문장에 두 장 연속 삽입");
+        Eq(e.Step(false, true), 2, "그림 사이로 단어 단위 이동");
+        e.Undo();
+        Eq(e.Doc.Text, "앞뒤", "여러 그림을 한 번에 삽입 취소");
+        e.InsertImages([image], inline: true);
+        e.Enter();
+        e.Move(1);
+        e.Enter();
+        Eq(Markdown.Write(e.Doc), "앞\n\n" + badge + "\n\n뒤", "Enter 두 번으로 이미지 문단 분리");
+        e.Delete(true);
+        e.Move(e.Doc.Start(1));
+        e.Delete(true);
+        Eq(Markdown.Write(e.Doc), "앞" + badge + "뒤", "Backspace 두 번으로 다시 문장에 합치기");
+        e.Select(0, 3);
+        e.Toggle(Mark.Code);
+        Eq(Markdown.Write(e.Doc), "`앞`" + badge + "`뒤`", "코드 서식은 이미지 양쪽 글자만 변환");
+        e.Select(1, 2);
+        e.Compose("한", 1, 1);
+        e.Insert("한");
+        Eq(e.Doc.PlainText, "앞한뒤", "이미지 선택 후 한글 조합");
+        e.Undo();
+        Eq(e.SelectedImage, image, "한글 조합 취소로 이미지 복원");
     }
 
     private static void Pump(Func<bool> ready)
@@ -143,7 +233,7 @@ static class Images
             model.Editor.Move(1);
             Click(window.ImageButton, new Rect(window.ImageButton.Bounds.Size).Center);
             var editor = model.Editor;
-            Eq(editor.Doc.Blocks[1].Image!.Data.Length, bytes.Length, "삽입한 원본을 메모리에 보관");
+            Eq(editor.Doc.Blocks[1].Content.OnlyImage!.Data.Length, bytes.Length, "삽입한 원본을 메모리에 보관");
             Eq(Directory.Exists(assets), false, "첫 저장 전에는 폴더를 만들지 않음");
             using (window.CaptureRenderedFrame()) { }
             int start = editor.Doc.Start(1);
@@ -159,7 +249,7 @@ static class Images
             modal.Alt.Text = "제주 해변";
             modal.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Wait();
-            Eq(editor.Current.Image?.Alt, "제주 해변", "대체 텍스트 편집 적용");
+            Eq(editor.Current.Content.OnlyImage?.Alt, "제주 해변", "대체 텍스트 편집 적용");
             model.Save();
             Wait();
             var written = Encoding.UTF8.GetString(save.ReadAllBytes());
@@ -167,7 +257,7 @@ static class Images
             Eq(model.Dirty, false, "이미지 경로 확정 후 저장 상태");
             Eq(File.ReadAllBytes(Directory.GetFiles(assets).Single()).SequenceEqual(bytes), true, "원본 바이트 유지");
             editor.Undo();
-            Eq(editor.Current.Image?.Alt, "제주 바다", "저장은 별도 실행 취소 단위를 만들지 않음");
+            Eq(editor.Current.Content.OnlyImage?.Alt, "제주 바다", "저장은 별도 실행 취소 단위를 만들지 않음");
             editor.Redo();
             Eq(model.Dirty, false, "다시 실행으로 저장 지점 복귀");
             model.Copy(false);
@@ -176,11 +266,11 @@ static class Images
             editor.Move(editor.Doc.Text.Length);
             model.Paste(false);
             Wait();
-            Eq(editor.Doc.Blocks.Count(b => b.Image != null), 2, "내부 클립보드에서 이미지 복원");
+            Eq(editor.Doc.Blocks.Count(b => b.Content.HasImages), 2, "내부 클립보드에서 이미지 복원");
             dialogs.NextOpen = save;
             model.Open();
             Wait();
-            Eq(model.Editor.Doc.Blocks[1].Image?.Alt, "제주 해변", "저장 후 파일 재열기");
+            Eq(model.Editor.Doc.Blocks[1].Content.OnlyImage?.Alt, "제주 해변", "저장 후 파일 재열기");
             var other = root.CreateSubdirectory("다른 폴더");
             var renamed = new MemoryFile("사본.md", "", Path.Combine(other.FullName, "사본.md"));
             dialogs.NextSave = renamed;
@@ -202,7 +292,7 @@ static class Images
             model.Save();
             Wait();
             Eq(Directory.GetFiles(assets).Length, 1, "두 문서가 동일한 assets 파일 공유");
-            Eq(model.Editor.Doc.Blocks[0].Image?.Target, Markdown.Read(written).Blocks[1].Image?.Target, "두 문서의 상대 경로 일치");
+            Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Target, Markdown.Read(written).Blocks[1].Content.OnlyImage?.Target, "두 문서의 상대 경로 일치");
             using var different = new RenderTargetBitmap(new PixelSize(1200, 600));
             different.Render(surface);
             different.Save(imagePath, PngBitmapEncoderOptions.Default);
@@ -242,8 +332,8 @@ static class Images
             modal.Alt.Focus();
             modal.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Wait();
-            Eq(model.Editor.Current.Image?.Alt, "교체한 그림", "교체와 대체 텍스트 적용");
-            Eq(model.Editor.Current.Image?.Data.Length, bytes.Length, "교체한 파일 적용");
+            Eq(model.Editor.Current.Content.OnlyImage?.Alt, "교체한 그림", "교체와 대체 텍스트 적용");
+            Eq(model.Editor.Current.Content.OnlyImage?.Data.Length, bytes.Length, "교체한 파일 적용");
             model.Editor.Undo();
             Eq(model.Editor.Doc, previous, "한 번에 교체와 설명 편집 실행 취소");
             var clipboard = new DataTransfer();
@@ -255,7 +345,7 @@ static class Images
             Wait();
             window.KeyPressQwerty(PhysicalKey.V, ctrl);
             Wait();
-            Eq(model.Editor.Doc.Blocks[0].Image?.Alt, "스크린샷", "클립보드 비트맵 Ctrl+V");
+            Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Alt, "스크린샷", "클립보드 비트맵 Ctrl+V");
             using (window.CaptureRenderedFrame()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 100);
             var large = surface.GetTextBounds(0, 1);
@@ -278,6 +368,7 @@ static class Images
             using (window.CaptureRenderedFrame()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 62);
             Eq(Markdown.Write(model.Editor.Doc), missing, "읽을 수 없는 이미지의 설명과 원래 주소 보존");
+            InlineWindow(window, root, dialogs, replacementFile.Result!, selected, ctrl);
             model.New();
             Wait();
         }
@@ -289,5 +380,101 @@ static class Images
             ((MainWindow)lifetime.MainWindow).Surface.Focus();
             root.Delete(true);
         }
+    }
+
+    private static void InlineWindow(MainWindow window, DirectoryInfo root, TestDialogs dialogs,
+        IStorageFile small, IStorageFile large, RawInputModifiers ctrl)
+    {
+        var model = window.Model;
+        var surface = window.Surface;
+        void Wait() => Pump(() => !model.Busy);
+        Point InWindow(Point point) => surface.TranslatePoint(point, window)!.Value;
+        void Click(Point point, RawInputModifiers mods = RawInputModifiers.None)
+        {
+            window.MouseMove(point, mods);
+            window.MouseDown(point, MouseButton.Left, mods);
+            window.MouseUp(point, MouseButton.Left, mods);
+            Wait();
+        }
+        model.New();
+        Wait();
+        var editor = model.Editor;
+        editor.Paste("`코드`앞뒤");
+        editor.Move(3);
+        dialogs.Images = [small, small];
+        var options = window.ImageOptions;
+        Click(options.TranslatePoint(new Rect(options.Bounds.Size).Center, window)!.Value);
+        var menu = (MenuFlyout)options.Flyout!;
+        Eq(menu.IsOpen, true, "이미지 버튼 옆 삽입 방식 메뉴");
+        var item = menu.Items.OfType<MenuItem>().Single();
+        var popup = TopLevel.GetTopLevel(item)!;
+        var point = item.TranslatePoint(new Rect(item.Bounds.Size).Center, popup)!.Value;
+        popup.MouseMove(point);
+        popup.MouseDown(point, MouseButton.Left);
+        popup.MouseUp(point, MouseButton.Left);
+        Wait();
+        Eq(editor.Doc.Text, "코드앞\uFFFC\uFFFC뒤", "메뉴로 코드 옆에 두 그림을 글자처럼 삽입");
+        Eq(editor.Caret, 5, "마지막 이미지와 뒤 글자 사이에 캐럿");
+        using (window.CaptureRenderedFrame()) { }
+        Pump(() => surface.GetTextBounds(3, 1).Width == 180 && surface.GetTextBounds(4, 1).Width == 180);
+        var first = surface.GetTextBounds(3, 1);
+        var second = surface.GetTextBounds(4, 1);
+        Eq(first.Right, second.Left, "같은 이미지를 나란히 배치");
+        Eq(surface.GetCaretRect().X, second.Right, "이미지 다음 캐럿과 실제 배치 일치");
+        Eq(surface.GetCaretRect().Height < second.Height, true, "캐럿은 그림보다 낮게 글자 높이로 표시");
+        var left = InWindow(new(first.Left - 1, first.Bottom - 4));
+        var right = InWindow(new(second.Right + 1, second.Bottom - 4));
+        window.MouseMove(left);
+        window.MouseDown(left, MouseButton.Left);
+        window.MouseMove(right, RawInputModifiers.LeftMouseButton);
+        window.MouseUp(right, MouseButton.Left);
+        Wait();
+        Eq((editor.Start, editor.End), (3, 5), "글자 사이에서 두 이미지를 가로질러 드래그");
+        Click(InWindow(second.Center));
+        Eq((editor.Start, editor.End), (4, 5), "인라인 코드 여백 뒤의 두 번째 이미지 클릭");
+        editor.SetLink("https://example.com/");
+        var launched = new List<Uri>();
+        model.LaunchUri = uri => { launched.Add(uri); return Task.FromResult(true); };
+        Click(InWindow(new(second.Right - 2, second.Top + 3)), ctrl);
+        Eq(launched.Single().AbsoluteUri, "https://example.com/", "배지 오른쪽 위에서도 Ctrl+클릭");
+        model.Copy(false);
+        Wait();
+        editor.Move(3);
+        model.Paste(false);
+        Wait();
+        Eq(editor.Doc.Text, "코드앞\uFFFC\uFFFC\uFFFC뒤", "문장 안의 이미지 복사와 붙여넣기");
+        Eq(editor.Current.Content.Styles[3].Link, "https://example.com/", "내부 클립보드에서 링크 복원");
+        editor.Undo();
+        editor.Select(0, editor.Doc.Text.Length);
+        model.Copy(false);
+        Wait();
+        Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "코드앞제주 바다제주 바다뒤", "혼합 선택의 평문 복사");
+        editor.Move(4);
+        dialogs.Images = [large];
+        model.InsertInlineImage();
+        Wait();
+        using (window.CaptureRenderedFrame()) { }
+        Pump(() => surface.GetTextBounds(4, 1).Width > 400);
+        var wide = surface.GetTextBounds(4, 1);
+        Eq(wide.Top >= surface.GetTextBounds(3, 1).Bottom, true, "넓은 이미지는 다음 줄로 이동");
+        Eq(surface.GetTextBounds(5, 1).Top >= wide.Bottom, true, "이미지 높이를 반영해 다음 줄 배치");
+        Click(InWindow(wide.Center));
+        Eq((editor.Start, editor.End), (4, 5), "줄이 바뀌어도 이미지 클릭 위치 유지");
+        var folder = root.CreateSubdirectory("글자처럼");
+        var save = new MemoryFile("배지.md", "", Path.Combine(folder.FullName, "배지.md"));
+        dialogs.NextSave = save;
+        model.Save();
+        Wait();
+        Eq(Directory.GetFiles(Path.Combine(folder.FullName, "assets")).Length, 2, "혼합 문단의 서로 다른 두 파일만 저장");
+        var written = Encoding.UTF8.GetString(save.ReadAllBytes());
+        Eq(written.Contains('\uFFFC'), false, "저장 파일에 개체 대체 문자 없음");
+        Eq(written.StartsWith("`코드`앞!["), true, "이미지 앞 인라인 코드 유지");
+        dialogs.NextOpen = save;
+        model.Open();
+        Wait();
+        var content = model.Editor.Current.Content;
+        Eq(content.Images().Count(), 3, "다른 경로로 저장한 후 그림 세 개 복원");
+        Eq(content.Images().All(p => File.Exists(ImageStore.Resolve(p.Image, null))), true, "모든 이미지의 새 기준 폴더 적용");
+        Eq(content.Styles[5].Link, "https://example.com/", "다시 연 배지의 링크 유지");
     }
 }

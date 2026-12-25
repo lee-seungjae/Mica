@@ -24,6 +24,7 @@ public sealed partial class EditorSurface
     }
 
     private readonly Dictionary<Block, FigureSlot> figures = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<DocumentImage, FigureSlot> images = [];
     internal IDiagramRenderer DiagramRenderer { get; set; } = new DiagramRenderer();
     internal event Action? DiagramRequested;
     internal bool DarkDiagrams { get; private set; }
@@ -40,20 +41,34 @@ public sealed partial class EditorSurface
         else
         {
             DarkDiagrams = dark;
-            foreach (var key in figures.Keys.Where(b => b.IsMermaid).ToArray())
-            {
-                figures[key].Dispose();
-                figures.Remove(key);
-            }
+            foreach (var slot in figures.Values) slot.Dispose();
+            figures.Clear();
         }
         ClearLayoutCache();
         Refresh(false);
     }
 
+    private void ReleaseImages()
+    {
+        foreach (var slot in images.Values) slot.Dispose();
+        images.Clear();
+    }
+
     private void PruneFigures()
     {
+        if (images.Count > 0)
+        {
+            var used = Editor.Doc.Blocks.SelectMany(b => b.Content.Images()).Select(pair => pair.Image).ToHashSet();
+            foreach (var key in images.Keys.Where(image => !used.Contains(image)).ToArray())
+            {
+                var slot = images[key];
+                slot.Dispose();
+                images.Remove(key);
+                InvalidateImage(slot);
+            }
+        }
         if (figures.Count == 0) return;
-        var current = new HashSet<Block>(Editor.Doc.Blocks.Where(b => b.IsFigure), ReferenceEqualityComparer.Instance);
+        var current = new HashSet<Block>(Editor.Doc.Blocks.Where(b => b.IsMermaid), ReferenceEqualityComparer.Instance);
         foreach (var key in figures.Keys.Where(b => !current.Contains(b)).ToArray())
         {
             figures[key].Dispose();
@@ -63,12 +78,23 @@ public sealed partial class EditorSurface
 
     private FigureSlot? SlotFor(Block b)
     {
-        if (!b.IsFigure) return null;
+        if (!b.IsMermaid) return null;
         if (!figures.TryGetValue(b, out var slot)) figures[b] = slot = new FigureSlot();
         return slot;
     }
 
-    private async void LoadFigure(Block block, FigureSlot slot)
+    private void InvalidateImage(FigureSlot slot)
+    {
+        // 복사한 같은 그림이 여러 문단에 있거나 실행 취소로 다시 나타날 수 있다.
+        foreach (var (block, entry) in cache.Where(pair => pair.Value.Images.Any(item => item.Run.Slot == slot)).ToArray())
+        {
+            cache.Remove(block);
+            entry.Layout.Dispose();
+        }
+        arranged = null;
+    }
+
+    private async void LoadFigure(Block block, FigureSlot slot, DocumentImage? image = null)
     {
         using var pending = new CancellationTokenSource();
         slot.Pending = pending;
@@ -77,7 +103,7 @@ public sealed partial class EditorSurface
             // 빈 블록이나 캐시 적중 시에도 그리는 중에 레이아웃을 바꾸지 않는다.
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             if (pending.IsCancellationRequested) return;
-            if (block.Image is { } image)
+            if (image != null)
             {
                 var bitmap = await ImageStore.Load(image, Model.ImageDirectory, pending.Token);
                 if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
@@ -101,16 +127,18 @@ public sealed partial class EditorSurface
         catch (OperationCanceledException) { return; }
         catch (Exception)
         {
-            slot.Error = block.Image is { } image ? ImageStore.FailureMessage(image) : "이미지를 표시하지 못했습니다.";
+            slot.Error = image != null ? ImageStore.FailureMessage(image) : "이미지를 표시하지 못했습니다.";
             slot.NaturalWidth = double.PositiveInfinity;
+            slot.Ratio = 0;
         }
         finally
         {
             if (slot.Pending == pending) slot.Pending = null;
         }
         if (pending.IsCancellationRequested) return;
-        if (cache.Remove(block, out var old)) old.Layout.Dispose();
-        bool follow = block.Image != null && rows.Count > Editor.Row && viewport.Contains(rows[Editor.Row].Caret(Editor.Caret).Center);
+        bool follow = image != null && rows.Count > Editor.Row && viewport.Contains(rows[Editor.Row].Caret(Editor.Caret).Center);
+        if (image != null) InvalidateImage(slot);
+        else if (cache.Remove(block, out var old)) old.Layout.Dispose();
         arranged = null;
         Refresh(follow);
     }
@@ -137,15 +165,14 @@ public sealed partial class EditorSurface
                 Round(rect, 6, C("F4F7F6"));
                 if (slot.Error is { } error)
                 {
-                    Label(b.Image != null ? error : "Mermaid  ·  " + error.Split('\n')[0], rect.X + 12, rect.Y + 18, 13, CodeInk, true);
+                    Label("Mermaid  ·  " + error.Split('\n')[0], rect.X + 12, rect.Y + 18, 13, CodeInk, true);
                     row.Layout.Draw(dc, new Point(rect.X + 12, rect.Y + 38));
                 }
-                else Label(b.Image != null ? "이미지를 불러오는 중…" : empty ? "빈 Mermaid 블록  ·  더블클릭하여 편집" : "Mermaid 도표를 그리는 중…",
+                else Label(empty ? "빈 Mermaid 블록  ·  더블클릭하여 편집" : "Mermaid 도표를 그리는 중…",
                     rect.X + 16, rect.Center.Y, 14, Accent);
             }
         }
         bool selected = Editor.HasSelection && Editor.Start <= row.Start && Editor.End >= row.Start + b.Length;
-        if (selected || b.Image == null || slot.Image == null)
-            dc.DrawRectangle(null, new Pen(selected ? Accent : Border, selected ? 2 : 1), rect, 5, 5);
+        dc.DrawRectangle(null, new Pen(selected ? Accent : Border, selected ? 2 : 1), rect, 5, 5);
     }
 }

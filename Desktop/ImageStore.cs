@@ -31,10 +31,14 @@ internal static class ImageStore
 
     internal static Document Bind(Document doc, string? directory)
     {
-        if (directory == null || !doc.Blocks.Any(b => b.Image is { Directory: null, Data.IsEmpty: true })) return doc;
-        var blocks = doc.Blocks.ConvertAll(b => b.Image is { Directory: null, Data.IsEmpty: true } image
-            ? b with { Image = image with { Directory = directory } } : b);
-        return new(blocks, doc.NewLine, doc.Preamble);
+        if (directory == null) return doc;
+        var blocks = doc.Blocks.ToBuilder();
+        for (int i = 0; i < blocks.Count; i++)
+            foreach (var (at, image) in blocks[i].Content.Images())
+                if (image.Directory == null && image.Data.IsEmpty)
+                    blocks[i] = blocks[i].WithImage(at, image with { Directory = directory });
+        var bound = blocks.ToImmutable();
+        return ReferenceEquals(bound, doc.Blocks) ? doc : doc with { Blocks = bound };
     }
 
     private static async Task<byte[]> Read(Stream stream, CancellationToken token)
@@ -110,37 +114,33 @@ internal static class ImageStore
     // 먼저 필요한 이미지를 저장한다. 성공한 뒤에만 해당 상대 경로를 본문에 기록한다.
     internal static async Task<Document> Prepare(Document doc, string? directory)
     {
-        if (!doc.Blocks.Any(b => b.Image != null)) return doc;
         var blocks = doc.Blocks.ToBuilder();
         var paths = new Dictionary<DocumentImage, string>();
         for (int i = 0; i < blocks.Count; i++)
         {
-            var block = blocks[i];
-            if (block.Image is not { } image) continue;
-            var original = Resolve(image, null);
-            if (image.Data.IsEmpty && (image.Directory == directory || original == null || !File.Exists(original)))
-                continue;
-            if (directory == null) throw new IOException("이미지가 있는 문서는 로컬 폴더에 저장해 주세요.");
-            if (!paths.TryGetValue(image, out var target))
+            foreach (var (at, image) in blocks[i].Content.Images())
             {
-                var bytes = image.Data;
-                if (bytes.IsEmpty)
+                var original = Resolve(image, null);
+                if (image.Data.IsEmpty && (image.Directory == directory || original == null || !File.Exists(original)))
+                    continue;
+                if (directory == null) throw new IOException("이미지가 있는 문서는 로컬 폴더에 저장해 주세요.");
+                if (!paths.TryGetValue(image, out var target))
                 {
-                    // 다른 이름으로 저장할 때는 실제 이미지인지 확인한 파일만 새 폴더에 복사한다.
-                    await using var input = File.OpenRead(original!);
-                    var data = await Read(input, default);
-                    await Task.Run(() => Decode(data).Dispose());
-                    bytes = ImmutableCollectionsMarshal.AsImmutableArray(data);
+                    var bytes = image.Data;
+                    if (bytes.IsEmpty)
+                    {
+                        // 다른 이름으로 저장할 때는 실제 이미지인지 확인한 파일만 새 폴더에 복사한다.
+                        await using var input = File.OpenRead(original!);
+                        var data = await Read(input, default);
+                        await Task.Run(() => Decode(data).Dispose());
+                        bytes = ImmutableCollectionsMarshal.AsImmutableArray(data);
+                    }
+                    string name = Path.GetFileName(original ?? Uri.UnescapeDataString(image.Target));
+                    target = await Store(directory, name, bytes);
+                    paths.Add(image, target);
                 }
-                string name = Path.GetFileName(original ?? Uri.UnescapeDataString(image.Target));
-                target = await Store(directory, name, bytes);
-                paths.Add(image, target);
+                blocks[i] = blocks[i].WithImage(at, image with { Target = target, Data = [], Directory = directory });
             }
-            blocks[i] = block with
-            {
-                Source = target == image.Target ? block.Source : null,
-                Image = image with { Target = target, Data = [], Directory = directory }
-            };
         }
         return paths.Count == 0 ? doc : new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
     }

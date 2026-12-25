@@ -60,6 +60,7 @@ public sealed partial class EditorSurface : Control
     {
         foreach (var slot in figures.Values) slot.Dispose();
         figures.Clear();
+        ReleaseImages();
         DiagramRenderer.Dispose();
         ClearLayoutCache();
         textCursor.Dispose();
@@ -86,6 +87,7 @@ public sealed partial class EditorSurface : Control
         if (!ReferenceEquals(displayedEditor, Editor))
         {
             ClearLayoutCache();
+            ReleaseImages();
             scroll = 0;
         }
         if (!ReferenceEquals(arranged, Editor.Doc))
@@ -143,7 +145,7 @@ public sealed partial class EditorSurface : Control
         {
             var row = rows[i];
             if (row.Y > point.Y) break;
-            if (row.Block.Kind == Kind.Task && new Rect(row.X - 33, row.Y + 2, 26, 26).Contains(point))
+            if (row.Block.Kind == Kind.Task && new Rect(row.X - 33, row.MarkerY - 13, 26, 26).Contains(point))
                 return i;
         }
         return null;
@@ -163,8 +165,11 @@ public sealed partial class EditorSurface : Control
             if (row.Y > point.Y) break;
             if (row.Bottom <= point.Y) continue;
             if (row.Figure != null) return null;
+            if (row.ImageAt(point) is int at) return row.Block.Content.Styles[at].Link;
             int index = row.CharacterAt(point, out bool inside);
-            return inside && (uint)index < (uint)row.Block.Length ? row.Block.Content.Styles[index].Link : null;
+            if (!inside || (uint)index >= (uint)row.Block.Length) return null;
+            var ink = row.Block.Content.Styles[index];
+            return ink.Image == null ? ink.Link : null;
         }
         return null;
     }
@@ -222,11 +227,7 @@ public sealed partial class EditorSurface : Control
             var row = rows[index];
             Editor.Select(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Editor.Anchor : row.Start, row.Start + row.Block.Length);
             e.Handled = true;
-            if (e.ClickCount == 2)
-            {
-                if (row.Block.Image != null) Model.ImageCommand();
-                else DiagramRequested?.Invoke();
-            }
+            if (e.ClickCount == 2) DiagramRequested?.Invoke();
             return;
         }
         pressedPointer = e.Pointer;
@@ -235,7 +236,23 @@ public sealed partial class EditorSurface : Control
         if (pressedTask == null && pressedLink == null)
         {
             dragging = true;
-            if (e.ClickCount >= 2)
+            if (e.ClickCount < 3 && ImageAt(point) is int at)
+            {
+                upstream = false;
+                bool extend = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+                int anchor = extend ? Editor.Anchor : at;
+                Editor.Select(anchor, anchor > at ? at : at + 1);
+                if (e.ClickCount == 2 && !extend)
+                {
+                    CancelPointer();
+                    e.Handled = true;
+                    Model.ImageCommand();
+                    return;
+                }
+                if (!extend) dragOrigin = (at, at + 1);
+                dragByParagraph = false;
+            }
+            else if (e.ClickCount >= 2)
             {
                 upstream = false;
                 dragByParagraph = e.ClickCount >= 3;
@@ -272,8 +289,9 @@ public sealed partial class EditorSurface : Control
         }
         var link = LinkAt(point);
         ShowLinkHint(link);
-        Cursor = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null || FigureAt(point) != null
-            ? handCursor : textCursor;
+        bool hand = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null ||
+            FigureAt(point) != null || ImageAt(point) != null;
+        Cursor = hand ? handCursor : textCursor;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -333,8 +351,8 @@ public sealed partial class EditorSurface : Control
                 Editor.BeginImeReplacement();
                 break;
             case Key.Delete: Editor.Delete(false, byWord: ctrl); break;
-            case Key.F2 when Editor.Current.Image != null:
-            case Key.Enter when !ctrl && !shift && Editor.Current.Image != null && Editor.HasSelection:
+            case Key.F2 when Editor.SelectedImage != null:
+            case Key.Enter when !ctrl && !shift && Editor.SelectedImage != null:
                 Command(Model.ImageCommand); return;
             case Key.F2 when Editor.Current.IsMermaid:
             case Key.Enter when !ctrl && !shift && Editor.Current.IsMermaid:

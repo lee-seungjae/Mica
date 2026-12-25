@@ -16,12 +16,22 @@ public sealed partial class EditorSurface
     // 캐럿을 어느 쪽에 표시할지는 문서와 실행 취소 기록에 저장하지 않는다.
     private bool upstream;
     private double? preferredX;
-    private sealed record LayoutEntry(double Width, TextLayout Layout, InlineCode? Code);
+    private sealed record LayoutEntry(double Width, TextLayout Layout, InlineCode? Code)
+    {
+        public PlacedImage[] Images { get; init; } = [];
+    }
     private sealed record Row(Block Block, LayoutEntry Entry, int Start, double X, double Y, double Width, FigureSlot? Figure)
     {
         public TextLayout Layout => Entry.Layout;
         private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
         private int Source(int offset) => Entry.Code?.Source(offset) ?? offset;
+        public int? ImageAt(Point point)
+        {
+            foreach (var item in Entry.Images)
+                if (item.Bounds.Contains(point - new Vector(X, Y))) return item.Run.Offset;
+            return null;
+        }
+
         public int CharacterAt(Point point, out bool inside)
         {
             var hit = Layout.HitTestPoint(new Point(point.X - X, point.Y - Y));
@@ -33,6 +43,7 @@ public sealed partial class EditorSurface
         public double Height => Figure == null ? Layout.Height :
             Figure.Error != null ? Layout.Height + 50 : Figure.Ratio > 0 ? Math.Ceiling(Width * Figure.Ratio) : 62;
         public double Bottom => Y + Height;
+        public double MarkerY => Entry.Images.Length == 0 ? Y + 15 : Y + Layout.TextLines[0].Baseline - 6;
         public Rect Box => new(X, Y, Width, Height);
         public int LineAt(int offset, bool trailing) => Figure != null ? 0 :
             Layout.GetLineIndexFromCharacterIndex(Display(Math.Clamp(offset - Start, 0, Block.Length)), trailing);
@@ -46,6 +57,13 @@ public sealed partial class EditorSurface
             double top = Y;
             for (int i = 0; i < index; i++) top += lines[i].Height;
             var x = line.GetDistanceFromCharacterHit(new CharacterHit(Display(offset - Start)));
+            if (Entry.Images.Length > 0)
+            {
+                // 큰 그림이 있는 줄에서도 캐럿은 글자 기준선에 맞춘다.
+                double em = StyleFor(Block, default).FontRenderingEmSize;
+                double above = Math.Min(line.Baseline, 1.2 * em);
+                return new Rect(X + x, top + line.Baseline - above, 1.8, above + Math.Min(line.Height - line.Baseline, em * 0.45));
+            }
             return new Rect(X + x, top, 1.8, line.Height);
         }
 
@@ -54,6 +72,12 @@ public sealed partial class EditorSurface
             int from = Math.Max(0, a - Start), to = Math.Min(b - Start, Block.Length);
             if (from >= to) yield break;
             if (Figure != null) { yield return Box; yield break; }
+            if (to == from + 1 && Block.Content.Styles[from].Image != null)
+            {
+                foreach (var item in Entry.Images)
+                    if (item.Run.Offset == from) yield return item.Bounds.Translate(new Vector(X, Y));
+                yield break;
+            }
             int first = Display(from);
             foreach (var rect in Layout.HitTestTextRange(first, Display(to) - first))
                 yield return rect.Translate(new Vector(X, Y));
@@ -137,9 +161,9 @@ public sealed partial class EditorSurface
         }
         var style = StyleFor(block, default);
         var (display, overrides, code) = PrepareText(block, style.FontRenderingEmSize);
-        if (block.Image is { } image)
-            display = figures[block].Error == null ? "" : image.Alt;
-        else if (block.IsMermaid)
+        if (block.Content.HasImages)
+            return cache[block] = LayoutImages(block, width, style, display, overrides, code);
+        if (block.IsMermaid)
         {
             if (figures[block].Error == null) display = "";
             else if (display.Length > 50000) display = display[..1000] + "…";
@@ -172,13 +196,12 @@ public sealed partial class EditorSurface
         int pos = 0;
         foreach (var block in Editor.Doc.Blocks)
         {
-            bool panel = block.Kind is Kind.Quote or Kind.Code or Kind.Image;
+            bool panel = block.Kind is Kind.Quote or Kind.Code;
             var figure = SlotFor(block);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
             double indent = block.IsList ? Math.Min(31 + 28d * block.Depth, Math.Max(31, width - 100))
                 : panel && figure == null ? 19 : 0;
             double w = Math.Max(40, width - indent - (panel && figure == null ? 19 : 0));
-            if (figure != null) w = Math.Min(w, figure.NaturalWidth);
             var layout = Layout(block, figure == null ? w : Math.Max(20, w - 24));
             if (panel) y += 14;
             if (IsHeading(block) && pos > 0) y += 20;
@@ -190,7 +213,9 @@ public sealed partial class EditorSurface
         double offset = scroll;
         // 세로로 긴 도표의 아래쪽을 더블클릭해도 첫 클릭이 스크롤을 옮기지 않게 한다.
         var active = rows[Editor.Row];
-        if (reveal && !(active.Figure != null && active.Y < viewport.Bottom + offset && active.Bottom > offset))
+        bool selectedVisible = Editor.SelectedImage != null &&
+            active.Boxes(Editor.Start, Editor.End).Any(box => box.Top < viewport.Bottom + offset && box.Bottom > offset);
+        if (reveal && !selectedVisible && !(active.Figure != null && active.Y < viewport.Bottom + offset && active.Bottom > offset))
         {
             var caret = active.Caret(Editor.Caret, upstream);
             if (caret.Bottom - offset > viewport.Bottom - 15) offset = caret.Bottom - viewport.Bottom + 15;
@@ -210,6 +235,13 @@ public sealed partial class EditorSurface
         foreach (var row in rows)
             if (row.Figure != null && (row.Bottom < -size.Height || row.Y > size.Height * 2))
                 row.Figure.Dispose();
+        if (images.Count > 0)
+        {
+            var near = rows.Where(r => r.Bottom >= -size.Height && r.Y <= size.Height * 2)
+                .SelectMany(r => r.Entry.Images).Select(item => item.Run.Slot).ToHashSet();
+            foreach (var slot in images.Values)
+                if (!near.Contains(slot)) slot.Dispose();
+        }
         arranged = Editor.Doc;
         arrangedSize = size;
         reveal = false;

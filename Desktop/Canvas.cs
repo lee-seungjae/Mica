@@ -79,10 +79,10 @@ public sealed partial class EditorSurface
                 Round(new(x - 19, y - 10, r.Width + 38, r.Layout.Height + 20), 7, C("F5F4F0"));
                 break;
             case Kind.Rule: Line(x, y + 14, x + r.Width, y + 14, Border); break;
-            case Kind.Bullet: Circle(new(x - 16, y + 15), 3.5f, Accent); break;
-            case Kind.Number: Label(b.NumberMarker, x - 27, y + 15, 15, Accent, true, rightLimit: x - 6); break;
+            case Kind.Bullet: Circle(new(x - 16, r.MarkerY), 3.5f, Accent); break;
+            case Kind.Number: Label(b.NumberMarker, x - 27, r.MarkerY, 15, Accent, true, rightLimit: x - 6); break;
             case Kind.Task:
-                CheckBox(new(x - 29, y + 6, 18, 18), b.Done);
+                CheckBox(new(x - 29, r.MarkerY - 9, 18, 18), b.Done);
                 break;
         }
         r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Vector(x, y));
@@ -102,6 +102,7 @@ public sealed partial class EditorSurface
             }
         }
         r.Layout.Draw(dc, new Point(x, y));
+        DrawImages(r);
         if (Editor.Composition is { } c)
             foreach (var box in r.Boxes(c.Start, c.End)) Line(box.Left, box.Bottom - 2, box.Right, box.Bottom - 2, Accent);
     }

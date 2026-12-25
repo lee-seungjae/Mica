@@ -2,10 +2,10 @@ using System.Collections.Immutable;
 
 namespace Mica;
 
-public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule, Image }
+public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule }
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
 
-public readonly record struct Ink(Mark Marks, string? Link = null)
+public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
 {
     public bool Has(Mark flag) => (Marks & flag) != 0;
     public Ink Set(Mark flag, bool on) => this with { Marks = on ? Marks | flag : Marks & ~flag };
@@ -15,8 +15,17 @@ public readonly record struct Ink(Mark Marks, string? Link = null)
 public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
 {
     public static Rich Plain(string text, Ink ink = default) =>
-        new(text, [.. Enumerable.Repeat(ink, text.Length)]);
+        new(text, [.. Enumerable.Repeat(ink with { Image = null }, text.Length)]);
     public int Length => Text.Length;
+    public DocumentImage? OnlyImage => Length == 1 ? Styles[0].Image : null;
+    public bool HasImages => Text.Contains('\uFFFC') && Styles.Any(s => s.Image != null);
+    public IEnumerable<(int Offset, DocumentImage Image)> Images()
+    {
+        for (int i = Text.IndexOf('\uFFFC'); i >= 0; i = Text.IndexOf('\uFFFC', i + 1))
+            if (Styles[i].Image is { } image) yield return (i, image);
+    }
+    public string PlainText => HasImages
+        ? string.Concat(Runs().Select(r => r.Style.Image?.Alt ?? Text[r.Start..r.End])) : Text;
     public Rich Slice(int start, int length) => new(Text.Substring(start, length), Styles.Slice(start, length));
     public Rich Tail(int start) => Slice(start, Length - start);
     public static Rich operator +(Rich a, Rich b) => new(a.Text + b.Text, a.Styles.AddRange(b.Styles));
@@ -24,7 +33,7 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     {
         for (int i = 0, end; i < Length; i = end)
         {
-            for (end = i + 1; end < Length && Styles[i] == Styles[end]; end++) { }
+            for (end = i + 1; end < Length && Styles[i].Image == null && Styles[i] == Styles[end]; end++) { }
             yield return (i, end, Styles[i]);
         }
     }
@@ -43,7 +52,7 @@ public sealed record DocumentImage(string Alt, string Target)
     internal string Title { get; init; } = "";
 
     // 개체 대체 문자는 이미지 앞뒤의 두 캐럿 위치를 구분할 때만 쓴다.
-    public Block AsBlock(string eol) => new(Kind.Image, Rich.Plain("\uFFFC"), eol) { Image = this };
+    public Rich AsRich(Ink parent = default) => new("\uFFFC", [parent with { Image = this }]);
 }
 
 // Eol에는 다음 블록까지의 줄바꿈과 빈 줄이 모두 들어 있다.
@@ -51,7 +60,7 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     bool Done = false, int Number = 1, string Language = "", int Depth = 0)
 {
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
-    public DocumentImage? Image { get; init; }
+    public bool IsImageParagraph => Kind == Kind.Body && Content.OnlyImage != null;
     internal string? UnclosedFence { get; init; }
     internal char NumberDelimiter { get; init; } = '.';
     // 원문에 모두 1을 쓴 목록도 있으므로 열었을 때의 표시 번호를 기준으로 변경 여부를 판단한다.
@@ -63,7 +72,6 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     public string Text => Content.Text;
     public int Length => Content.Length;
     public bool IsMermaid => Kind == Kind.Code && Language.Equals("mermaid", StringComparison.OrdinalIgnoreCase);
-    public bool IsFigure => Kind == Kind.Image || IsMermaid;
     public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
     public Block Edit(Rich value)
     {
@@ -82,6 +90,15 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
             else if (line.Start > end) kept.Add(line with { Start = line.Start + delta });
         }
         return next with { Lines = kept.ToImmutable() };
+    }
+    public Block WithImage(int at, DocumentImage image)
+    {
+        var ink = Content.Styles[at];
+        if (ink.Image == null) throw new ArgumentException("이미지 위치가 아닙니다.", nameof(at));
+        var content = Content with { Styles = Content.Styles.SetItem(at, ink with { Image = image }) };
+        // 파일을 읽은 디렉터리나 임시 바이트만 바뀌면 원본 마크다운은 여전히 유효하다.
+        return ink.Image.Target == image.Target && ink.Image.Alt == image.Alt && ink.Image.Title == image.Title
+            ? this with { Content = content } : Edit(content);
     }
     public Block As(Kind kind) => new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol,
         Depth: kind is Kind.Bullet or Kind.Number or Kind.Task ? Depth : 0);
@@ -118,8 +135,12 @@ internal sealed class ListPath
 
 public sealed record Document(ImmutableList<Block> Blocks, string NewLine, string Preamble = "")
 {
+    // 복사한 조각의 양 끝이 문장 중간이었는지 기억한다. 한쪽에 이미지만 남아도
+    // 원래부터 독립된 문단이었을 때에만 붙여넣을 문장을 나눈다.
+    internal bool StartsInline { get; init; }
+    internal bool EndsInline { get; init; }
     public string Text { get; } = string.Join('\n', Blocks.Select(b => b.Text));
-    public string PlainText => string.Join('\n', Blocks.Select(b => b.Image?.Alt ?? b.Text));
+    public string PlainText => string.Join('\n', Blocks.Select(b => b.Content.PlainText));
     public int Start(int index) => Blocks.Take(index).Sum(b => b.Length + 1);
     public (int Index, int Offset) Locate(int position)
     {

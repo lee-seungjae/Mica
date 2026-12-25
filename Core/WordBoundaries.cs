@@ -6,7 +6,7 @@ namespace Mica;
 // 인덱스는 결합 문자와 이모지를 포함한 글자 단위이고, 반환 위치는 편집기의 UTF-16 오프셋이다.
 internal readonly struct WordBoundaries(string text)
 {
-    private enum Group { Word, Space, Symbol, Break }
+    private enum Group { Word, Space, Symbol, Break, Image }
     private readonly int[] starts = StringInfo.ParseCombiningCharacters(text);
 
     private int Index(int offset)
@@ -29,6 +29,7 @@ internal readonly struct WordBoundaries(string text)
     {
         int at = starts[index];
         if (text[at] == '\n') return Group.Break;
+        if (text[at] == '\uFFFC') return Group.Image;
         if (char.IsWhiteSpace(text, at)) return Group.Space;
         return char.IsLetterOrDigit(text, at) || text[at] == '_' ? Group.Word : Group.Symbol;
     }
@@ -44,6 +45,7 @@ internal readonly struct WordBoundaries(string text)
         if (text.Length == 0) return (0, 0);
         int i = Index(offset);
         var group = Classify(i);
+        if (group == Group.Image) return (Position(i), Position(i + 1));
         if (group == Group.Break) return (offset, offset);
         return (Position(Skip(i, -1, group) + 1), Position(Skip(i, 1, group)));
     }
@@ -53,13 +55,14 @@ internal readonly struct WordBoundaries(string text)
     public int Move(int offset, bool forward)
     {
         int i = Index(forward ? offset : offset - 1);
-        if (Classify(i) == Group.Break) return Position(forward ? i + 1 : i);
+        if (Classify(i) is Group.Break or Group.Image) return Position(forward ? i + 1 : i);
         if (forward)
         {
             i = Skip(i, 1, Classify(i));
             return Position(Skip(i, 1, Group.Space));
         }
         i = Skip(i, -1, Group.Space);
+        if (i >= 0 && Classify(i) == Group.Image) return Position(i);
         if (i >= 0 && Classify(i) != Group.Break) i = Skip(i, -1, Classify(i));
         return Position(i + 1);
     }

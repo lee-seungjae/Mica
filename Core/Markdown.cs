@@ -13,9 +13,10 @@ public static class Markdown
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$");
     private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
-    private static readonly Regex ImageLine = new(
-        """^ {0,3}!\[(?<alt>(?:\\.|[^\]\\])*)\]\([ \t]*(?:<(?<path>[^<>]+)>|(?<path>(?:\\.|[^\s()\\]|\([^()]*\))+))(?<title>[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?[ \t]*\)[ \t]*$""",
-        RegexOptions.NonBacktracking);
+    private static readonly Regex ImageSyntax = new(
+        """\G!\[(?<alt>(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\([ \t]*""" +
+        """(?:<(?<path>[^<>]*)>|(?<path>(?:\\.|[^\s()\\]|\([^()]*\))+)|(?=\)))""" +
+        """(?<title>[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?[ \t]*\)""");
     private static readonly Regex LinkDestination = new(
         @"\G\((?:<(?<url>[^<>\n]+)>|(?<url>(?:[^()\n]|\([^()\n]*\))+))\)");
     private const string Escapable = @"\`*_~[]#>-+.!()|<&";
@@ -94,12 +95,6 @@ public static class Markdown
                 block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
                     { UnclosedFence = end == count ? marker : null };
                 i = Math.Min(end, count - 1);
-            }
-            else if (ImageLine.Match(raw) is { Success: true } image)
-            {
-                string alt = Regex.Replace(image.Groups["alt"].Value, @"\\([\\\[\]*_`~<&])", "$1");
-                block = new DocumentImage(alt, image.Groups["path"].Value)
-                    { Title = image.Groups["title"].Value }.AsBlock("");
             }
             else if (Rule.IsMatch(raw))
                 block = new(Kind.Rule, Rich.Plain(""), "");
@@ -199,7 +194,6 @@ public static class Markdown
 
     private static bool Continues(Kind kind, string current, string next, int column = 2)
     {
-        if (ImageLine.IsMatch(next)) return false;
         if (kind == Kind.Quote) return Prefix.Match(next).Groups["quote"].Success;
         if (kind is Kind.Bullet or Kind.Task or Kind.Number)
         {
@@ -256,6 +250,14 @@ public static class Markdown
             {
                 c = '\u00a0';
                 i += SpaceEntity.Length - 1;
+            }
+            else if (c == '!' && ImageSyntax.Match(text, i) is { Success: true } image)
+            {
+                string alt = Regex.Replace(image.Groups["alt"].Value, @"\\([\\\[\]*_`~<&])", "$1");
+                Add(new DocumentImage(alt, image.Groups["path"].Value)
+                    { Title = image.Groups["title"].Value }.AsRich(parent));
+                i += image.Length;
+                continue;
             }
             else if (c == '[' && (i == 0 || text[i - 1] != '!' || i > 1 && text[i - 2] == '\\'))
             {
@@ -333,6 +335,12 @@ public static class Markdown
                 j++;
                 continue;
             }
+            // 이미지 안의 대괄호나 별표는 바깥 링크와 서식을 닫지 않는다.
+            if (text[j] == '!' && ImageSyntax.Match(text, j) is { Success: true } image)
+            {
+                j += image.Length - 1;
+                continue;
+            }
             if (text[j] == '`')
             {
                 int ticks = 1;
@@ -405,8 +413,6 @@ public static class Markdown
 
     private static bool NeedsParagraphGap(Block left, Block right, ListPath path)
     {
-        if (left.Kind == Kind.Image || right.Kind == Kind.Image)
-            return left.Source == null || right.Source == null;
         // 내어쓰기만으로 기존 형제가 새 부모와 자식이 될 수 있다. 원래 붙어 있던 원문만 예외로 둔다.
         if (NeedsListGap(left, right))
             return !right.OriginalTightStart || left.Source == null || right.Source == null || right.OriginalNumber != right.Number ||
@@ -456,12 +462,6 @@ public static class Markdown
     private static string Serialize(Block b, string nl, int indent = 0, int column = 0)
     {
         if (b.Source is { } source) return source;
-        if (b.Image is { } image)
-        {
-            var alt = Regex.Replace(image.Alt.ReplaceLineEndings(" "), @"[\\\[\]*_`~<&]", @"\$0");
-            var path = image.Target.Any(char.IsWhiteSpace) ? $"<{image.Target}>" : image.Target;
-            return $"![{alt}]({path}{image.Title})";
-        }
         if (b.Kind == Kind.Rule) return "---";
         if (b.Kind == Kind.Code)
         {
@@ -628,7 +628,14 @@ public static class Markdown
             string s = rich.Text[a..z];
             Update(marks);
             output.Clear();
-            if (ink.Has(Mark.Code))
+            if (ink.Image is { } image)
+            {
+                var alt = Regex.Replace(image.Alt.ReplaceLineEndings(" "), @"[\\\[\]*_`~<&]", @"\$0");
+                var path = image.Target;
+                if (path.Any(char.IsWhiteSpace) || path.IndexOfAny(['(', ')']) >= 0) path = $"<{path}>";
+                output.Append($"![{alt}]({path}{image.Title})");
+            }
+            else if (ink.Has(Mark.Code))
             {
                 string ticks = new('`', LongestTick(s) + 1);
                 bool pad = s.StartsWith('`') || s.EndsWith('`') || s.StartsWith(' ') && s.EndsWith(' ') && s.Trim().Length > 0;
