@@ -827,8 +827,20 @@ public static partial class Markdown
 
     private static string Serialize(Block b, string nl)
     {
+        if (b.Leaf == Kind.Rule)
+        {
+            string rule = b.Source ?? "---";
+            if (!b.IsList) return rule;
+            // 구분선 앞 공백은 글머리 폭을 늘리고, 같은 기호가 이어지면 줄 전체가 구분선이 된다.
+            rule = rule.TrimStart(' ', '\t');
+            return (b.Marker?.Symbol, rule) switch
+            {
+                ('-', ['-', ..]) => "***",
+                ('*', ['*', ..]) => "---",
+                _ => rule
+            };
+        }
         if (b.Source is { } source) return source;
-        if (b.Leaf == Kind.Rule) return b.IsList && b.Marker?.Symbol == '-' ? "***" : "---";
         if (b.Leaf == Kind.Code)
         {
             // 정보 문자열에 백틱이 있으면 물결표 펜스를 쓴다. 첫 물결표가 펜스에 붙지 않게 구분한다.

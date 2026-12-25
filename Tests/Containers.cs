@@ -216,11 +216,42 @@ static class Containers
         RoundTrip(mixed.Doc);
         ConvertListsToBody();
         QuoteSeparators();
+        ListRules();
         TaskText();
         TaskFormatting();
         TaskBlocks();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
+    }
+
+    private static void ListRules()
+    {
+        foreach (var (source, index, clip, expected) in new[]
+        {
+            ("- 항목\n\n- 다음", 0, "---\n", "- ***\n  항목\n\n- 다음"),
+            ("- ", 0, "- - -", "- ***"),
+            ("* 항목\r\n\r\n* 다음", 0, "  * * *\r\n", "* ---\r\n  항목\r\n\r\n* 다음"),
+            ("- 부모\n\n  - 항목", 1, "----", "- 부모\n\n  - ***\n    항목"),
+            ("> * 항목", 0, "***", "> * ---\n>   항목"),
+            ("- 항목", 0, "  * * *  ", "- * * *  \n  항목"),
+            ("* 항목", 0, "- - -", "* - - -\n  항목"),
+            ("1. 항목", 0, "  ---", "1. ---\n   항목"),
+            ("+ 항목", 0, "  ___", "+ ___\n  항목"),
+            ("- 앞\n\n  항목", 1, "  ---", "- 앞\n\n    ---\n\n  항목")
+        })
+        {
+            var editor = new Editor(Markdown.ReadFile(source));
+            editor.Move(editor.Doc.Start(index));
+            editor.Paste(clip);
+            Eq(Markdown.Write(editor.Doc), expected, "목록 안에 붙여넣은 구분선과 후속 문단 보존");
+            RoundTrip(editor.Doc);
+        }
+
+        const string original = "-   * * *  \n    항목\n\n끝";
+        var edit = new Editor(Markdown.ReadFile(original));
+        edit.Move(edit.Doc.Text.Length);
+        edit.Insert("!");
+        Eq(Markdown.Write(edit.Doc), original + "!", "기존 글머리의 공백 폭과 구분선 원문 보존");
     }
 
     private static void QuoteSeparators()
