@@ -44,8 +44,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private string? hint;
     private bool bom;
 
-    internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri)
+    internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri, RemoteImageSource remote)
     {
+        RemoteImages = remote;
         Search = new(this);
         Dialogs = dialogs;
         LaunchUri = launchUri;
@@ -55,6 +56,22 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 
     internal IDocumentDialogs Dialogs { get; set; }
     internal string? ImageDirectory => file?.Directory;
+    internal RemoteImageSource RemoteImages { get; }
+    internal event Action? RemoteImagesChanged;
+    public string RemoteImagesLabel => LoadRemoteImages ? "외부 이미지 켜짐" : "외부 이미지 꺼짐";
+    public bool LoadRemoteImages
+    {
+        get => RemoteImages.Enabled;
+        set
+        {
+            if (value == LoadRemoteImages) return;
+            status = RemoteImages.SetEnabled(value) ? "" : "설정을 저장하지 못해 이번 창에만 적용합니다.";
+            Changed(nameof(LoadRemoteImages));
+            Changed(nameof(RemoteImagesLabel));
+            Changed(nameof(Message));
+            RemoteImagesChanged?.Invoke();
+        }
+    }
     public SearchViewModel Search { get; }
     internal IClipboard? Clipboard { get; set; }
     internal Func<Uri, Task<bool>> LaunchUri { get; set; }
@@ -300,8 +317,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
             if (fragment.Blocks is [{ Content.OnlyImage: { } image }])
             {
                 // 파일을 찾을 수 없어도 대체 텍스트와 내부 이미지 참조는 복사한다.
-                try { item.SetBitmap(await ImageStore.Load(image, ImageDirectory)); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+                try { item.SetBitmap(await ImageStore.Load(image, ImageDirectory, remote: RemoteImages, cachedOnly: true)); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { }
             }
             var data = new DataTransfer();
             data.Add(item);
@@ -333,6 +350,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         Editor.Changed -= OnEditorChanged;
+        RemoteImages.Dispose();
         file?.Dispose();
     }
 }

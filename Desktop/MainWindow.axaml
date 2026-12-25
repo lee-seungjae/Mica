@@ -24,6 +24,17 @@
     <Style Selector="Ellipse.indicator.dirty">
       <Setter Property="Fill" Value="#D19442" />
     </Style>
+    <Style Selector="Button.remote">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="#657379" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Padding" Value="7,3" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.remote.enabled">
+      <Setter Property="Foreground" Value="{StaticResource AccentInk}" />
+    </Style>
   </Window.Styles>
 
   <Grid RowDefinitions="58,50,*,35">
@@ -242,14 +253,34 @@
     <local:SearchBar Grid.Row="2" Name="FindBar" IsVisible="{Binding Search.IsOpen}"
                      IsEnabled="{Binding !Busy}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,20,0" />
     <Border Grid.Row="3" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Background="#FAFBFA">
-      <Grid ColumnDefinitions="17,*,82,49,15,82" Margin="24,0,0,0" VerticalAlignment="Center"
+      <Grid ColumnDefinitions="17,*,Auto,82,49,15,82" Margin="24,0,0,0" VerticalAlignment="Center"
             TextElement.Foreground="#657379" TextElement.FontSize="12">
         <Ellipse Classes="indicator" Classes.dirty="{Binding Dirty}" Width="7" Height="7" HorizontalAlignment="Left" />
-        <TextBlock Grid.Column="1" Name="StatusLabel" Text="{Binding Message}" TextTrimming="CharacterEllipsis" Margin="0,0,20,0" />
-        <TextBlock Grid.Column="2" Name="CharacterCount" Text="{Binding Count}" />
-        <TextBlock Grid.Column="3" Text="UTF-8" />
-        <Border Grid.Column="4" Width="1" Height="11" HorizontalAlignment="Left" Background="{StaticResource Hairline}" />
-        <TextBlock Grid.Column="5" Text="Markdown" />
+        <TextBlock Grid.Column="1" Name="StatusLabel" Text="{Binding Message}" TextTrimming="CharacterEllipsis"
+                   VerticalAlignment="Center" Margin="0,0,10,0" />
+        <Button Grid.Column="2" Name="RemoteButton" Classes="remote" Classes.enabled="{Binding LoadRemoteImages}"
+                Margin="0,0,16,0" IsEnabled="{Binding !Busy}" AutomationProperties.Name="{Binding RemoteImagesLabel}"
+                ToolTip.Tip="외부 이미지 자동 로딩 설정">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <Path Width="16" Height="16" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.2"
+                  Data="M1.5 8A6.5 6.5 0 1 0 14.5 8A6.5 6.5 0 1 0 1.5 8 M1.5 8H14.5 M8 1.5C4 5 4 11 8 14.5C12 11 12 5 8 1.5" />
+            <TextBlock Text="{Binding RemoteImagesLabel}" VerticalAlignment="Center" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="-4">
+              <StackPanel Width="275" Spacing="5" TextElement.FontFamily="{StaticResource UiFont}">
+                <CheckBox Name="RemoteCheck" IsChecked="{Binding LoadRemoteImages, Mode=TwoWay}"
+                          FontFamily="{StaticResource UiFont}" FontWeight="SemiBold" Content="외부 이미지 자동 로딩" />
+                <TextBlock TextWrapping="Wrap" Foreground="#536466" FontSize="13" LineHeight="20"
+                           Text="켠 뒤에는 모든 문서에서 외부 이미지를 불러옵니다. 이미지 서버에 내 IP 주소와 요청 시각이 기록될 수 있습니다." />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+        <TextBlock Grid.Column="3" Name="CharacterCount" Text="{Binding Count}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="4" Text="UTF-8" VerticalAlignment="Center" />
+        <Border Grid.Column="5" Width="1" Height="11" HorizontalAlignment="Left" Background="{StaticResource Hairline}" />
+        <TextBlock Grid.Column="6" Text="Markdown" VerticalAlignment="Center" />
       </Grid>
     </Border>
   </Grid>

@@ -7,6 +7,7 @@
     <ProjectReference Include="../Core/Mica.Core.csproj" />
     <PackageReference Include="Avalonia.Desktop" Version="[12.2.2]" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.2.2]" />
+    <PackageReference Include="Svg.Skia" Version="[4.9.1]" />
     <InternalsVisibleTo Include="Mica.Tests" />
   </ItemGroup>
   <ItemGroup>

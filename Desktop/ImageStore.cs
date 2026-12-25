@@ -14,9 +14,13 @@ internal static class ImageStore
     internal static bool Supported(string name) =>
         Patterns.Contains("*" + Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
 
-    internal static string FailureMessage(DocumentImage image) =>
-        Uri.TryCreate(image.Target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
-            ? "외부 이미지 · 자동으로 불러오지 않습니다" : "이미지 파일을 열 수 없습니다";
+    internal static Uri? RemoteUri(DocumentImage image) =>
+        image.Data.IsEmpty && Uri.TryCreate(image.Target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? uri : null;
+
+    internal static string FailureMessage(DocumentImage image, RemoteImageSource? remote) =>
+        RemoteUri(image) == null ? "이미지 파일을 열 수 없습니다" :
+        remote?.Enabled == true ? "외부 이미지를 불러오지 못했습니다" : "외부 이미지 · 자동 로딩 꺼짐";
 
     // 문서에서 가져온 주소로 네트워크, 절대 경로, 다른 URI 스킴에 접근하지 않는다.
     internal static string? Resolve(DocumentImage image, string? directory)
@@ -35,21 +39,21 @@ internal static class ImageStore
         var blocks = doc.Blocks.ToBuilder();
         for (int i = 0; i < blocks.Count; i++)
             foreach (var (at, image) in blocks[i].Content.Images())
-                if (image.Directory == null && image.Data.IsEmpty)
+                if (image.Directory == null && image.Data.IsEmpty && RemoteUri(image) == null)
                     blocks[i] = blocks[i].WithImage(at, image with { Directory = directory });
         var bound = blocks.ToImmutable();
         return ReferenceEquals(bound, doc.Blocks) ? doc : doc with { Blocks = bound };
     }
 
-    private static async Task<byte[]> Read(Stream stream, CancellationToken token)
+    internal static async Task<byte[]> Read(Stream stream, CancellationToken token, int limit = MaxBytes)
     {
-        if (stream.CanSeek && stream.Length > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
+        if (stream.CanSeek && stream.Length > limit) throw new InvalidDataException($"이미지 파일이 {limit >> 20}MB를 넘습니다.");
         using var data = new MemoryStream();
         var buffer = new byte[81920];
         int read;
         while ((read = await stream.ReadAsync(buffer, token)) > 0)
         {
-            if (data.Length + read > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
+            if (data.Length + read > limit) throw new InvalidDataException($"이미지 파일이 {limit >> 20}MB를 넘습니다.");
             data.Write(buffer, 0, read);
         }
         return data.ToArray();
@@ -61,7 +65,7 @@ internal static class ImageStore
             throw new InvalidDataException("이미지가 5천만 픽셀을 넘습니다.");
     }
 
-    private static Bitmap Decode(byte[] bytes)
+    internal static void Validate(byte[] bytes)
     {
         // 압축된 파일이 작아도 디코딩한 크기는 클 수 있으므로 먼저 헤더를 확인한다.
         using var codec = SKCodec.Create(new MemoryStream(bytes, false));
@@ -69,6 +73,11 @@ internal static class ImageStore
             SKEncodedImageFormat.Gif or SKEncodedImageFormat.Webp or SKEncodedImageFormat.Bmp))
             throw new InvalidDataException("지원하지 않거나 손상된 이미지입니다.");
         CheckSize(codec.Info.Width, codec.Info.Height);
+    }
+
+    private static Bitmap Decode(byte[] bytes)
+    {
+        Validate(bytes);
         using var stream = new MemoryStream(bytes, false);
         return new Bitmap(stream);
     }
@@ -97,11 +106,14 @@ internal static class ImageStore
         return Pending($"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png", stream.ToArray()) with { Alt = "스크린샷" };
     }
 
-    internal static async Task<Bitmap> Load(DocumentImage image, string? directory, CancellationToken token = default)
+    internal static async Task<Bitmap> Load(DocumentImage image, string? directory, CancellationToken token = default,
+        RemoteImageSource? remote = null, bool cachedOnly = false)
     {
         byte[] data;
         if (!image.Data.IsEmpty)
             data = ImmutableCollectionsMarshal.AsArray(image.Data)!;
+        else if (RemoteUri(image) is { } uri && remote != null)
+            data = await remote.Read(uri, token, cachedOnly);
         else
         {
             var path = Resolve(image, directory) ?? throw new FileNotFoundException();

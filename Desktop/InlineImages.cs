@@ -54,7 +54,12 @@ public sealed partial class EditorSurface
         var runs = new Dictionary<int, ImageRun>();
         foreach (var (at, image) in block.Content.Images())
         {
-            if (!images.TryGetValue(image, out var slot)) images.Add(image, slot = new());
+            if (!images.TryGetValue(image, out var slot))
+            {
+                images.Add(image, slot = new());
+                if (!Model.LoadRemoteImages && ImageStore.RemoteUri(image) != null)
+                    slot.Error = ImageStore.FailureMessage(image, Model.RemoteImages);
+            }
             double w = Math.Min(width, slot.NaturalWidth);
             var size = slot.Ratio > 0 ? new Size(w, Math.Ceiling(w * slot.Ratio))
                 : block.IsImageParagraph ? new Size(width, slot.Error == null ? 62 : 72)

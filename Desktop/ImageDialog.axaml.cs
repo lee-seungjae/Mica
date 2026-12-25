@@ -11,14 +11,16 @@ public sealed partial class ImageDialog : Window
 {
     private readonly IDocumentDialogs dialogs;
     private readonly string? directory;
+    private readonly RemoteImageSource? remote;
     private DocumentImage draft;
     private Bitmap? preview;
     private readonly CancellationTokenSource lifetime = new();
 
     public ImageDialog() : this(new("", ""), null, null) { }
 
-    internal ImageDialog(DocumentImage image, string? directory, IDocumentDialogs? dialogs)
+    internal ImageDialog(DocumentImage image, string? directory, IDocumentDialogs? dialogs, RemoteImageSource? remote = null)
     {
+        this.remote = remote;
         this.dialogs = dialogs ?? new DocumentDialogs(this);
         this.directory = directory;
         draft = image;
@@ -42,18 +44,19 @@ public sealed partial class ImageDialog : Window
     {
         var image = draft;
         FileName.Text = Uri.UnescapeDataString(image.Target);
-        Placeholder.Text = "";
+        Placeholder.Text = "이미지를 불러오는 중…";
         try
         {
-            var bitmap = await ImageStore.Load(image, directory, lifetime.Token);
+            var bitmap = await ImageStore.Load(image, directory, lifetime.Token, remote);
             if (image != draft || lifetime.IsCancellationRequested) { bitmap.Dispose(); return; }
             preview?.Dispose();
+            Placeholder.Text = "";
             Preview.Source = preview = bitmap;
         }
         catch (Exception)
         {
             if (!lifetime.IsCancellationRequested && image == draft)
-                Placeholder.Text = ImageStore.FailureMessage(image);
+                Placeholder.Text = ImageStore.FailureMessage(image, remote);
         }
     }
 

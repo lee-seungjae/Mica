@@ -54,6 +54,17 @@ public sealed partial class EditorSurface
         images.Clear();
     }
 
+    internal void ResetRemoteImages()
+    {
+        foreach (var image in images.Keys.Where(key => ImageStore.RemoteUri(key) != null).ToArray())
+        {
+            images[image].Dispose();
+            images.Remove(image);
+        }
+        ClearLayoutCache();
+        Refresh(false);
+    }
+
     private void PruneFigures()
     {
         if (images.Count > 0)
@@ -105,7 +116,7 @@ public sealed partial class EditorSurface
             if (pending.IsCancellationRequested) return;
             if (image != null)
             {
-                var bitmap = await ImageStore.Load(image, Model.ImageDirectory, pending.Token);
+                var bitmap = await ImageStore.Load(image, Model.ImageDirectory, pending.Token, Model.RemoteImages);
                 if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
                 slot.Image = bitmap;
                 slot.NaturalWidth = bitmap.PixelSize.Width;
@@ -127,7 +138,8 @@ public sealed partial class EditorSurface
         catch (OperationCanceledException) { return; }
         catch (Exception)
         {
-            slot.Error = image != null ? ImageStore.FailureMessage(image) : "이미지를 표시하지 못했습니다.";
+            if (pending.IsCancellationRequested) return;
+            slot.Error = image != null ? ImageStore.FailureMessage(image, Model.RemoteImages) : "이미지를 표시하지 못했습니다.";
             slot.NaturalWidth = double.PositiveInfinity;
             slot.Ratio = 0;
         }

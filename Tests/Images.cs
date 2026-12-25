@@ -200,7 +200,7 @@ static class Images
     public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
     {
         var root = Directory.CreateTempSubdirectory("Mica-Images-");
-        var window = new MainWindow();
+        var window = new MainWindow(new RemoteImageSource());
         var model = window.Model;
         var surface = window.Surface;
         var dialogs = new TestDialogs();

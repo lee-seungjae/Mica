@@ -13,21 +13,25 @@ public sealed partial class MainWindow : Window
     private IPointer? toolPointer;
     private bool discard;
 
-    public MainWindow()
+    public MainWindow() : this(RemoteImageSource.ForUser()) { }
+
+    internal MainWindow(RemoteImageSource remote)
     {
-        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Launcher.LaunchUriAsync(uri));
+        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Launcher.LaunchUriAsync(uri), remote);
         DataContext = Model;
         InitializeComponent();
+        RemoteButton.Flyout!.Closed += (_, _) => Surface.Focus();
         TablePanel.Dismiss += () => TablePopup.IsOpen = false;
         Model.BeforeCommand += CancelToolPress;
         Model.BeforeCommand += Surface.PrepareCommand;
         Model.EditorChanged += Surface.OnEditorChanged;
+        Model.RemoteImagesChanged += Surface.ResetRemoteImages;
         Model.LinkRequested += ShowLinkEditor;
         Model.EditorChanged += CloseLinkEditor;
         Surface.DiagramRequested += ShowDiagram;
         Model.ImageRequested += () => Model.EditImage(async image =>
         {
-            var dialog = new ImageDialog(image, Model.ImageDirectory, Model.Dialogs);
+            var dialog = new ImageDialog(image, Model.ImageDirectory, Model.Dialogs, Model.RemoteImages);
             var result = await dialog.ShowDialog<DocumentImage?>(this);
             Surface.Focus();
             return result;
@@ -57,6 +61,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Model.EditorChanged -= Surface.OnEditorChanged;
+            Model.RemoteImagesChanged -= Surface.ResetRemoteImages;
             Surface.ReleaseResources();
             Model.Dispose();
         };
