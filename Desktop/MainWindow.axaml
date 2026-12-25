@@ -37,7 +37,7 @@
     </Style>
   </Window.Styles>
 
-  <Grid RowDefinitions="58,50,*,35">
+  <Grid RowDefinitions="58,50,Auto,*,35">
     <Grid ColumnDefinitions="30,71,20,*,34,12,34,6,34,16,82" Margin="23,0" IsEnabled="{Binding !Busy}">
       <Border Background="{StaticResource AccentInk}" CornerRadius="9" Height="30">
         <Path Stroke="White" StrokeThickness="2.4" Width="30" Height="30" Data="M7 22V9 M6 9L16 18 M14 18L24 9 M23 9V22" />
@@ -174,12 +174,24 @@
       </Grid>
     </Border>
 
-    <local:EditorSurface Grid.Row="2" Name="Surface" />
-    <Popup Name="TablePopup" Grid.Row="2" PlacementTarget="{Binding #TableButton}" Placement="Bottom"
+    <Border Grid.Row="2" Background="#FFF3D8" Padding="18,7" IsVisible="{Binding HasFileWarning}">
+      <Grid ColumnDefinitions="*,Auto,8,Auto" IsEnabled="{Binding !Busy}">
+        <TextBlock Text="{Binding FileWarning}" TextWrapping="Wrap" Foreground="#725027"
+                   VerticalAlignment="Center" FontSize="13" Margin="0,0,8,0" />
+        <Button Grid.Column="1" Name="ReloadButton" Content="다시 열기" IsVisible="{Binding !FileMissing}"
+                Command="{Binding Reload}" CornerRadius="6" Background="#FFFAF0" />
+        <Button Grid.Column="1" Name="RecreateButton" Content="다시 만들기" IsVisible="{Binding FileMissing}"
+                Command="{Binding Recreate}" CornerRadius="6" Background="#FFFAF0" />
+        <Button Grid.Column="3" Name="CopyButton" Content="다른 이름으로 저장" Command="{Binding SaveCopy}"
+                CornerRadius="6" Background="{StaticResource AccentInk}" Foreground="White" />
+      </Grid>
+    </Border>
+    <local:EditorSurface Grid.Row="3" Name="Surface" />
+    <Popup Name="TablePopup" Grid.Row="3" PlacementTarget="{Binding #TableButton}" Placement="Bottom"
            IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" Closed="TableToolsClosed">
       <local:TableTools Name="TablePanel" />
     </Popup>
-    <Popup Name="LinkPopup" Grid.Row="2" PlacementTarget="{Binding #Surface}" Placement="BottomEdgeAlignedLeft"
+    <Popup Name="LinkPopup" Grid.Row="3" PlacementTarget="{Binding #Surface}" Placement="BottomEdgeAlignedLeft"
            HorizontalOffset="-16" IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" Closed="LinkClosed">
       <Border Width="356" Margin="16,8,16,20" Padding="18,16" CornerRadius="12"
               Background="{StaticResource Paper}" BorderBrush="{StaticResource Hairline}" BorderThickness="1"
@@ -222,7 +234,7 @@
         </StackPanel>
       </Border>
     </Popup>
-    <ScrollBar Grid.Row="2" Name="DocumentScroll" Orientation="Vertical" HorizontalAlignment="Right"
+    <ScrollBar Grid.Row="3" Name="DocumentScroll" Orientation="Vertical" HorizontalAlignment="Right"
                Focusable="False" Visibility="Auto" AllowAutoHide="False" Width="11"
                Maximum="{Binding #Surface.ScrollMaximum}" Value="{Binding #Surface.ScrollOffset, Mode=TwoWay}"
                ViewportSize="{Binding #Surface.Bounds.Height}" LargeChange="{Binding #Surface.Bounds.Height}">
@@ -250,13 +262,13 @@
         </ControlTemplate>
       </ScrollBar.Template>
     </ScrollBar>
-    <local:SearchBar Grid.Row="2" Name="FindBar" IsVisible="{Binding Search.IsOpen}"
+    <local:SearchBar Grid.Row="3" Name="FindBar" IsVisible="{Binding Search.IsOpen}"
                      IsEnabled="{Binding !Busy}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,20,0" />
-    <Border Grid.Row="3" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Background="#FAFBFA">
+    <Border Grid.Row="4" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Background="#FAFBFA">
       <Grid ColumnDefinitions="17,*,Auto,82,49,15,82" Margin="24,0,0,0" VerticalAlignment="Center"
             TextElement.Foreground="#657379" TextElement.FontSize="12">
         <Ellipse Classes="indicator" Classes.dirty="{Binding Dirty}" Width="7" Height="7" HorizontalAlignment="Left" />
-        <TextBlock Grid.Column="1" Name="StatusLabel" Text="{Binding Message}" TextTrimming="CharacterEllipsis"
+        <TextBlock Grid.Column="1" Name="StatusLabel" Text="{Binding Message}" ToolTip.Tip="{Binding Message}" TextTrimming="CharacterEllipsis"
                    VerticalAlignment="Center" Margin="0,0,10,0" />
         <Button Grid.Column="2" Name="RemoteButton" Classes="remote" Classes.enabled="{Binding LoadRemoteImages}"
                 Margin="0,0,16,0" IsEnabled="{Binding !Busy}" AutomationProperties.Name="{Binding RemoteImagesLabel}"

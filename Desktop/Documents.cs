@@ -4,11 +4,12 @@ using Avalonia.Platform.Storage;
 namespace Mica;
 
 internal sealed record DocumentFile(string Name, Func<Task<Stream>> OpenReadAsync,
-    Func<Task<Stream>> OpenWriteAsync, IDisposable? Handle = null, string? LocalPath = null) : IDisposable
+    Func<Task<Stream>> OpenWriteAsync, IDisposable? Handle = null, string? LocalPath = null,
+    string? ImageDirectory = null) : IDisposable
 {
     public static DocumentFile? From(IStorageFile? file) =>
         file == null ? null : new(file.Name, file.OpenReadAsync, file.OpenWriteAsync, file, file.TryGetLocalPath());
-    public string? Directory => Path.GetDirectoryName(LocalPath);
+    public string? Directory => ImageDirectory ?? Path.GetDirectoryName(LocalPath);
     public void Dispose() => Handle?.Dispose();
 }
 

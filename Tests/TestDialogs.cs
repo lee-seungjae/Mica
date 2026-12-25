@@ -6,7 +6,7 @@ internal sealed class MemoryFile(string name, string text, string? path = null)
     private MemoryStream data = new(Encoding.UTF8.GetBytes(text));
     public byte[] ReadAllBytes() => data.ToArray();
     public DocumentFile Target => new(name, () => Task.FromResult<Stream>(new MemoryStream(ReadAllBytes())),
-        () => Task.FromResult<Stream>(data = new MemoryStream()), LocalPath: path);
+        () => Task.FromResult<Stream>(data = new MemoryStream()), ImageDirectory: Path.GetDirectoryName(path));
 }
 
 internal sealed class TestDialogs : IDocumentDialogs

@@ -13,7 +13,7 @@ internal static class Program
             return;
         }
 
-        var builder = AppBuilder.Configure<App>().UsePlatformDetect();
+        var builder = AppBuilder.Configure(() => new App { RecoveryFolder = RecoveryStore.UserFolder }).UsePlatformDetect();
         if (args.Contains("--software"))
             builder.With(new Win32PlatformOptions { RenderingMode = [Win32RenderingMode.Software] })
                 .With(new X11PlatformOptions { RenderingMode = [X11RenderingMode.Software] })

@@ -15,9 +15,9 @@ public sealed partial class MainWindow : Window
 
     public MainWindow() : this(RemoteImageSource.ForUser()) { }
 
-    internal MainWindow(RemoteImageSource remote)
+    internal MainWindow(RemoteImageSource remote, string? recoveryFolder = null)
     {
-        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Launcher.LaunchUriAsync(uri), remote);
+        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Launcher.LaunchUriAsync(uri), remote, recoveryFolder);
         DataContext = Model;
         InitializeComponent();
         RemoteButton.Flyout!.Closed += (_, _) => Surface.Focus();
@@ -45,12 +45,14 @@ public sealed partial class MainWindow : Window
         {
             Model.Clipboard = Clipboard;
             Surface.Focus();
+            Model.OfferRecovery(items => new RecoveryDialog(items).ShowDialog<RecoveryItem?>(this));
             foreach (var button in this.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("tool")))
             {
                 button.PointerEntered += (_, _) => Model.ShowHint(ToolTip.GetTip(button) as string);
                 button.PointerExited += (_, _) => Model.ShowHint(null);
             }
         };
+        Activated += (_, _) => Model.CheckDisk();
         Deactivated += (_, _) =>
         {
             CloseLinkEditor();

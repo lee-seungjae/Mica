@@ -10,13 +10,14 @@ namespace Mica;
 
 public sealed partial class App : Application
 {
+    internal string? RecoveryFolder { get; init; }
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var window = new MainWindow();
+            var window = new MainWindow(RemoteImageSource.ForUser(), RecoveryFolder);
             if (desktop.Args?.Contains("--trace-pointer") == true)
                 TracePointer(window, window.Surface);
             desktop.MainWindow = window;

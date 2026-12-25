@@ -20,6 +20,7 @@ if (args is ["--roundtrip", .. var options])
 }
 
 Diagrams.Model();
+FileSafety.Model();
 Images.Model();
 ImageResizing.Model();
 RemoteImages.Model();
@@ -82,6 +83,7 @@ if (args.Contains("--diagrams-only"))
     return;
 }
 Images.Window(lifetime);
+FileSafety.Window(lifetime);
 ImageResizing.Window(lifetime);
 RemoteImages.Window(lifetime);
 Tables.Window(lifetime);

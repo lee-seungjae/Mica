@@ -7,7 +7,7 @@ using Avalonia.Platform.Storage;
 namespace Mica;
 
 // 화면에 표시할 편집 상태는 본문 입력을 처리하는 동일한 Editor에서 읽는다.
-public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
+public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 {
     public const string Sample = """
         # 제주, 느린 여행의 기록
@@ -38,14 +38,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     } = new(Markdown.Read(Sample));
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly DataFormat<Document> Fragment = DataFormat.CreateInProcessFormat<Document>("Mica.Selection");
-    private Document saved;
+    private Document? saved;
     private DocumentFile? file;
     private string name = "제주 여행.md", status = "";
     private string? hint;
     private bool bom;
 
-    internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri, RemoteImageSource remote)
+    internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri, RemoteImageSource remote,
+        string? recoveryFolder = null)
     {
+        if (recoveryFolder != null) recovery = new(recoveryFolder, RecoveryWarning);
         RemoteImages = remote;
         Search = new(this);
         Dialogs = dialogs;
@@ -78,7 +80,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool Busy { get; private set; }
     public bool Dirty => Editor.Doc != saved;
     public string FileName => name + (Dirty ? "  •" : "");
-    public string Message => hint ?? (status != "" ? status : Dirty ? "변경 사항 있음" : file == null ? "새 문서" : "저장됨");
+    public string Message => hint ?? (status != "" ? status : recoveryWarning ??
+        (Dirty ? "변경 사항 있음" : HasFileWarning ? "원본 확인 필요" : file == null ? "새 문서" : "저장됨"));
     public string Count
     {
         get
@@ -162,6 +165,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private void OnEditorChanged()
     {
         status = "";
+        recovery?.Track(Editor, Dirty, name, file?.LocalPath ?? recoveredFrom, bom);
         Search.OnEditorChanged();
         // 바인딩된 속성은 모두 현재 편집 상태에서 계산하므로 한 번에 다시 읽도록 알린다.
         // 문서 사본이나 명령별로 갱신할 속성 목록은 따로 두지 않는다.
@@ -245,65 +249,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 
     internal void RequestClose(Action close) => Run(async () =>
     {
-        if (await ConfirmDiscard()) close();
-    });
-
-    private void SetFile(DocumentFile? target, Document snapshot)
-    {
-        if (!ReferenceEquals(file, target)) file?.Dispose();
-        file = target;
-        name = file?.Name ?? "제목 없음.md";
-        saved = snapshot;
-    }
-
-    private void Load(DocumentFile? target, string text)
-    {
-        bom = text.StartsWith('\uFEFF');
-        var document = ImageStore.Bind(Markdown.Read(bom ? text[1..] : text), target?.Directory);
-        SetFile(target, document);
-        Editor = new Editor(document);
-    }
-
-    public void New() => Run(async () =>
-    {
-        if (await ConfirmDiscard()) Load(null, "");
-    });
-
-    public void Open() => Run(async () =>
-    {
-        if (!await ConfirmDiscard() || await Dialogs.Open() is not { } target) return;
-        try
-        {
-            await using var stream = await target.OpenReadAsync();
-            using var reader = new StreamReader(stream, Utf8, false);
-            Load(target, await reader.ReadToEndAsync());
-        }
-        finally { if (!ReferenceEquals(target, file)) target.Dispose(); }
-    });
-
-    public void Save() => SaveDocument(false);
-    internal void SaveDocument(bool saveAs) => Run(async () =>
-    {
-        var target = saveAs || file == null ? await Dialogs.SaveAs(name) : file;
-        if (target == null) return;
-        try
-        {
-            var original = Editor.Doc;
-            var bound = ImageStore.Bind(original, ImageDirectory ?? target.Directory);
-            var snapshot = await ImageStore.Prepare(bound, target.Directory);
-            var data = Utf8.GetBytes((bom ? "\uFEFF" : "") + Markdown.Write(snapshot));
-            await using (var stream = await target.OpenWriteAsync())
-            {
-                await stream.WriteAsync(data);
-                if (stream.CanSeek && stream.Length > data.Length) stream.SetLength(data.Length);
-            }
-            SetFile(target, snapshot);
-            Editor.AcceptImagePaths(original, snapshot);
-            status = "저장 완료";
-            Changed(nameof(FileName));
-            Changed(nameof(Dirty));
-        }
-        finally { if (!ReferenceEquals(target, file)) target.Dispose(); }
+        if (!await ConfirmDiscard()) return;
+        recovery?.Clear();
+        close();
     });
 
     internal void Copy(bool cut)
@@ -350,6 +298,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         Editor.Changed -= OnEditorChanged;
+        monitor?.Dispose();
+        recovery?.Dispose();
         RemoteImages.Dispose();
         file?.Dispose();
     }
