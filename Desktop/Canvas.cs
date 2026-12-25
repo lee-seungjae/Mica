@@ -27,10 +27,12 @@ public sealed partial class EditorSurface
             Line(rect.X + 7, rect.Y + 13, rect.X + 14, rect.Y + 5, Paper, 2);
         }
     }
-    private void Label(string text, double x, double y, double size, IBrush color, bool bold = false)
+    private void Label(string text, double x, double y, double size, IBrush color, bool bold = false,
+        double rightLimit = double.PositiveInfinity)
     {
         var face = new Typeface(Fonts, weight: bold ? FontWeight.Bold : FontWeight.Normal);
         using var label = new TextLayout(text, face, size, color);
+        x = Math.Min(x, rightLimit - label.Width);
         label.Draw(dc, new Point(Math.Round(x), Math.Round(y - label.Height / 2)));
     }
 
@@ -73,7 +75,7 @@ public sealed partial class EditorSurface
                 break;
             case Kind.Rule: Line(x, y + 14, x + r.Width, y + 14, Border); break;
             case Kind.Bullet: Circle(new(x - 16, y + 15), 3.5f, Accent); break;
-            case Kind.Number: Label(b.Number + ".", x - 27, y + 15, 15, Accent, true); break;
+            case Kind.Number: Label(b.NumberMarker, x - 27, y + 15, 15, Accent, true, rightLimit: x - 6); break;
             case Kind.Task:
                 CheckBox(new(x - 29, y + 6, 18, 18), b.Done);
                 break;

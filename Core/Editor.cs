@@ -133,7 +133,7 @@ public sealed class Editor(Document initial)
             bool final = k == lines.Length - 1;
             if (final) content += suffix;
             var row = k == 0 ? first : first.IsList || first.Kind == Kind.Quote ?
-                first with { Done = false, Number = first.Number + k } : first.As(Kind.Body);
+                first with { Done = false } : first.As(Kind.Body);
             blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? Doc.NewLine : ParagraphGap });
         }
         int pos = Start + text.Length;
@@ -360,23 +360,21 @@ public sealed class Editor(Document initial)
     public void SetKind(Kind kind)
     {
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
-        var blocks = Doc.Blocks.ToBuilder();
-        for (int i = first; i <= last; i++)
+        var selected = Doc.Blocks.GetRange(first, last - first + 1);
+        if (selected.All(b => b.Kind == kind)) return;
+        var blocks = new List<Block>();
+        foreach (var block in selected)
         {
-            var block = blocks[i];
-            if (block.Kind == kind) continue;
-            if (block.Kind == Kind.Code && block.Text.Contains('\n'))
+            if (block.Kind == kind) blocks.Add(block);
+            else if (block.Kind == Kind.Code && block.Text.Contains('\n'))
             {
                 var lines = block.Text.Split('\n');
-                blocks.RemoveAt(i);
-                blocks.InsertRange(i, lines.Select((s, k) =>
+                blocks.AddRange(lines.Select((s, k) =>
                     new Block(kind, Rich.Plain(s), k == lines.Length - 1 ? block.Eol : ParagraphGap)));
-                last += lines.Length - 1;
-                i += lines.Length - 1;
             }
-            else blocks[i] = block.As(kind) with { Number = i - first + 1 };
+            else blocks.Add(block.As(kind));
         }
-        Apply(new(new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble), Anchor, Caret));
+        Apply(new(Doc.Change(first, selected.Count, blocks), Anchor, Caret));
     }
 
     public void Check(int index)
@@ -413,6 +411,8 @@ public sealed class Editor(Document initial)
             var (i, at) = Doc.Locate(Caret);
             if (at == row.Length)
                 next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = row.IsList ? Doc.NewLine : ParagraphGap }) };
+            else if (at == 0 && row.Kind == Kind.Number)
+                next = next with { Doc = next.Doc.Change(i + 1, 1, row) };
             else if (at == 0 && !row.IsList)
                 next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), ParagraphGap), row) };
         }

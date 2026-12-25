@@ -39,6 +39,11 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     bool Done = false, int Number = 1, string Language = "")
 {
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
+    internal char NumberDelimiter { get; init; } = '.';
+    // 원문에 모두 1을 쓴 목록도 있으므로 열었을 때의 표시 번호를 기준으로 변경 여부를 판단한다.
+    internal int OriginalNumber { get; init; } = Number;
+    internal bool IsNumbered(char delimiter) => Kind == Kind.Number && NumberDelimiter == delimiter;
+    public string NumberMarker => $"{Number}{NumberDelimiter}";
     public string Text => Content.Text;
     public int Length => Content.Length;
     public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
@@ -78,6 +83,34 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine, strin
         throw new InvalidOperationException();
     }
 
-    public Document Change(int start, int count, params IEnumerable<Block> replacement) =>
-        new(Blocks.RemoveRange(start, count).InsertRange(start, replacement), NewLine, Preamble);
+    public Document Change(int start, int count, params IEnumerable<Block> replacement)
+    {
+        var blocks = Blocks.ToBuilder();
+        blocks.RemoveRange(start, count);
+        blocks.InsertRange(start, replacement);
+        int added = blocks.Count - (Blocks.Count - count);
+        int end = start + added;
+
+        // 첫 항목부터 통째로 지웠다면 남은 첫 항목이 기존 목록의 시작 번호를 이어받는다.
+        if (added == 0 && count > 0 && start < blocks.Count && blocks[start].Kind == Kind.Number &&
+            (start == 0 || !blocks[start - 1].IsNumbered(blocks[start].NumberDelimiter)) &&
+            Blocks.GetRange(start, count).All(b => b.IsNumbered(blocks[start].NumberDelimiter)))
+        {
+            blocks[start] = blocks[start] with { Number = Blocks[start].Number };
+            end++;
+        }
+
+        // 교체한 범위와 그 뒤에 이어지는 번호 목록만 갱신한다. 변경 범위 밖에서
+        // 번호가 일치하면 이후 항목도 그대로이므로 일반 글자 입력은 목록을 순회하지 않는다.
+        for (int i = Math.Max(1, start); i < blocks.Count; i++)
+        {
+            var current = blocks[i];
+            var previous = blocks[i - 1];
+            if (current.Kind == Kind.Number && previous.IsNumbered(current.NumberDelimiter) &&
+                current.Number != previous.Number + 1)
+                blocks[i] = current with { Number = previous.Number + 1 };
+            else if (i >= end) break;
+        }
+        return new(blocks.ToImmutable(), NewLine, Preamble);
+    }
 }

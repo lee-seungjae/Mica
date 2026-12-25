@@ -98,9 +98,14 @@ public static class Markdown
                     if (kind == Kind.Quote) text = text[Prefix.Match(text).Length..];
                     else text = text.TrimStart(' ', '\t');
                 }
+                // GFM은 같은 구분 기호로 이어지는 목록의 첫 번호만 시작값으로 사용한다.
+                var marker = g["number"];
+                char delimiter = marker.Success ? raw[marker.Index + marker.Length] : '.';
+                int number = kind != Kind.Number ? 1 :
+                    blocks.Count > 0 && blocks[^1].IsNumbered(delimiter) ? blocks[^1].Number + 1 : int.Parse(marker.Value);
                 block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "",
-                    Done: g["task"].Value is "x" or "X", Number: g["number"].Success ? int.Parse(g["number"].Value) : 1)
-                    { Lines = map.ToImmutable() };
+                    Done: g["task"].Value is "x" or "X", Number: number)
+                    { Lines = map.ToImmutable(), NumberDelimiter = delimiter };
             }
             int contentEnd = lines[i].Index + Raw(i).Length;
             i++;
@@ -279,7 +284,7 @@ public static class Markdown
             if (!last && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
                 output.Append("&nbsp;");
             else
-                output.Append(block.Source ?? Serialize(block, doc.NewLine));
+                output.Append(Serialize(block, doc.NewLine));
             output.Append(block.Eol);
             // 문단을 나누거나 내어쓰면 제목이나 목록 뒤의 개행 하나가 두 일반 문단 사이에 남을 수 있다.
             // 이때 저장 후에도 문단이 구분되도록 개행을 하나 더 넣는다.
@@ -294,6 +299,13 @@ public static class Markdown
 
     private static string Serialize(Block b, string nl)
     {
+        if (b.Source is { } source)
+        {
+            if (b.Kind != Kind.Number || b.Number == b.OriginalNumber) return source;
+            // 번호만 밀린 항목은 들여쓰기, 기호, 공백과 본문을 원문 그대로 둔다.
+            var marker = Prefix.Match(source).Groups["number"];
+            return source[..marker.Index] + b.Number + source[(marker.Index + marker.Length)..];
+        }
         if (b.Kind == Kind.Rule) return "---";
         if (b.Kind == Kind.Code)
         {
@@ -305,7 +317,7 @@ public static class Markdown
             >= Kind.H1 and <= Kind.H6 => new string('#', b.Kind - Kind.H1 + 1) + " ",
             Kind.Quote => "> ",
             Kind.Bullet => "- ",
-            Kind.Number => b.Number + ". ",
+            Kind.Number => b.NumberMarker + " ",
             Kind.Task => b.Done ? "- [x] " : "- [ ] ", _ => ""
         };
         string continuation = b.Kind switch

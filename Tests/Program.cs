@@ -15,6 +15,7 @@ using static Checks;
 
 Checks.Run();
 Paragraphs.Run();
+NumberedLists.Run();
 Notifications.Model();
 
 AppBuilder.Configure<App>().UseSkia()
@@ -221,6 +222,32 @@ Eq(window.DocumentName.Text, "test.md", "name after using save button");
 Eq(window.StatusLabel.Text, "저장 완료", "saved status binding");
 Key(PhysicalKey.S, ctrl);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n\n**본문**", "save file");
+
+foreach (int firstNumber in new[] { 1, 5 })
+{
+    Key(PhysicalKey.N, ctrl);
+    Text($"{firstNumber}. "); Text("one");
+    Key(PhysicalKey.Enter); Text("two");
+    Key(PhysicalKey.Enter); Text("three");
+    Key(PhysicalKey.Home, ctrl);
+    Key(PhysicalKey.End);
+    Key(PhysicalKey.Enter); Text("inserted");
+    string Markers() => string.Join(" ", workspace.Editor.Doc.Blocks.Select(b => b.NumberMarker));
+    Eq(Markers(), $"{firstNumber}. {firstNumber + 1}. {firstNumber + 2}. {firstNumber + 3}.", "중간 삽입 직후 화면 번호");
+    var listFile = new MemoryFile("list.md", "");
+    files.NextSave = listFile;
+    Key(PhysicalKey.S, ctrl);
+    Eq(Encoding.UTF8.GetString(listFile.ReadAllBytes()),
+        $"{firstNumber}. one\n{firstNumber + 1}. inserted\n{firstNumber + 2}. two\n{firstNumber + 3}. three", "중간 삽입 후 저장");
+    files.NextOpen = listFile;
+    Key(PhysicalKey.O, ctrl);
+    ime.Selection = new TextSelection(workspace.Editor.Doc.Start(1), workspace.Editor.Doc.Start(2));
+    Key(PhysicalKey.Delete);
+    Eq(Markers(), $"{firstNumber}. {firstNumber + 1}. {firstNumber + 2}.", "선택 항목 삭제 직후 화면 번호");
+    Key(PhysicalKey.S, ctrl);
+    Eq(Encoding.UTF8.GetString(listFile.ReadAllBytes()),
+        $"{firstNumber}. one\n{firstNumber + 1}. two\n{firstNumber + 2}. three", "중간 삭제 후 저장");
+}
 
 foreach (var (key, expected, mark) in new[]
 {
