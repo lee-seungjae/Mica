@@ -44,7 +44,7 @@ public sealed partial class EditorSurface
 
     internal DrawingSurface View() => new(Render)
     {
-        Ref = target, Id = "Editor", TabIndex = 0, AriaLabel = "문서 편집",
+        Ref = target, Id = "Editor", TabIndex = 0, AriaLabel = Editor.SourceMode ? "마크다운 소스 편집" : "문서 편집",
         Style = "display:block;width:100%;height:100%;cursor:text;",
         ClipToBounds = true, TextInputClient = ime,
         OnPointerDown = OnPointerPressed, OnPointerUp = OnPointerReleased, OnPointerMove = OnPointerMoved,
@@ -193,7 +193,7 @@ public sealed partial class EditorSurface
         if (pointer is long id && Element?.HasPointerCapture(id) == true) Element.ReleasePointerCapture(id);
     }
 
-    private StorageFile[] DroppedFiles(DragEvent e) => Model.Busy ? [] :
+    private StorageFile[] DroppedFiles(DragEvent e) => Model.Busy || Editor.SourceMode ? [] :
         e.Data.Files?.Where(file => ImageStore.Supported(file.Name)).ToArray() ?? [];
 
     private void DragImages(DragEvent e)
@@ -382,6 +382,12 @@ public sealed partial class EditorSurface
             e.PreventDefault();
             command();
         }
+        if (Editor.SourceMode && ctrl && (e.PhysicalKey is PhysicalKey.KeyB or PhysicalKey.KeyI or
+            PhysicalKey.KeyE or PhysicalKey.KeyK || shift && e.PhysicalKey == PhysicalKey.KeyX))
+        {
+            e.PreventDefault();
+            return;
+        }
         switch (e.PhysicalKey)
         {
             case PhysicalKey.KeyA when ctrl: Editor.Select(0, Length); break;
@@ -406,6 +412,9 @@ public sealed partial class EditorSurface
             case PhysicalKey.Enter or PhysicalKey.NumpadEnter when !ctrl && !shift && Editor.Current.IsMermaid:
                 Command(() => DiagramRequested?.Invoke()); return;
             case PhysicalKey.Enter or PhysicalKey.NumpadEnter: Editor.Enter(after: ctrl, lineBreak: shift); break;
+            case PhysicalKey.Tab when !ctrl && Editor.SourceMode:
+                Editor.Insert("    ", false);
+                break;
             case PhysicalKey.Tab when !ctrl && Editor.Current.Cell != null:
                 Editor.TabCell(shift);
                 break;

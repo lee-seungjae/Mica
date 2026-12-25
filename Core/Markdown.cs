@@ -79,6 +79,7 @@ public static partial class Markdown
     // 바깥 기호를 제거한 뒤에도 원문과 줄 위치는 그대로 둔다.
     private sealed class InputLine(Match match)
     {
+        public int Start { get; } = match.Index;
         public string Raw { get; } = match.Groups[1].Value;
         public string Text { get; set; } = match.Groups[1].Value;
         public string Eol { get; } = match.Groups[2].Value;
@@ -87,7 +88,12 @@ public static partial class Markdown
         public bool Closes(string marker) => ClosesFence(Text, marker, Raw.AsSpan(0, Raw.Length - Text.Length));
     }
 
-    public static Document Read(string source)
+    // 직접 입력한 소스는 본문에서 실제 편집이 일어나기 전까지 다시 직렬화하지 않는다.
+    public static Document ReadFile(string source) => Read(source) with { Verbatim = source };
+
+    public static Document Read(string source) => Read(source, default);
+
+    private static Document Read(string source, ImageOffsets images)
     {
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
         if (newline == "") newline = "\n";
@@ -95,6 +101,7 @@ public static partial class Markdown
         var blocks = ImmutableList.CreateBuilder<Block>();
         string Raw(int i) => lines[i].Text;
         string Eol(int i) => lines[i].Eol;
+        ImageOffsets LineOffsets(int i) => images.At(lines[i].Start + lines[i].Raw.Length - Raw(i).Length);
         int first = 0;
         while (first < lines.Length && lines[first].Blank) first++;
         var preamble = string.Concat(lines.Take(first).Select(l => l.Raw + l.Eol));
@@ -227,7 +234,7 @@ public static partial class Markdown
                         { UnclosedFence = stop == end ? marker : null };
                     i = Math.Min(stop, end - 1);
                 }
-                else if (i + 1 < end && ReadTable(Raw, Eol, end, ref i, blocks))
+                else if (i + 1 < end && ReadTable(Raw, Eol, end, ref i, blocks, images.Enabled ? LineOffsets : null))
                 {
                     Finish(before, start, i, path);
                     i++;
@@ -237,7 +244,8 @@ public static partial class Markdown
                 else
                 {
                     Kind kind = m.Groups["title"].Success ? Kind.H1 + m.Groups["title"].Length - 1 : Kind.Body;
-                    string text = Raw(i)[m.Length..];
+                    int column = m.Length;
+                    string text = Raw(i)[column..];
                     if (kind != Kind.Body && ClosingHashes.Match(text) is { Success: true } hashes)
                         text = text[..hashes.Index].TrimEnd(' ', '\t');
                     var map = ImmutableArray.CreateBuilder<SourceLine>();
@@ -263,7 +271,7 @@ public static partial class Markdown
                             (!path[^1].IsStart || end - begin > 1) ||
                             path[^1].Kind == ContainerKind.Quote && end - begin > 1;
                         var content = kind == Kind.Body && paragraph && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
-                            ? Rich.Plain("") : Parse(part);
+                            ? Rich.Plain("") : Parse(part, default, 0, LineOffsets(i).At(column));
                         if (more && content.Text.EndsWith('\n'))
                         {
                             content = content.Slice(0, content.Length - 1);
@@ -276,6 +284,7 @@ public static partial class Markdown
                         visible.Append(hard ? '\n' : ' ');
                         ink.Add(default);
                         text = Raw(++i).TrimStart(' ', '\t');
+                        column = Raw(i).Length - text.Length;
                     }
                     block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "") { Lines = map.ToImmutable() };
                 }
@@ -316,12 +325,14 @@ public static partial class Markdown
         return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) || char.IsSymbol(text, outside);
     }
 
-    public static Rich Parse(string text, Ink parent = default, int depth = 0)
+    public static Rich Parse(string text, Ink parent = default, int depth = 0) => Parse(text, parent, depth, default);
+
+    private static Rich Parse(string text, Ink parent, int depth, ImageOffsets images)
     {
         // 서식이나 링크가 공백 사이에서 열리고 닫힐 수 있으므로 표시할 글자를 모두 읽고 판단한다.
         // 원문에 직접 들어 있던 줄 바꿈 방지 공백과 코드 안의 글자는 변환 대상에서 뺀다.
         List<int>? entities = text.Contains(SpaceEntity, StringComparison.Ordinal) ? [] : null;
-        var result = ParseInline(text, parent, depth, entities, 0);
+        var result = ParseInline(text, parent, depth, entities, 0, images);
         if (entities is not { Count: > 0 }) return result;
         var chars = result.Text.ToCharArray();
         foreach (int i in entities)
@@ -334,13 +345,15 @@ public static partial class Markdown
     }
 
     // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
-    private static Rich ParseInline(string text, Ink parent, int depth, List<int>? entities, int offset)
+    private static Rich ParseInline(string text, Ink parent, int depth, List<int>? entities, int offset,
+        ImageOffsets images)
     {
         if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
         var value = new StringBuilder();
         var styles = ImmutableArray.CreateBuilder<Ink>();
         void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
-        void Nested(string body, Ink ink) => Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length));
+        void Nested(int start, string body, Ink ink) =>
+            Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start)));
         for (int i = 0; i < text.Length;)
         {
             char c = text[i];
@@ -360,7 +373,7 @@ public static partial class Markdown
                 if (end >= start)
                 {
                     var mark = name switch { "strong" => Mark.Bold, "em" => Mark.Italic, _ => Mark.Strike };
-                    Nested(text[start..end], parent.Set(mark, true));
+                    Nested(start, text[start..end], parent.Set(mark, true));
                     i = end + close.Length;
                     continue;
                 }
@@ -376,7 +389,7 @@ public static partial class Markdown
                 c = '\u00a0';
                 i += SpaceEntity.Length - 1;
             }
-            else if (c == '<' && ReadImageTag(text, i, out int length) is { } htmlImage)
+            else if (c == '<' && ReadImageTag(text, i, out int length, images) is { } htmlImage)
             {
                 Add(htmlImage.AsRich(parent));
                 i += length;
@@ -385,6 +398,7 @@ public static partial class Markdown
             else if (c == '!' && ImageSyntax.Match(text, i) is { Success: true } image)
             {
                 string alt = Regex.Replace(image.Groups["alt"].Value, @"\\([\\\[\]*_`~<&])", "$1");
+                images.Add(image.Groups["path"]);
                 Add(new DocumentImage(alt, image.Groups["path"].Value)
                     { Title = image.Groups["title"].Value }.AsRich(parent));
                 i += image.Length;
@@ -396,7 +410,7 @@ public static partial class Markdown
                 int end = FindClose(text, i + 1, "]");
                 if (end > i + 1 && LinkDestination.Match(text, end + 1) is { Success: true } link)
                 {
-                    Nested(text[(i + 1)..end], parent with { Link = link.Groups["url"].Value });
+                    Nested(i + 1, text[(i + 1)..end], parent with { Link = link.Groups["url"].Value });
                     i = end + 1 + link.Length;
                     continue;
                 }
@@ -428,7 +442,7 @@ public static partial class Markdown
                     string body = text[start..end];
                     if (flag == Mark.Code && HasCodePadding(body))
                         body = body[1..^1];
-                    Nested(body, parent.Set(flag, true));
+                    Nested(start, body, parent.Set(flag, true));
                     i = end + width;
                     found = true;
                     break;
@@ -644,6 +658,8 @@ public static partial class Markdown
 
     public static string Write(Document doc)
     {
+        if (doc.IsSource) return string.Concat(doc.Blocks.Select(b => b.Text + b.Eol));
+        if (doc.Verbatim != null) return doc.Verbatim;
         var output = new StringBuilder(doc.Preamble);
         var widths = new List<int>();
         for (int i = 0; i < doc.Blocks.Count; i++)

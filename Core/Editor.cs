@@ -131,6 +131,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     public void ApplyMermaid(string source)
     {
+        if (SourceMode) return;
         source = source.ReplaceLineEndings("\n");
         var block = Current;
         if (block.IsMermaid)
@@ -164,7 +165,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     public void InsertImages(IReadOnlyList<DocumentImage> images)
     {
-        if (images.Count == 0 || Composition != null) return;
+        if (SourceMode || images.Count == 0 || Composition != null) return;
         Paste(new Document([.. images.Select(image => new Block(Kind.Body, image.AsRich(), ParagraphGap))], Doc.NewLine));
     }
 
@@ -179,8 +180,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     // 디스크에 기록한 경로를 반영하되 저장 자체는 편집 기록을 만들지 않는다.
     public void AcceptImagePaths(Document original, Document written)
     {
-        if (ReferenceEquals(Doc, original) && !ReferenceEquals(original, written) && written.Text == original.Text)
-            Snapshot = Snapshot with { Doc = written };
+        if (!IsCurrent(original) || ReferenceEquals(original, written) || written.Text != original.Text) return;
+        var state = InMode(Snapshot, false) with { Doc = written };
+        Snapshot = InMode(state, SourceMode);
     }
 
     // 검색할 때와 같은 문서에만 적용한다. 여러 블록을 고쳐도 실행 취소와 알림은 한 번이다.
@@ -198,6 +200,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     private void Apply(State next, bool typed = false)
     {
         if (next == Snapshot) return;
+        lastSwitch = null;
         // 직전 입력이 남긴 상태에서 그대로 이어 쓸 때만 첫 글자 직전의 기록을 공유한다.
         // 커서를 옮겼다가 돌아오면 새 상태이고, 조합 미리보기를 걷어 내면 원래 상태다.
         long now = typed ? clock.GetTimestamp() : 0;
@@ -216,16 +219,19 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         EndTyping();
         if (undo.Last is not { } old) return;
+        var previous = InMode(old.Value, SourceMode);
         redo.Push(Snapshot.WithoutImeReplacement());
         undo.RemoveLast();
-        Snapshot = old.Value;
+        Snapshot = previous;
     }
     public void Redo()
     {
         EndTyping();
-        if (!redo.TryPop(out var next)) return;
+        if (!redo.TryPeek(out var next)) return;
+        var restored = InMode(next, SourceMode);
+        redo.Pop();
         undo.AddLast(Snapshot);
-        Snapshot = next;
+        Snapshot = restored;
     }
 
     private string ParagraphGap => Doc.NewLine + Doc.NewLine;
@@ -271,6 +277,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     private State Replace(int from, int to, string text, bool lineBreak = false)
     {
+        if (SourceMode) return ReplaceSource(from, to, text);
         var doc = Doc;
         var (i, a) = doc.Locate(from);
         var (j, b) = doc.Locate(to);
@@ -395,11 +402,11 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         using var batch = new ChangeBatch(this);
         CancelComposition();
         if (text == "" && !HasSelection) return;
-        text = text.ReplaceLineEndings("\n");
-        bool typed = shortcuts && text.Length > 0 && !text.Contains('\n');
+        if (!SourceMode) text = text.ReplaceLineEndings("\n");
+        bool typed = shortcuts && text.Length > 0 && !text.AsSpan().ContainsAny('\r', '\n');
         if (Snapshot.ImeReplacement != null) ReplaceComposition(text);
         else Apply(Replace(text), typed && !HasSelection);
-        if (typed) InputRule();
+        if (typed && !SourceMode) InputRule();
     }
 
     // 클립보드에는 선택한 내용과 서식만 담는다.
@@ -484,6 +491,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     public void Paste(string text)
     {
+        if (SourceMode) { Insert(text, false); return; }
         if (Doc.Blocks[Doc.Locate(Start).Index] is { Kind: Kind.Code, IsMermaid: false }) { Insert(text, false); return; }
         var paste = Markdown.Read(text);
         if (paste.Blocks.Count == 1 && paste.Blocks[0].Kind == Kind.Body && paste.Text == text)
@@ -495,6 +503,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     private void Paste(Document paste, bool focusTable)
     {
+        if (SourceMode) { Insert(paste.PlainText, false); return; }
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
@@ -706,9 +715,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, pending));
     }
 
-    public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code;
+    public bool CanFormatInline => !SourceMode && (HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code);
 
-    public bool CanEditLink => Current.Kind is not (Kind.Code or Kind.Rule) &&
+    public bool CanEditLink => !SourceMode && Current.Kind is not (Kind.Code or Kind.Rule) &&
         !Doc.Text.AsSpan(Start, End - Start).Contains('\n');
 
     public string? CurrentLink => CanEditLink ? LinkRange().Url : null;
@@ -791,6 +800,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     // 인용선은 표의 모든 셀에서 함께 시작하고 끝나야 한다.
     public void ToggleQuote()
     {
+        if (SourceMode) return;
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         if (Doc.Blocks[first].Cell != null) first = TableRange.At(Doc, first).Start;
         if (Doc.Blocks[last].Cell != null) last = TableRange.At(Doc, last).End - 1;
@@ -836,6 +846,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     public void SetKind(Kind kind)
     {
+        if (SourceMode) return;
         if (kind == Kind.Quote) { ToggleQuote(); return; }
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         var selected = Doc.Blocks.GetRange(first, last - first + 1);
@@ -987,6 +998,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     public void Enter(bool after = false, bool lineBreak = false)
     {
+        if (SourceMode) { Insert(Doc.NewLine, false); return; }
         var row = Current;
         if (row.Cell != null && (after || !lineBreak))
         {

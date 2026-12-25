@@ -8,6 +8,7 @@ if (args is ["--roundtrip", .. var options])
     return;
 }
 
+SourceEditing.Model();
 Diagrams.Model();
 FileSafety.Model();
 Images.Model();
@@ -511,6 +512,7 @@ RunDesktop((lifetime, window) =>
     Search.Window(window, Open, Key, ctrl);
     WordEditing.Window(window, Open, Key, ctrl);
     Formatting.Window(window, Open, Key, ctrl);
+    SourceEditing.Window(window, files, Key, ctrl);
     TypingHistory.Window(window, Open, Key, ctrl);
     GitHubLayout.Document(window, Open);
     GitHubLayout.Resize(window, Open);

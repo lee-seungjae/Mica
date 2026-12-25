@@ -72,9 +72,26 @@ internal sealed partial class MainWindow
         return button;
     }
 
+    private void SwitchMode(bool source)
+    {
+        Model.SetSourceMode(source);
+        Surface.Focus();
+    }
+
+    private Button ModeButton(bool source)
+    {
+        var button = ActionButton(source ? "SourceMode" : "BodyMode", source ? "소스" : "본문",
+            () => SwitchMode(source), !Model.Busy, "mode", Model.SourceMode == source);
+        button.OnPointerDown = e => e.PreventDefault();
+        button.OnPointerEnter = _ => Model.ShowHint(OperatingSystem.IsMacOS() ? "본문 · 소스 전환   ⌘+/" : "본문 · 소스 전환   Ctrl+/");
+        button.OnPointerLeave = _ => Model.ShowHint(null);
+        return button;
+    }
+
     private Node Header() => Box("row head",
         Box("logo", new AwAUI.UI.Svg(Icons["Logo"]) { Width = 26, Height = 26, Style = "color:white;" }),
         Box("brand", "Mica"), Label("DocumentName", Model.FileName, "grow ellipsis"),
+        Box("row modes", ModeButton(false), ModeButton(true)),
         Tool("SearchButton", "찾기   Ctrl+F  ·  바꾸기   Ctrl+H", () => ShowSearch(false), active: Model.Search.IsOpen),
         Tool("NewButton", "새 문서   Ctrl+N", Model.New),
         Tool("OpenButton", "파일 열기   Ctrl+O", Model.Open),

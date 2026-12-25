@@ -78,10 +78,16 @@ public sealed partial class EditorSurface
                     else if (marker.Ordered) Label($"{marker.Number}{marker.Symbol}", x - 18, y, 16, BodyInk, rightLimit: x - 6);
                     else Circle(new(x - 15, y), 3, BodyInk);
                 }
+                if (Editor.SourceMode)
+                {
+                    sourceCaretLine = Editor.Row;
+                    Fill(new(rows[0].X - 13, 0, 1, viewport.Height), HeadingRule);
+                }
                 for (int i = 0; i < rows.Count; i++)
                 {
                     var row = rows[i];
                     if (row.OuterBottom <= viewport.Top || row.OuterTop >= viewport.Bottom) continue;
+                    if (Editor.SourceMode) DrawLineNumber(i, row);
                     if (row.TableClip is not { } bounds) DrawRow(row);
                     else using (Clip(bounds)) DrawRow(row);
                 }
@@ -90,7 +96,7 @@ public sealed partial class EditorSurface
                 if (Editor.Current.Cell != null && IsFocused)
                     dc.StrokeRect(rows[Editor.Row].CellBox, Accent, new(1.5f));
                 DrawResizeHandle();
-                if (Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
+                if (!Editor.SourceMode && Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
                     Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 12, 16, C("A1ABA8"));
                 if (IsFocused && !Editor.HasSelection)
                 {

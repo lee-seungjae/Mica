@@ -71,16 +71,25 @@ public static partial class Markdown
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static bool ReadTable(Func<int, string> Raw, Func<int, string> Eol, int count, ref int index,
-        ImmutableList<Block>.Builder blocks)
+        ImmutableList<Block>.Builder blocks, Func<int, ImageOffsets>? offsets)
     {
         var alignments = TableHeader(Raw(index), Raw(index + 1));
         if (alignments == null) return false;
 
         void AddRow(int line, string[] fields, bool header)
         {
+            int cursor = 0;
             for (int col = 0; col < alignments.Length; col++)
             {
-                var value = ParseCell(col < fields.Length ? fields[col] : "");
+                string field = col < fields.Length ? fields[col] : "";
+                var value = ParseCell(field);
+                if (offsets != null && field != "")
+                {
+                    // 파이프 이스케이프와 공백 엔티티를 풀기 전의 위치를 기록한다.
+                    int start = Raw(line).IndexOf(field, cursor, StringComparison.Ordinal);
+                    if (value.HasImages) Parse(field, default, 0, offsets(line).At(start));
+                    cursor = start + field.Length;
+                }
                 string end = col + 1 == alignments.Length ? Eol(header ? line + 1 : line) : "";
                 blocks.Add(new Block(Kind.Cell, value, end, col == 0 ? Raw(line) : "")
                 {

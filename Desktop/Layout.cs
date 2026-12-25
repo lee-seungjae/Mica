@@ -19,6 +19,7 @@ public sealed partial class EditorSurface
     private float? preferredX;
     private sealed record LayoutEntry(float Width, TextLayout Layout, InlineCode? Code)
     {
+        public bool Fenced { get; init; }
         public TextAlign Alignment { get; init; }
         public PlacedImage[] Images { get; init; } = [];
     }
@@ -329,7 +330,11 @@ public sealed partial class EditorSurface
     private void EnsureRows()
     {
         var size = Bounds.Size;
-        if (!ReferenceEquals(arranged, Editor.Doc) || reveal) resizeAnchor = null;
+        if (!ReferenceEquals(arranged, Editor.Doc) || reveal)
+        {
+            resizeAnchor = ModeAnchor();
+            if (resizeAnchor.HasValue) reveal = resizeAnchor.Value.FollowCaret;
+        }
         else if (arrangedSize == size) return;
         // 드래그 중에는 처음의 글자 위치를 유지해야 크기가 바뀔 때마다 한 줄씩 밀리지 않는다.
         else resizeAnchor ??= CaptureResizeAnchor();
@@ -343,7 +348,8 @@ public sealed partial class EditorSurface
         quotes.Clear();
         markers.Clear();
         int pos = 0;
-        for (int index = 0; index < Editor.Doc.Blocks.Count; index++)
+        if (Editor.SourceMode) LayoutSource(x, width, ref y);
+        else for (int index = 0; index < Editor.Doc.Blocks.Count; index++)
         {
             var block = Editor.Doc.Blocks[index];
             var (left, available) = ContainerBounds(index, x, width);
@@ -400,6 +406,7 @@ public sealed partial class EditorSurface
             foreach (var slot in images.Values)
                 if (!near.Contains(slot)) slot.Dispose();
         }
+        lastCaret = Editor.Caret;
         arranged = Editor.Doc;
         arrangedSize = size;
         reveal = false;

@@ -76,7 +76,18 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     internal Clipboard? Clipboard { get; set; }
     internal Func<Uri, Task<bool>> LaunchUri { get; set; }
     public bool Busy { get; private set; }
-    public bool Dirty => Editor.Doc != saved;
+    public bool Dirty => !Editor.IsCurrent(saved);
+    public bool SourceMode => Editor.SourceMode;
+
+    public void SetSourceMode(bool source)
+    {
+        if (Busy || SourceMode == source) return;
+        Edit(() =>
+        {
+            Search.Close();
+            Editor.SetSourceMode(source);
+        });
+    }
     public string FileName => name + (Dirty ? "  •" : "");
     public string Message => hint ?? (status != "" ? status : recoveryWarning ??
         (Dirty ? "변경 사항 있음" : HasFileWarning ? "원본 확인 필요" : file == null ? "새 문서" : "저장됨"));
@@ -120,6 +131,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     public void ImageCommand()
     {
+        if (SourceMode) return;
         if (Editor.SelectedImage != null) ImageRequested?.Invoke();
         else Run(async () => await InsertFiles(await Dialogs.PickImages(true)));
     }
@@ -227,7 +239,13 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     {
         if (Busy) return;
         BeforeCommand?.Invoke();
-        edit();
+        // 실행 취소와 다시 실행도 다른 모드에서 만든 문서를 해석할 수 있다.
+        try { edit(); }
+        catch (InvalidDataException e)
+        {
+            status = e.Message;
+            Changed(nameof(Message));
+        }
     }
 
     internal void ReportReplacements(int count)
@@ -267,6 +285,13 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         if (!Editor.HasSelection || Clipboard is not { } clipboard) return;
         Run(async () =>
         {
+            if (SourceMode)
+            {
+                if (!await clipboard.SetTextAsync(Editor.SelectedText))
+                    throw new IOException("클립보드에 쓸 수 없습니다.");
+                if (cut) Editor.Delete(false);
+                return;
+            }
             var fragment = ImageStore.Bind(Editor.CopySelection(), file);
             Bitmap? bitmap = null;
             if (fragment.Blocks is [{ Content.OnlyImage: { } image }])
@@ -283,6 +308,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     internal void Paste(bool plain) => Run(async () =>
     {
         if (Clipboard is not { } clipboard) return;
+        plain |= SourceMode;
         if (!plain && await selection.Read(clipboard) is { } fragment)
             Editor.Paste(fragment);
         else if (!plain && await clipboard.GetFilesAsync() is { Count: > 0 } files &&

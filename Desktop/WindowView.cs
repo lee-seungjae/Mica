@@ -96,6 +96,10 @@ internal abstract class WindowView : Component
         input { height:32px; }
         input:focus,textarea:focus { border-color:#127669; }
         .head { height:58px;padding:0 23px;gap:9px;border-bottom:1px solid #e1e7e5; }
+        .modes { background:#f1f5f4;border:1px solid #dce6e3;border-radius:8px;padding:2px;gap:2px; }
+        button.mode { background:transparent;color:#536665;font-size:13px;height:28px;padding:0 11px; }
+        button.mode:hover { background:#e4efea; }
+        button.mode.linked { background:white;color:#0c7161;font-weight:bold;border:1px solid #c9ded9; }
         .logo { border-radius:9px;background:#127669;width:30px;height:30px;display:flex;align-items:center;justify-content:center; }
         .brand { font-weight:bold;font-size:21px;margin-right:20px; }
         .toolbar { height:50px;justify-content:center;gap:0;background:#f9fbfa;border-bottom:1px solid #e1e7e5; }

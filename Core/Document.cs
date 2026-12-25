@@ -145,6 +145,13 @@ public sealed record Document
     public ImmutableList<Block> Blocks { get; }
     public string NewLine { get; }
     public string Preamble { get; }
+    // 소스 문서는 한 블록이 물리적인 한 줄이다. 이미지 바이트는 텍스트와 별도로 공유한다.
+    internal ImmutableArray<DocumentImage> SourceImages { get; init; }
+    public bool IsSource => !SourceImages.IsDefault;
+    internal string? Verbatim { get; init; }
+
+    public Document WithImageBindings(ImmutableList<Block> blocks) =>
+        new(blocks, NewLine, Preamble, true) { Verbatim = Verbatim };
     public string Text { get; }
 
     public Document(ImmutableList<Block> blocks, string newLine, string preamble = "")
@@ -157,6 +164,9 @@ public sealed record Document
         Blocks = contentOnly ? blocks : ContainerPaths.Resolve(blocks);
         Text = string.Join('\n', Blocks.Select(b => b.Text));
     }
+
+    internal static Document SourceLines(ImmutableList<Block> blocks, string newLine, ImmutableArray<DocumentImage> images) =>
+        new(blocks, newLine, "", true) { SourceImages = images };
 
     // 복사한 조각의 양 끝이 문장 중간이었는지 기억한다. 한쪽에 이미지만 남아도
     // 원래부터 독립된 문단이었을 때에만 붙여넣을 문장을 나눈다.

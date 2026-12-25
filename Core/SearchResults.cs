@@ -108,6 +108,9 @@ public sealed class SearchResults
                 Content = new(text.ToString(), styles.ToImmutable()), Source = null, Lines = lines.ToImmutable()
             };
         }
-        return (count == 0 ? Source : new(blocks.ToImmutable(), Source.NewLine, Source.Preamble), count, caret);
+        if (count == 0) return (Source, 0, 0);
+        var result = Source.IsSource ? Document.SourceLines(blocks.ToImmutable(), Source.NewLine, Source.SourceImages)
+            : new Document(blocks.ToImmutable(), Source.NewLine, Source.Preamble);
+        return (result, count, caret);
     }
 }

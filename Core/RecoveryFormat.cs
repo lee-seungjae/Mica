@@ -26,7 +26,8 @@ public static class RecoveryFormat
         ImmutableArray<SourceLine> Lines, string? UnclosedFence, bool OriginalTightStart,
         ImmutableArray<PathStep> Path, ImmutableArray<string> Margins, string? OriginalPrefix,
         string? Divider, string? Extra);
-    private sealed record Body(string NewLine, string Preamble, Paragraph[] Blocks);
+    private sealed record Body(string NewLine, string Preamble, Paragraph[] Blocks,
+        Picture?[]? SourceImages = null, string? Verbatim = null);
 
     public static void Write(ZipArchive archive, Document document)
     {
@@ -54,8 +55,9 @@ public static class RecoveryFormat
                 SaveImage(r.Style.Image))).ToArray(), b.Eol, b.Source, b.Language,
             b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
             b.Divider, b.Extra)).ToArray();
+        var assets = document.IsSource ? document.SourceImages.Select(SaveImage).ToArray() : null;
         using var output = archive.CreateEntry("document.json", CompressionLevel.Fastest).Open();
-        JsonSerializer.Serialize(output, new Body(document.NewLine, document.Preamble, blocks));
+        JsonSerializer.Serialize(output, new Body(document.NewLine, document.Preamble, blocks, assets, document.Verbatim));
     }
 
     private static Body Upgrade(OldBody old)
@@ -155,6 +157,17 @@ public static class RecoveryFormat
             });
         }
         var document = new Document(blocks.ToImmutable(), body.NewLine, body.Preamble);
-        return legacy ? Markdown.WithOriginalPrefixes(document) : document;
+        if (body.SourceImages is { } pictures)
+        {
+            if (body.Verbatim != null || body.Preamble != "" || document.Blocks.Any(b =>
+                b.Kind != Kind.Body || b.Path.Length != 0 || b.Text.AsSpan().ContainsAny('\r', '\n') ||
+                b.Content.Styles.Any(s => s != default)) || document.Blocks[^1].Eol != "" ||
+                document.Blocks.SkipLast(1).Any(b => b.Eol is not ("\n" or "\r" or "\r\n")))
+                throw new InvalidDataException();
+            var assets = pictures.Select(p => LoadImage(p) ?? throw new InvalidDataException()).ToImmutableArray();
+            if (assets.DistinctBy(image => image.Target).Count() != assets.Length) throw new InvalidDataException();
+            return document with { SourceImages = assets };
+        }
+        return legacy ? Markdown.WithOriginalPrefixes(document) : document with { Verbatim = body.Verbatim };
     }
 }

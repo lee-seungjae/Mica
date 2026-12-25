@@ -109,8 +109,9 @@ internal sealed partial class MainWindow : WindowView
                 if (panel != null && Find(panel)?.IsInclusiveAncestorOf(e.Target!) != true) Dismiss();
             },
             OnPointerUp = _ => toolDown = false,
-            Children = { Header(), Toolbar() }
+            Children = { Header() }
         };
+        if (!Model.SourceMode) root.Children.Add(Toolbar());
         if (Model.HasFileWarning) root.Children.Add(FileWarning());
         body.Key = "body";
         root.Children.Add(body);
@@ -131,6 +132,11 @@ internal sealed partial class MainWindow : WindowView
             Handled(e);
         }
         else if (panel != null) PanelKey(e);
+        else if (e.HasPrimaryModifier && e.PhysicalKey == PhysicalKey.Slash && !e.Modifiers.HasFlag(KeyModifiers.Shift))
+        {
+            Handled(e);
+            SwitchMode(!Model.SourceMode);
+        }
         else SearchKey(e);
     }
 

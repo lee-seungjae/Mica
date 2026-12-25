@@ -1,11 +1,45 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Mica;
 
 public static partial class Markdown
 {
+    // 실제 이미지로 해석한 경로만 수집한다. 코드 예제나 링크에 같은 문자열이 있어도 수정하지 않는다.
+    private readonly record struct ImageOffsets(List<(int Start, int Length)>? Paths, int Origin = 0)
+    {
+        public bool Enabled => Paths != null;
+        public ImageOffsets At(int offset) => new(Paths, Origin + offset);
+        public void Add(Capture path) => Paths?.Add((Origin + path.Index, path.Length));
+    }
+
+    public static Document WithImagePaths(Document original, ImmutableList<Block> blocks)
+    {
+        var written = new Document(blocks, original.NewLine, original.Preamble);
+        if (original.Verbatim is not { } raw) return written;
+        var paths = new List<(int Start, int Length)>();
+        Read(raw, new ImageOffsets(paths));
+        var result = new StringBuilder();
+        int index = 0, cursor = 0;
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            foreach (var (at, before) in original.Blocks[i].Content.Images())
+            {
+                if (index >= paths.Count) throw new InvalidDataException("원문의 이미지 경로를 확인할 수 없습니다.");
+                var (start, length) = paths[index++];
+                string target = blocks[i].Content.Styles[at].Image!.Target;
+                if (target == before.Target) continue;
+                result.Append(raw, cursor, start - cursor).Append(target);
+                cursor = start + length;
+            }
+        }
+        if (index != paths.Count) throw new InvalidDataException("원문의 이미지 수가 달라졌습니다.");
+        return written with { Verbatim = result.Append(raw, cursor, raw.Length - cursor).ToString() };
+    }
+
     // 한 줄짜리 img만 읽는다. 따옴표 안의 >와 ]는 태그나 바깥 링크를 닫지 않는다.
     private const string ImageAttribute =
         """[ \t]+(?<key>[a-z_:][\w.:-]*)[ \t]*=[ \t]*""" +
@@ -14,7 +48,7 @@ public static partial class Markdown
         @"\G<img(?>(?:" + ImageAttribute + @")+)[ \t]*/?>",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static DocumentImage? ReadImageTag(string text, int start, out int length)
+    private static DocumentImage? ReadImageTag(string text, int start, out int length, ImageOffsets images = default)
     {
         length = 0;
         if (!text.AsSpan(start).StartsWith("<img", StringComparison.OrdinalIgnoreCase)) return null;
@@ -22,6 +56,7 @@ public static partial class Markdown
         if (!tag.Success) return null;
         var keys = tag.Groups["key"].Captures;
         var values = tag.Groups["value"].Captures;
+        int src = -1;
         string? path = null;
         string alt = "", title = "";
         int? width = null;
@@ -31,7 +66,7 @@ public static partial class Markdown
             if (value.Any(c => c is '\r' or '\n' or '\0')) return null;
             switch (keys[i].Value.ToLowerInvariant())
             {
-                case "src": path = value; break;
+                case "src": src = i; path = value; break;
                 case "alt": alt = value; break;
                 case "title":
                     title = " \"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
@@ -45,6 +80,7 @@ public static partial class Markdown
             }
         }
         if (path == null) return null;
+        images.Add(values[src]);
         length = tag.Length;
         return new DocumentImage(alt, path) { Width = width, Title = title };
     }

@@ -42,7 +42,7 @@ internal static class ImageStore
                 if (image.Directory == null && image.Data.IsEmpty && RemoteUri(image) == null)
                     blocks[i] = blocks[i].WithImage(at, image with { Directory = directory, DocumentName = source.Name });
         var bound = blocks.ToImmutable();
-        return ReferenceEquals(bound, doc.Blocks) ? doc : new Document(bound, doc.NewLine, doc.Preamble);
+        return ReferenceEquals(bound, doc.Blocks) ? doc : doc.WithImageBindings(bound);
     }
 
     internal static async Task<byte[]> Read(Stream stream, CancellationToken token, int limit = MaxBytes)
@@ -203,7 +203,7 @@ internal static class ImageStore
                 });
             }
         }
-        return paths.Count == 0 ? doc : new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
+        return paths.Count == 0 ? doc : Markdown.WithImagePaths(doc, blocks.ToImmutable());
     }
 
     private static bool SamePixels(Bitmap a, Bitmap b)

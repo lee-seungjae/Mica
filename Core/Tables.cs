@@ -29,7 +29,7 @@ public sealed partial class Editor
 {
     private static Block EmptyCell(string eol) => new(Kind.Cell, Rich.Plain(""), eol);
 
-    public bool CanInsertTable => Composition == null && Current.Kind is not (Kind.Cell or Kind.Code or Kind.Rule) &&
+    public bool CanInsertTable => !SourceMode && Composition == null && Current.Kind is not (Kind.Cell or Kind.Code or Kind.Rule) &&
         Doc.Blocks[Doc.Locate(Start).Index].Leaf is not (Kind.Cell or Kind.Code or Kind.Rule) &&
         Doc.Blocks[Doc.Locate(End).Index].Leaf is not (Kind.Cell or Kind.Code or Kind.Rule);
 
