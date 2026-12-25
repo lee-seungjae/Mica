@@ -106,7 +106,7 @@ public sealed partial class MainWindowViewModel
                 text = await reader.ReadToEndAsync();
             }
             bool hasBom = text.StartsWith('\uFEFF');
-            var document = ImageStore.Bind(Markdown.Read(hasBom ? text[1..] : text), target.Directory);
+            var document = ImageStore.Bind(Markdown.Read(hasBom ? text[1..] : text), target);
             // 읽기와 파싱이 끝나기 전까지 현재 문서와 복구본을 유지한다.
             bom = hasBom;
             SetFile(target, document, version);
@@ -140,8 +140,8 @@ public sealed partial class MainWindowViewModel
             }
 
             var original = Editor.Doc;
-            var bound = ImageStore.Bind(original, ImageDirectory ?? target.Directory);
-            var snapshot = await ImageStore.Prepare(bound, target.Directory);
+            var bound = ImageStore.Bind(original, file?.Directory != null ? file : target);
+            var snapshot = await ImageStore.Prepare(bound, target);
             var data = Utf8.GetBytes((bom ? "\uFEFF" : "") + Markdown.Write(snapshot));
             if (target.LocalPath is { } destination)
                 version = await LocalDocument.Save(destination, data, version);

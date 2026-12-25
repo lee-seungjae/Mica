@@ -223,7 +223,7 @@ static class RemoteImages
             model.SaveDocument(true);
             Wait();
             Eq(Encoding.UTF8.GetString(dialogs.NextSave!.ReadAllBytes()), raw, "저장 시 링크와 제목, 쿼리와 원본 URL 보존");
-            Eq(Directory.Exists(Path.Combine(root.FullName, "other", "assets")), false, "다른 이름으로 저장할 때도 파일 복사 없음");
+            Eq(Directory.Exists(Path.Combine(root.FullName, "other", "복사.assets")), false, "다른 이름으로 저장할 때도 파일 복사 없음");
             Eq(server.Count, 2, "저장 및 실패한 이미지 복사로 요청이 늘지 않음");
             string longText = "![위](" + url + ")\n\n" + string.Concat(Enumerable.Repeat("문단\n\n", 60)) +
                 "| 배지 |\n| --- |\n| ![아래](https://img.example.org/second) |";

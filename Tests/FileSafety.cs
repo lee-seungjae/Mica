@@ -58,14 +58,14 @@ static class FileSafety
             Eq(folder.GetFiles().Length, 1, "충돌 후 임시 파일 정리");
 
             const string raw = "#   제목\r\n\r\n*   **서식**  \r\n    줄\r\n\r\n| 이름 | 그림 |\r\n| :-- | --: |\r\n| 한글 | <img src='img/a.png' width='53' title='제목'> |\r\n\r\n~~~cs\r\n코드";
-            var document = ImageStore.Bind(Markdown.Read(raw), folder.FullName);
+            var document = ImageStore.Bind(Markdown.Read(raw), Files.At(path));
             using var memory = new MemoryStream();
             using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, document);
             using var archive = new ZipArchive(memory, ZipArchiveMode.Read);
             var restored = RecoveryFormat.Read(archive);
             Eq(Markdown.Write(restored), raw, "표 구분선, 목록 원문, 코드 펜스, 줄 끝 복원");
             Eq(restored.Blocks.SelectMany(b => b.Content.Images()).Single().Image,
-                document.Blocks.SelectMany(b => b.Content.Images()).Single().Image, "그림 제목, 너비와 기준 폴더 복원");
+                document.Blocks.SelectMany(b => b.Content.Images()).Single().Image, "그림 제목, 너비와 기준 문서 복원");
             Eq(restored.Blocks.SelectMany(b => b.Content.Styles).SequenceEqual(
                 document.Blocks.SelectMany(b => b.Content.Styles)), true, "편집 가능한 서식 속성 복원");
         }
@@ -85,7 +85,7 @@ static class FileSafety
         internal string? Target;
         internal bool Discard = true;
 
-        private static DocumentFile? At(string? path) => path == null ? null :
+        internal static DocumentFile? At(string? path) => path == null ? null :
             new(Path.GetFileName(path), () => throw new Exception("로컬 파일은 경로로 읽습니다."),
                 () => throw new Exception("원본 스트림 직접 쓰기 금지"), LocalPath: path);
 
@@ -224,7 +224,7 @@ static class FileSafety
         var before = model.Editor.Doc;
         model.Editor.Compose("ㅎ", 1, 1);
         Pump(HasDraft);
-        Eq(Directory.Exists(Path.Combine(root, "assets")), false, "복구 기록은 문서 옆에 그림을 만들지 않음");
+        Eq(Directory.GetDirectories(root, "*.assets").Length, 0, "복구 기록은 문서 옆에 그림을 만들지 않음");
         string draft = Draft();
         using (var zip = ZipFile.OpenRead(draft))
             Eq(zip.Entries.Count(e => e.FullName.StartsWith("images/")), 1, "같은 미저장 이미지의 바이트 공유");
@@ -298,7 +298,9 @@ static class FileSafety
             Pump(() => !next.Busy);
             Eq(next.Dirty, false, "복구본 저장 완료");
             Eq(File.Exists(recovered), false, "저장 성공 후 복구본 제거");
-            Eq(Directory.GetFiles(Path.Combine(root, "assets")).Length, 1, "복원한 그림은 실제 저장 시 기록");
+            Eq(Directory.GetFiles(Path.Combine(root, "저장한 복구본.assets")).Length, 1, "복원한 그림은 실제 저장 시 기록");
+            Eq(File.ReadAllText(target.Target).Contains(Uri.EscapeDataString("저장한 복구본.assets") + "/"), true,
+                "복구 시 선택한 문서 이름으로 이미지 경로 확정");
             Eq(File.ReadAllText(target.Target).Contains("width=\"80\""), true, "복구 후 편집 가능한 이미지 크기 유지");
         }
         finally

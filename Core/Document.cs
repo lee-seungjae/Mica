@@ -44,13 +44,14 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
 internal readonly record struct SourceLine(int Start, int Length, string Raw, string Eol);
 
 // 저장 전에는 원본 파일 바이트를 공유한다. 저장 후에는 문서를 옮기거나 실행 취소해도
-// 상대 경로의 기준을 잃지 않도록 해당 경로를 읽은 디렉터리를 기억한다.
+// 상대 경로의 기준과 같은 폴더 안의 원본 문서를 구분할 수 있도록 폴더와 문서 이름을 기억한다.
 public sealed record DocumentImage(string Alt, string Target)
 {
     public int? Width { get; init; }
     public const int MinimumWidth = 16;
     public ImmutableArray<byte> Data { get; init; } = [];
     public string? Directory { get; init; }
+    public string? DocumentName { get; init; }
     internal string Title { get; init; } = "";
 
     // 개체 대체 문자는 이미지 앞뒤의 두 캐럿 위치를 구분할 때만 쓴다.

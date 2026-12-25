@@ -259,7 +259,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         if (!Editor.HasSelection || Clipboard is not { } clipboard) return;
         Run(async () =>
         {
-            var fragment = ImageStore.Bind(Editor.CopySelection(), ImageDirectory);
+            var fragment = ImageStore.Bind(Editor.CopySelection(), file);
             var item = DataTransferItem.CreateText(fragment.PlainText);
             item.Set(Fragment, fragment);
             if (fragment.Blocks is [{ Content.OnlyImage: { } image }])

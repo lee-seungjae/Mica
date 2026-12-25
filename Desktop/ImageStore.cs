@@ -33,14 +33,14 @@ internal static class ImageStore
         return Path.GetFullPath(relative, directory);
     }
 
-    internal static Document Bind(Document doc, string? directory)
+    internal static Document Bind(Document doc, DocumentFile? source)
     {
-        if (directory == null) return doc;
+        if (source?.Directory is not { } directory) return doc;
         var blocks = doc.Blocks.ToBuilder();
         for (int i = 0; i < blocks.Count; i++)
             foreach (var (at, image) in blocks[i].Content.Images())
                 if (image.Directory == null && image.Data.IsEmpty && RemoteUri(image) == null)
-                    blocks[i] = blocks[i].WithImage(at, image with { Directory = directory });
+                    blocks[i] = blocks[i].WithImage(at, image with { Directory = directory, DocumentName = source.Name });
         var bound = blocks.ToImmutable();
         return ReferenceEquals(bound, doc.Blocks) ? doc : doc with { Blocks = bound };
     }
@@ -83,7 +83,7 @@ internal static class ImageStore
     }
 
     private static DocumentImage Pending(string name, byte[] bytes) =>
-        new(Path.GetFileNameWithoutExtension(name), "assets/" + Uri.EscapeDataString(name))
+        new(Path.GetFileNameWithoutExtension(name), Uri.EscapeDataString(name))
         {
             Data = ImmutableCollectionsMarshal.AsImmutableArray(bytes)
         };
@@ -129,8 +129,11 @@ internal static class ImageStore
     }
 
     // 먼저 필요한 이미지를 저장한다. 성공한 뒤에만 해당 상대 경로를 본문에 기록한다.
-    internal static async Task<Document> Prepare(Document doc, string? directory)
+    internal static async Task<Document> Prepare(Document doc, DocumentFile destination)
     {
+        var directory = destination.Directory;
+        string folderName = Path.GetFileNameWithoutExtension(destination.Name) + ".assets";
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var blocks = doc.Blocks.ToBuilder();
         var paths = new Dictionary<DocumentImage, string>();
         for (int i = 0; i < blocks.Count; i++)
@@ -138,7 +141,10 @@ internal static class ImageStore
             foreach (var (at, image) in blocks[i].Content.Images())
             {
                 var original = Resolve(image, null);
-                if (image.Data.IsEmpty && (image.Directory == directory || original == null || !File.Exists(original)))
+                // 같은 문서의 기존 경로는 그대로 둔다. 다른 문서로 복사한 그림은 같은 폴더에서도 구분한다.
+                bool sameDocument = string.Equals(image.Directory, directory, comparison) &&
+                    (image.DocumentName == null || image.DocumentName.Equals(destination.Name, comparison));
+                if (image.Data.IsEmpty && (sameDocument || original == null || !File.Exists(original)))
                     continue;
                 if (directory == null) throw new IOException("이미지가 있는 문서는 로컬 폴더에 저장해 주세요.");
                 if (!paths.TryGetValue(image, out var target))
@@ -153,10 +159,13 @@ internal static class ImageStore
                         bytes = ImmutableCollectionsMarshal.AsImmutableArray(data);
                     }
                     string name = Path.GetFileName(original ?? Uri.UnescapeDataString(image.Target));
-                    target = await Store(directory, name, bytes);
+                    target = await Store(directory, folderName, name, bytes);
                     paths.Add(image, target);
                 }
-                blocks[i] = blocks[i].WithImage(at, image with { Target = target, Data = [], Directory = directory });
+                blocks[i] = blocks[i].WithImage(at, image with
+                {
+                    Target = target, Data = [], Directory = directory, DocumentName = destination.Name
+                });
             }
         }
         return paths.Count == 0 ? doc : new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
@@ -203,13 +212,13 @@ internal static class ImageStore
         public void Dispose() => bitmap?.Dispose();
     }
 
-    private static async Task<string> Store(string directory, string name, ImmutableArray<byte> data)
+    private static async Task<string> Store(string directory, string folderName, string name, ImmutableArray<byte> data)
     {
-        string folder = Path.Combine(directory, "assets");
+        string folder = Path.Combine(directory, folderName);
         if (Path.GetFileName(name) != name || !Supported(name) || name.Contains(':') ||
             (Directory.CreateDirectory(folder).Attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("이미지를 저장할 폴더와 파일 이름을 확인해 주세요.");
-        static string Relative(string file) => "assets/" + Uri.EscapeDataString(file);
+        string Relative(string file) => Uri.EscapeDataString(folderName) + "/" + Uri.EscapeDataString(file);
         // 같은 이름이어도 내용이 다르면 별도 파일로 둔다. 다른 문서가 참조하는 파일은 건드리지 않는다.
         var existing = await Task.Run(() => FindExisting(folder, name, data));
         if (existing != null) return Relative(existing);

@@ -230,7 +230,7 @@ static class Images
             Pump(() => picker.IsCompleted);
             var selected = picker.Result ?? throw new Exception("테스트용 이미지 파일을 열 수 없습니다.");
             dialogs.Images = [selected];
-            var assets = Path.Combine(root.FullName, "assets");
+            var firstAssets = Path.Combine(root.FullName, "여행.assets");
             var save = new MemoryFile("여행.md", "", Path.Combine(root.FullName, "여행.md"));
             dialogs.NextSave = save;
             model.Editor.Insert("앞뒤");
@@ -238,7 +238,7 @@ static class Images
             Click(window.ImageButton, new Rect(window.ImageButton.Bounds.Size).Center);
             var editor = model.Editor;
             Eq(editor.Doc.Blocks[1].Content.OnlyImage!.Data.Length, bytes.Length, "삽입한 원본을 메모리에 보관");
-            Eq(Directory.Exists(assets), false, "첫 저장 전에는 폴더를 만들지 않음");
+            Eq(root.GetDirectories().Length, 0, "첫 저장 전에는 폴더를 만들지 않음");
             using (window.CaptureRenderedFrame()) { }
             int start = editor.Doc.Start(1);
             Pump(() => surface.GetTextBounds(start, 1).Height == 90);
@@ -257,9 +257,10 @@ static class Images
             model.Save();
             Wait();
             var written = Encoding.UTF8.GetString(save.ReadAllBytes());
-            Eq(written, $"앞\n\n![제주 해변](assets/{Uri.EscapeDataString("제주 바다.png")})\n\n뒤", "저장 시 상대 경로로 기록");
+            string photo = Uri.EscapeDataString("제주 바다.png");
+            Eq(written, $"앞\n\n![제주 해변]({Uri.EscapeDataString("여행")}.assets/{photo})\n\n뒤", "문서 이름에서 확장자를 뺀 상대 경로로 기록");
             Eq(model.Dirty, false, "이미지 경로 확정 후 저장 상태");
-            Eq(File.ReadAllBytes(Directory.GetFiles(assets).Single()).SequenceEqual(bytes), true, "원본 바이트 유지");
+            Eq(File.ReadAllBytes(Directory.GetFiles(firstAssets).Single()).SequenceEqual(bytes), true, "원본 바이트 유지");
             editor.Undo();
             Eq(editor.Current.Content.OnlyImage?.Alt, "제주 바다", "저장은 별도 실행 취소 단위를 만들지 않음");
             editor.Redo();
@@ -275,13 +276,43 @@ static class Images
             model.Open();
             Wait();
             Eq(model.Editor.Doc.Blocks[1].Content.OnlyImage?.Alt, "제주 해변", "저장 후 파일 재열기");
+            const string stem = "여행.봄 #1 (50%)";
+            var localCopy = new MemoryFile(stem + ".md", "", Path.Combine(root.FullName, stem + ".md"));
+            dialogs.NextSave = localCopy;
+            model.SaveDocument(true);
+            Wait();
+            var localPath = Path.Combine(root.FullName, stem + ".assets", "제주 바다.png");
+            Eq(File.ReadAllBytes(localPath).SequenceEqual(bytes), true, "같은 폴더에 다른 이름으로 저장해도 이미지 독립");
+            Eq(Encoding.UTF8.GetString(save.ReadAllBytes()), written, "사본을 만들어도 원본 문서 유지");
+            var copyText = Encoding.UTF8.GetString(localCopy.ReadAllBytes());
+            Eq(copyText.Contains(Uri.EscapeDataString(stem) + ".assets/" + photo), true, "폴더명과 파일명은 각각 인코딩");
+            dialogs.NextOpen = localCopy;
+            model.Open();
+            Wait();
+            Eq(ImageStore.Resolve(model.Editor.Doc.Blocks[1].Content.OnlyImage!, null), localPath, "특수 문자 경로 재열기");
+            model.Save();
+            Wait();
+            Eq(Encoding.UTF8.GetString(localCopy.ReadAllBytes()), copyText, "반복 저장 시 경로 중복 인코딩 방지");
             var other = root.CreateSubdirectory("다른 폴더");
             var renamed = new MemoryFile("사본.md", "", Path.Combine(other.FullName, "사본.md"));
             dialogs.NextSave = renamed;
             model.SaveDocument(true);
             Wait();
-            Eq(File.ReadAllBytes(Directory.GetFiles(Path.Combine(other.FullName, "assets")).Single()).SequenceEqual(bytes),
+            Eq(File.ReadAllBytes(Directory.GetFiles(Path.Combine(other.FullName, "사본.assets")).Single()).SequenceEqual(bytes),
                 true, "다른 폴더에 저장할 때 사본에서도 이미지 표시");
+
+            model.New();
+            Wait();
+            model.Paste(false);
+            Wait();
+            var pasted = new MemoryFile("붙여넣기.md", "", Path.Combine(root.FullName, "붙여넣기.md"));
+            dialogs.NextSave = pasted;
+            model.Save();
+            Wait();
+            Eq(File.ReadAllBytes(Path.Combine(root.FullName, "붙여넣기.assets", "제주 바다.png")).SequenceEqual(bytes),
+                true, "같은 디렉터리의 다른 문서로 복사한 그림도 대상 문서에 저장");
+            Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Alt, "제주 해변", "복사한 그림의 대체 텍스트 유지");
+            Eq(Directory.Exists(Path.Combine(root.FullName, "assets")), false, "새 이미지는 공용 폴더를 만들지 않음");
 
             model.New();
             Wait();
@@ -295,8 +326,10 @@ static class Images
             dialogs.NextSave = second;
             model.Save();
             Wait();
-            Eq(Directory.GetFiles(assets).Length, 1, "두 문서가 동일한 assets 파일 공유");
-            Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Target, Markdown.Read(written).Blocks[1].Content.OnlyImage?.Target, "두 문서의 상대 경로 일치");
+            var assets = Path.Combine(root.FullName, "두번째.assets");
+            Eq(File.ReadAllBytes(Directory.GetFiles(assets).Single()).SequenceEqual(bytes), true, "같은 사진도 문서별로 저장");
+            Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Target, Uri.EscapeDataString("두번째") + ".assets/" + photo,
+                "두 번째 문서는 자체 폴더를 참조");
             using var different = new RenderTargetBitmap(new PixelSize(1200, 600));
             different.Render(surface);
             different.Save(imagePath, PngBitmapEncoderOptions.Default);
@@ -305,7 +338,8 @@ static class Images
             model.Save();
             Wait();
             Eq(Directory.GetFiles(assets).Length, 2, "같은 이름의 다른 이미지는 별도 저장");
-            Eq(File.ReadAllBytes(Path.Combine(assets, "제주 바다.png")).SequenceEqual(bytes), true, "공유 파일 덮어쓰기 금지");
+            Eq(File.ReadAllBytes(Path.Combine(assets, "제주 바다.png")).SequenceEqual(bytes), true, "기존 파일 덮어쓰기 금지");
+            Eq(Directory.GetFiles(firstAssets).Length, 1, "새 이미지가 다른 문서의 폴더에 섞이지 않음");
             model.Editor.Select(0, 1);
             model.Editor.Delete(true);
             model.Save();
@@ -372,6 +406,30 @@ static class Images
             using (window.CaptureRenderedFrame()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 62);
             Eq(Markdown.Write(model.Editor.Doc), missing, "읽을 수 없는 이미지의 설명과 원래 주소 보존");
+            var oldFolder = root.CreateSubdirectory("assets");
+            var oldFile = Path.Combine(oldFolder.FullName, "beach.png");
+            File.WriteAllBytes(oldFile, bytes);
+            const string legacyText = "![원본](assets/beach.png \"보존\")\n\n본문";
+            var legacy = new MemoryFile("A.md", legacyText, Path.Combine(root.FullName, "A.md"));
+            dialogs.NextOpen = legacy;
+            model.Open();
+            Wait();
+            model.Save();
+            Wait();
+            Eq(Encoding.UTF8.GetString(legacy.ReadAllBytes()), legacyText, "제자리 저장에서 기존 경로와 제목 보존");
+            Eq(Directory.Exists(Path.Combine(root.FullName, "A.assets")), false, "새 그림이 없으면 문서 전용 폴더를 만들지 않음");
+            model.Editor.Move(model.Editor.Doc.Text.Length);
+            model.Editor.InsertImages([ImageStore.Screenshot(bitmap)]);
+            model.Save();
+            Wait();
+            var mixed = Encoding.UTF8.GetString(legacy.ReadAllBytes());
+            Eq(mixed.StartsWith(legacyText) && mixed.Contains("](A.assets/"), true, "새 그림만 문서 전용 폴더에 기록");
+            Eq(File.ReadAllBytes(oldFile).SequenceEqual(bytes) && oldFolder.GetFiles().Length == 1, true, "기존 폴더에 변경 없음");
+            model.Open();
+            Wait();
+            var pictures = model.Editor.Doc.Blocks.SelectMany(b => b.Content.Images()).ToArray();
+            Eq(pictures.Length == 2 && pictures.All(p => File.Exists(ImageStore.Resolve(p.Image, null))), true,
+                "공유 폴더와 문서별 폴더가 섞인 문서 재열기");
             InlineWindow(window, root, dialogs, replacementFile.Result!, selected, ctrl);
             model.New();
             Wait();
@@ -474,7 +532,7 @@ static class Images
         dialogs.NextSave = save;
         model.Save();
         Wait();
-        Eq(Directory.GetFiles(Path.Combine(folder.FullName, "assets")).Length, 2, "혼합 문단의 서로 다른 두 파일만 저장");
+        Eq(Directory.GetFiles(Path.Combine(folder.FullName, "배지.assets")).Length, 2, "혼합 문단의 서로 다른 두 파일만 저장");
         var written = Encoding.UTF8.GetString(save.ReadAllBytes());
         Eq(written.Contains('\uFFFC'), false, "저장 파일에 개체 대체 문자 없음");
         Eq(written.StartsWith("`코드`앞!["), true, "이미지 앞 인라인 코드 유지");

@@ -13,7 +13,9 @@ public static class RecoveryFormat
         RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true
     };
 
-    private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data);
+    // 문서별 이미지 폴더를 도입하기 전의 복구본에는 문서 이름이 없다.
+    private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
+        string? DocumentName = null);
     private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
     private sealed record Paragraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
@@ -39,7 +41,7 @@ public static class RecoveryFormat
                 }
                 data = index;
             }
-            return new(image.Alt, image.Target, image.Title, image.Directory, image.Width, data);
+            return new(image.Alt, image.Target, image.Title, image.Directory, image.Width, data, image.DocumentName);
         }
 
         var blocks = document.Blocks.Select(b => new Paragraph(b.Kind, b.Text,
@@ -71,7 +73,10 @@ public static class RecoveryFormat
                 images.Add(index, bytes);
             }
             return new(picture.Alt, picture.Target)
-                { Title = picture.Title, Directory = picture.Directory, Width = picture.Width, Data = bytes };
+            {
+                Title = picture.Title, Directory = picture.Directory, DocumentName = picture.DocumentName,
+                Width = picture.Width, Data = bytes
+            };
         }
 
         using var source = archive.GetEntry("document.json")?.Open() ?? throw new InvalidDataException();
