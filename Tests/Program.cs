@@ -1,0 +1,98 @@
+using AwAUI;
+using AwAUI.Headless;
+using AwAUI.Imaging;
+using AwAUI.Platform;
+using AwAUI.Render;
+using AwAUI.Text;
+using AwAUI.UI;
+using Mica;
+using static Checks;
+using System.Text;
+
+Checks.Run();
+
+var platform = new HeadlessPlatform();
+using var renderer = new SoftwareRenderBackend();
+var fonts = new FontCollection();
+fonts.SystemFonts = new DirectorySystemFontProvider(
+    OperatingSystem.IsLinux() ? ["/usr/share/fonts"] :
+    OperatingSystem.IsWindows() ? [Environment.GetFolderPath(Environment.SpecialFolder.Fonts)] :
+    ["/System/Library/Fonts", "/Library/Fonts"]);
+var workspace = new Workspace();
+using var host = AwApp.CreateHost(platform, new WindowOptions { Title = "Mica", Size = new Size(1040, 820) },
+    renderer, new DefaultTextEngine(fonts), workspace);
+var window = (HeadlessWindow)host.Window;
+void Frames() { for (int i = 0; i < 4; i++) platform.RunFrame(); }
+Frames();
+if (args.Length > 0) PngCodec.Save(window.Framebuffer!, args[0]);
+void Key(PhysicalKey key, KeyModifiers mods = KeyModifiers.None)
+{
+    window.SendKey(new RawKeyEvent(RawKeyEventType.Down, key, mods, false, 0, TimeSpan.Zero));
+    window.SendKey(new RawKeyEvent(RawKeyEventType.Up, key, mods, false, 0, TimeSpan.Zero));
+    Frames();
+}
+void Pointer(RawPointerEventType type, int x, int y)
+{
+    window.SendPointer(new RawPointerEvent(type, PointerType.Mouse, 1, new Point(x, y),
+        type == RawPointerEventType.Move ? PointerButtons.None : PointerButtons.Left,
+        type == RawPointerEventType.Up ? PointerButtons.None : PointerButtons.Left, KeyModifiers.None, TimeSpan.Zero));
+    Frames();
+}
+Eq(window.TextInput!.Client == workspace, true, "surface focus");
+var task = workspace.GetTextBounds(TextInputRange.Caret(workspace.Editor.Doc.Start(10)));
+Pointer(RawPointerEventType.Down, (int)task.X - 20, (int)task.Center.Y);
+Pointer(RawPointerEventType.Up, (int)task.X - 20, (int)task.Center.Y);
+Eq(workspace.Editor.Doc.Blocks[10].Done, true, "check task");
+Key(PhysicalKey.KeyZ, KeyModifiers.Control);
+Eq(workspace.Editor.Doc.Blocks[10].Done, false, "uncheck");
+var word = workspace.GetTextBounds(new(0, 2));
+Pointer(RawPointerEventType.Down, (int)word.X, (int)word.Center.Y);
+Pointer(RawPointerEventType.Move, (int)word.Right, (int)word.Center.Y);
+Pointer(RawPointerEventType.Up, (int)word.Right, (int)word.Center.Y);
+Eq(workspace.Editor.SelectedText, "제주", "drag");
+Key(PhysicalKey.KeyN, KeyModifiers.Control);
+Eq(workspace.Length, 0, "new file");
+void Text(string s) { window.SendText(s); Frames(); }
+Text("#"); Text(" ");
+Eq(workspace.Editor.Current.Kind, Kind.H1, "live heading");
+window.HeadlessTextInput.Compose("ㅎ");
+window.HeadlessTextInput.Compose("하");
+Frames();
+Eq(workspace.Editor.Doc.Text, "하", "preedit");
+window.HeadlessTextInput.CommitComposition("한");
+Frames();
+Eq(workspace.Editor.Doc.Text, "한", "IME commit");
+Key(PhysicalKey.Enter);
+Text("**"); Text("본문"); Text("**");
+Eq(workspace.Editor.Doc.Text, "한\n본문", "live shortcut");
+var files = platform.HeadlessStorageProvider;
+var output = files.CreateFile("test.md", "");
+files.EnqueueSaveFile(output);
+Key(PhysicalKey.KeyS, KeyModifiers.Control);
+Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n**본문**", "save file");
+files.EnqueueOpenFile(files.CreateFile("notes.md", "\uFEFF#   제목\r\n__내용__\r\n*  끝"));
+Key(PhysicalKey.KeyO, KeyModifiers.Control);
+Eq(workspace.Editor.Doc.Text, "제목\n내용\n끝", "open file");
+Key(PhysicalKey.ArrowDown);
+Eq(workspace.Editor.Row, 1, "move to next row");
+Text("새 ");
+files.EnqueueSaveFile(output);
+Key(PhysicalKey.KeyS, KeyModifiers.Control | KeyModifiers.Shift);
+Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "\uFEFF#   제목\r\n**새 내용**\r\n*  끝", "save as preserves BOM and source");
+Key(PhysicalKey.Home);
+Key(PhysicalKey.End, KeyModifiers.Shift);
+Key(PhysicalKey.KeyC, KeyModifiers.Control);
+Eq(platform.HeadlessClipboard.Text, "새 내용", "copy omits formatting");
+Key(PhysicalKey.KeyB, KeyModifiers.Control);
+Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Plain, "toggle selected bold off");
+Key(PhysicalKey.KeyZ, KeyModifiers.Control);
+Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Bold, "restore bold");
+Key(PhysicalKey.End, KeyModifiers.Control);
+Key(PhysicalKey.KeyV, KeyModifiers.Control);
+Eq(workspace.Editor.Current.Text, "끝새 내용", "paste");
+Key(PhysicalKey.Enter);
+Text(new string('가', 160));
+var wrapped = workspace.GetCaretRect();
+Key(PhysicalKey.ArrowUp);
+Eq(workspace.GetCaretRect().Y < wrapped.Y, true, "wrapped line navigation");
+Console.WriteLine($"{Checks.Count} checks passed");

@@ -1,0 +1,306 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Mica;
+
+public sealed class Editor(Document initial)
+{
+    private record State(Document Doc, int Anchor, int Caret, Ink? Pending = null);
+    private State state = new(initial, 0, 0);
+    private readonly LinkedList<State> undo = new();
+    private readonly Stack<State> redo = new();
+    private State? beforeComposition;
+
+    public Document Doc => state.Doc;
+    public int Anchor => state.Anchor;
+    public int Caret => state.Caret;
+    public int Start => Math.Min(Anchor, Caret);
+    public int End => Math.Max(Anchor, Caret);
+    public bool HasSelection => Anchor != Caret;
+    public string SelectedText => Doc.Text[Start..End];
+    public int Row => Doc.Locate(Caret).Index;
+    public Block Current => Doc.Blocks[Row];
+    public bool CanUndo => undo.Count > 0;
+    public bool CanRedo => redo.Count > 0;
+    public (int Start, int End)? Composition { get; private set; }
+    public Ink Style
+    {
+        get
+        {
+            if (state.Pending is { } pending) return pending;
+            var (i, at) = Doc.Locate(Start);
+            var line = Doc.Blocks[i];
+            if (line.Length == 0) return default;
+            int pos = HasSelection ? Math.Min(at, line.Length - 1) : Math.Max(0, at - 1);
+            return line.Content.Styles[pos];
+        }
+    }
+
+    public void Select(int anchor, int caret) => state = new(Doc,
+        Math.Clamp(anchor, 0, Doc.Text.Length), Math.Clamp(caret, 0, Doc.Text.Length));
+    public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
+    private void Apply(State next)
+    {
+        undo.AddLast(state);
+        if (undo.Count > 256) undo.RemoveFirst();
+        redo.Clear();
+        state = next;
+    }
+    public void Undo()
+    {
+        if (undo.Last is not { } old) return;
+        redo.Push(state);
+        state = old.Value;
+        undo.RemoveLast();
+    }
+    public void Redo() { if (redo.TryPop(out var next)) { undo.AddLast(state); state = next; } }
+
+    private State Replace(string text)
+    {
+        var (i, a) = Doc.Locate(Start);
+        var (j, b) = Doc.Locate(End);
+        var first = Doc.Blocks[i];
+        var last = Doc.Blocks[j];
+        if (text.Length == 0 && i < j && a == 0 && b == 0)
+            return new(Doc.Change(i, j - i, []), Start, Start);
+        if (text.Length == 0 && i < j && a == first.Length && b == last.Length)
+            return new(Doc.Change(i, j - i + 1, first with { Eol = last.Eol }), Start, Start);
+        var prefix = first.Content.Slice(0, a);
+        var suffix = last.Content.Tail(b);
+        if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
+        var ink = first.Kind == Kind.Code ? default : Style;
+        string[] lines = first.Kind == Kind.Code ? [text] : text.Split('\n');
+        var blocks = new List<Block>();
+        for (int k = 0; k < lines.Length; k++)
+        {
+            var content = Rich.Plain(lines[k], ink);
+            if (k == 0) content = prefix + content;
+            bool final = k == lines.Length - 1;
+            if (final) content += suffix;
+            var row = k == 0 ? first : first.IsList || first.Kind == Kind.Quote ?
+                first with { Done = false, Number = first.Number + k } : first.As(Kind.Body);
+            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : Doc.NewLine });
+        }
+        int pos = Start + text.Length;
+        return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? state.Pending : null);
+    }
+
+    public void Compose(string text, int a, int b)
+    {
+        CancelComposition();
+        if (text.Length == 0) return;
+        beforeComposition = state;
+        int from = Start;
+        state = Replace(text);
+        Composition = (from, from + text.Length);
+        Select(from + Math.Clamp(a, 0, text.Length), from + Math.Clamp(b, 0, text.Length));
+    }
+    public void CancelComposition()
+    {
+        if (beforeComposition != null) state = beforeComposition;
+        beforeComposition = null;
+        Composition = null;
+    }
+    public void FinishComposition()
+    {
+        if (Composition is { } c) Insert(Doc.Text[c.Start..c.End]);
+    }
+    public void Insert(string text, bool shortcuts = true)
+    {
+        CancelComposition();
+        if (text == "" && !HasSelection) return;
+        text = text.ReplaceLineEndings("\n");
+        Apply(Replace(text));
+        if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
+    }
+
+    public void Paste(string text)
+    {
+        var (i, a) = Doc.Locate(Start);
+        var (j, b) = Doc.Locate(End);
+        var first = Doc.Blocks[i];
+        var last = Doc.Blocks[j];
+        if (first.Kind == Kind.Code) { Insert(text, false); return; }
+        var paste = Markdown.Read(text);
+        var blocks = paste.Blocks.ToBuilder();
+        if (blocks.Count == 1 && blocks[0].Kind == Kind.Body && paste.Text == text)
+        {
+            Insert(text, false);
+            return;
+        }
+        if (a > 0 || blocks[0].Kind == Kind.Body && first.Kind != Kind.Rule)
+            blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
+        if (b < last.Length)
+        {
+            var tail = blocks[^1];
+            if (tail.Kind == Kind.Rule) tail = tail.As(Kind.Body);
+            blocks[^1] = tail.Edit(tail.Content + last.Content.Tail(b));
+        }
+        blocks[^1] = blocks[^1] with { Eol = last.Eol };
+        int pos = Start + paste.Text.Length;
+        Apply(new(Doc.Change(i, j - i + 1, blocks), pos, pos));
+    }
+
+    private static readonly Regex InlineEnd = new(
+        @"(?<token>\*\*|__|~~|`|(?<!\*)\*(?!\*)|(?<!_)_(?!_))(?<body>\S(?:.*?\S)?)\k<token>$");
+    private void InputRule()
+    {
+        var (i, at) = Doc.Locate(Caret);
+        var row = Doc.Blocks[i];
+        if (row.Kind == Kind.Code || at == 0) return;
+        var value = row.Content;
+        string left = row.Text[..at];
+        Kind? kind = left switch
+        {
+            "# " => Kind.H1,
+            "## " => Kind.H2,
+            "### " => Kind.H3,
+            "#### " => Kind.H4,
+            "##### " => Kind.H5,
+            "###### " => Kind.H6,
+            "> " => Kind.Quote,
+            "- " or "* " or "+ " => Kind.Bullet,
+            "[] " or "[ ] " or "[x] " or "[X] " => Kind.Task,
+            "```" => Kind.Code,
+            "---" when row.Length == at => Kind.Rule,
+            _ when Regex.IsMatch(left, @"^\d{1,9}\. $") => Kind.Number,
+            _ => null
+        };
+        if (kind.HasValue && (row.Kind == Kind.Body || row.Kind == Kind.Bullet && kind == Kind.Task))
+        {
+            var block = row.Edit(value.Tail(at)).As(kind.Value) with
+            {
+                Done = left is "[x] " or "[X] ",
+                Number = kind == Kind.Number ? int.Parse(left[..^2]) : 1
+            };
+            int pos = Caret - at;
+            if (kind == Kind.Rule)
+            {
+                var rule = block with { Eol = Doc.NewLine };
+                Apply(new(Doc.Change(i, 1, rule, block.As(Kind.Body)), pos + 1, pos + 1));
+            }
+            else Apply(new(Doc.Change(i, 1, block), pos, pos));
+            return;
+        }
+        if (left[^1] is not ('*' or '_' or '~' or '`')) return;
+        var m = InlineEnd.Match(left);
+        if (!m.Success || (m.Index > 0 && left[m.Index - 1] == '\\')) return;
+        string token = m.Groups["token"].Value;
+        var body = m.Groups["body"];
+        if (body.Value.Contains(token) || (token.Length == 1 && body.Value.StartsWith(token))) return;
+        var flag = token switch { "**" or "__" => Mark.Bold, "~~" => Mark.Strike, "`" => Mark.Code, _ => Mark.Italic };
+        var middle = value.Slice(body.Index, body.Length);
+        middle = middle with { Styles = [.. middle.Styles.Select(s => s.Set(flag, true))] };
+        var result = value.Slice(0, m.Index) + middle + value.Tail(at);
+        int next = Caret - token.Length * 2;
+        Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, Style));
+    }
+
+    public void Toggle(Mark mark)
+    {
+        bool on = !Style.Has(mark);
+        if (!HasSelection)
+        {
+            if (Current.Kind != Kind.Code) state = state with { Pending = Style.Set(mark, on) };
+            return;
+        }
+        var blocks = Doc.Blocks.ToBuilder();
+        int start = 0;
+        for (int i = 0; i < blocks.Count && start < End; i++)
+        {
+            var block = blocks[i];
+            int a = Math.Max(0, Start - start), b = Math.Min(block.Length, End - start);
+            if (a < b && block.Kind != Kind.Code)
+            {
+                var ink = block.Content.Styles.ToBuilder();
+                for (int j = a; j < b; j++) ink[j] = ink[j].Set(mark, on);
+                blocks[i] = block.Edit(new(block.Text, ink.ToImmutable()));
+            }
+            start += block.Length + 1;
+        }
+        Apply(state with { Doc = new(blocks.ToImmutable(), Doc.NewLine) });
+    }
+
+    public void SetKind(Kind kind)
+    {
+        int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
+        var blocks = Doc.Blocks.ToBuilder();
+        for (int i = first; i <= last; i++)
+        {
+            var block = blocks[i];
+            if (block.Kind == kind) continue;
+            if (block.Kind == Kind.Code && block.Text.Contains('\n'))
+            {
+                var lines = block.Text.Split('\n');
+                blocks.RemoveAt(i);
+                blocks.InsertRange(i, lines.Select((s, k) =>
+                    new Block(kind, Rich.Plain(s), k == lines.Length - 1 ? block.Eol : Doc.NewLine)));
+                last += lines.Length - 1;
+                i += lines.Length - 1;
+            }
+            else blocks[i] = block.As(kind) with { Number = i - first + 1 };
+        }
+        Apply(new(new(blocks.ToImmutable(), Doc.NewLine), Anchor, Caret));
+    }
+
+    public void Check(int index)
+    {
+        var b = Doc.Blocks[index];
+        if (b.Kind == Kind.Task)
+            Apply(state with { Doc = Doc.Change(index, 1, b with { Done = !b.Done, Source = null }) });
+    }
+
+    public void Enter(bool after = false)
+    {
+        var row = Current;
+        if (!HasSelection && row.Length == 0 && (row.IsList || row.Kind == Kind.Quote))
+        {
+            SetKind(Kind.Body);
+            return;
+        }
+        if (after || row.Kind == Kind.Rule)
+        {
+            int pos = Doc.Start(Row) + row.Length + 1;
+            Apply(new(Doc.Change(Row, 1, row with { Eol = Doc.NewLine },
+                new Block(Kind.Body, Rich.Plain(""), row.Eol)), pos, pos));
+            return;
+        }
+        var next = Replace("\n");
+        // A split exactly at a boundary should leave the untouched side verbatim.
+        if (!HasSelection && row.Kind != Kind.Code)
+        {
+            var (i, at) = Doc.Locate(Caret);
+            if (at == row.Length)
+                next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = Doc.NewLine }) };
+            else if (at == 0 && !row.IsList)
+                next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), Doc.NewLine), row) };
+        }
+        Apply(next with { Pending = new Ink() });
+    }
+
+    public int Step(bool forward)
+    {
+        if (forward) return Caret == Doc.Text.Length ? Caret : Caret + StringInfo.GetNextTextElementLength(Doc.Text, Caret);
+        if (Caret == 0) return 0;
+        int start = Doc.Text.LastIndexOf('\n', Caret - 1) + 1;
+        if (start == Caret) return Caret - 1;
+        return start + StringInfo.ParseCombiningCharacters(Doc.Text[start..Caret])[^1];
+    }
+    public void Delete(bool backward)
+    {
+        if (!HasSelection && backward && Doc.Locate(Caret).Offset == 0 && Current.Kind != Kind.Body)
+        {
+            SetKind(Kind.Body);
+            return;
+        }
+        if (HasSelection) { Insert(""); return; }
+        int target = Step(!backward);
+        if (target == Caret) return;
+        var old = state;
+        Select(Caret, target);
+        var next = Replace("");
+        state = old;
+        Apply(next);
+    }
+}
