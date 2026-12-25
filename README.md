@@ -205,7 +205,7 @@ dotnet run --project Tests -- preview.png
 - **다크**를 선택하고 적용하면 현재 창의 다이어그램 배경이 바뀝니다. 원문이나 문서의 테마 설정은 바꾸지 않습니다.
 - 오류가 있어도 원문은 편집하고 저장할 수 있습니다. 본문에서 실패한 그림은 원문으로 표시됩니다. 더블클릭해 **다시 시도**할 수 있습니다.
 
-공식 [Mermaid.js](https://www.npmjs.com/package/mermaid/v/12.4.1) 12.4.1을 앱에 포함합니다. [라이선스](Desktop/Mermaid/Web/Mermaid-LICENSE.txt)와 실행 파일은 `Mermaid/Web` 폴더에 함께 배포됩니다. 문서를 외부 서비스에 보내지 않고 운영체제의 웹 엔진으로 그립니다. Windows는 Edge WebView2 Runtime, macOS는 내장 WKWebView, Linux는 WebKitGTK 4.1이 필요합니다. Debian과 Ubuntu에서 패키지 이름은 `libwebkit2gtk-4.1-0`입니다.
+공식 [Mermaid.js](https://www.npmjs.com/package/mermaid/v/12.4.1) 12.4.1을 앱에 포함합니다. [라이선스](Desktop/Mermaid/Web/Mermaid-LICENSE.txt)와 실행 파일은 `Mermaid/Web` 폴더에 함께 배포됩니다. 별도 프로세스에서 `AwAUI.WebView.Desktop`으로 도표를 그리며 문서를 외부 서비스에 보내지 않습니다. Windows는 Edge WebView2 Runtime, macOS는 내장 WKWebView를 사용합니다. Linux의 X11과 XWayland에서는 WebKitGTK 4.1(Debian·Ubuntu의 `libwebkit2gtk-4.1-0`), 네이티브 Wayland에서는 WPE WebKit 2.0이 필요합니다.
 
 그림은 로컬 앱 데이터 폴더 아래 `Mica/Mermaid`에 최대 128 MiB까지 캐시됩니다. 편집 중 생성한 미리보기 그림도 여기에 남을 수 있습니다. 앱을 종료한 뒤 이 폴더를 지우면 다음에 필요할 때 다시 그립니다. 캐시된 그림만 표시할 때는 렌더러를 시작하지 않습니다. 마지막 요청을 처리한 뒤 30초 동안 새 작업이 없으면 별도 프로세스를 종료합니다.
 

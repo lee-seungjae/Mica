@@ -71,6 +71,15 @@ internal static class Diagrams
         Eq(Markdown.Read(Markdown.Write(standalone.Doc)).Blocks.Single().Text, "abc\n```\n123", "fence safety");
     }
 
+    private static bool HasInk(Bitmap image, int left, int right, int top = 0)
+    {
+        int count = 0;
+        for (int y = top; y < image.Height; y += 2)
+            for (int x = left; x < right; x += 2)
+                if (image.GetPixel(x, y) is { A: > 0.9f, R: < 0.7f } && ++count >= 30) return true;
+        return false;
+    }
+
     // MICA_TEST_WEBVIEW=1일 때만 실제 플랫폼 엔진을 연다.
     internal static async Task Native()
     {
@@ -84,10 +93,21 @@ internal static class Diagrams
             var first = await Get(Source);
             real = first.Png ?? throw new Exception(first.Error);
             Eq(DiagramCache.IsPng(real), true, "PNG");
+            using var light = PngCodec.Decode(real);
+            Eq(light.Width, DiagramWorker.Width, "화면 배율과 무관한 도표 픽셀 너비");
+            Eq(HasInk(light, 0, light.Width / 3), true, "화면 밖 캡처에 도표 왼쪽 노드 포함");
+            Eq(HasInk(light, light.Width * 2 / 3, light.Width), true, "화면 밖 캡처에 도표 오른쪽 노드 포함");
             var error = await Get("flowchart TD\nA --> B[");
             Eq(error.Error?.Contains("line", StringComparison.OrdinalIgnoreCase), true, "syntax details");
             var dark = await Get(Source, true);
             Eq(dark.Png != null && !real.SequenceEqual(dark.Png), true, "separate themes after syntax error");
+            using var night = PngCodec.Decode(dark.Png!);
+            Eq(night.GetPixel(0, 0).R < 0.2f, true, "어두운 테마로 다시 그린 화면 캡처");
+            var tall = await Get("flowchart TD\nA-->B-->C-->D-->E-->F-->G-->H-->I-->J");
+            using var diagram = PngCodec.Decode(tall.Png ?? throw new Exception(tall.Error));
+            Eq(diagram.Width, DiagramWorker.Width, "긴 도표의 캡처 너비");
+            Eq(diagram.Height > light.Height && HasInk(diagram, 0, diagram.Width, diagram.Height * 3 / 4),
+                true, "뷰 크기를 늘린 뒤 긴 도표의 아래쪽까지 캡처");
             Eq(renderer.Starts, 1, "one shared worker");
             await Task.Delay(1800);
             var cached = await Get(Source);

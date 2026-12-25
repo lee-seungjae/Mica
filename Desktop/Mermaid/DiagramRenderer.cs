@@ -124,6 +124,14 @@ internal sealed class DiagramRenderer : IDiagramRenderer
         };
         if (Path.GetFileNameWithoutExtension(path).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             config.ArgumentList.Add(typeof(Program).Assembly.Location);
+        // 숨긴 GTK 창은 뷰 크기가 0이 된다. X11 또는 XWayland가 있으면 워커만 X11을 쓰고
+        // GTK가 글꼴 크기를 배율마다 다르게 반올림하지 않도록 프로세스 시작 전에 고정한다.
+        if (OperatingSystem.IsLinux() && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY")) &&
+            !string.Equals(Environment.GetEnvironmentVariable("AWAUI_LINUX_BACKEND"), "wayland", StringComparison.OrdinalIgnoreCase))
+        {
+            config.Environment["AWAUI_LINUX_BACKEND"] = "x11";
+            config.Environment["GDK_SCALE"] = "1";
+        }
         config.ArgumentList.Add(DiagramWorker.Argument);
         return Process.Start(config)!;
     }
@@ -204,7 +212,7 @@ internal sealed class DiagramCache(string directory)
     // 이미지 규격이나 렌더링 설정을 바꿀 때 버전도 올린다.
     public string Key(DiagramRequest request)
     {
-        var raw = $"mermaid-12.4.1-v1|{RuntimeInformation.RuntimeIdentifier}|{DiagramWorker.Width}|{request.Dark}|{request.Source}";
+        var raw = $"mermaid-12.4.1-v2|{RuntimeInformation.RuntimeIdentifier}|{DiagramWorker.Width}|{request.Dark}|{request.Source}";
         return Path.Combine(directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))) + ".cache");
     }
 
