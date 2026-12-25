@@ -1,0 +1,180 @@
+<Window TextOptions.TextRenderingMode="Antialias" xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Mica"
+        x:Class="Mica.MainWindow" x:DataType="local:MainWindowViewModel"
+        Title="Mica" Width="1040" Height="820" MinWidth="560" MinHeight="380">
+  <Window.Styles>
+    <StyleInclude Source="Toolbar.axaml" />
+    <Style Selector="RepeatButton.page">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="Transparent" />
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ScrollBar /template/ Thumb:pointerover">
+      <Setter Property="Background" Value="#A4B8B4" />
+    </Style>
+    <Style Selector="TextBlock.filename.dirty">
+      <Setter Property="Foreground" Value="{StaticResource AccentInk}" />
+    </Style>
+    <Style Selector="Ellipse.indicator">
+      <Setter Property="Fill" Value="{StaticResource AccentInk}" />
+    </Style>
+    <Style Selector="Ellipse.indicator.dirty">
+      <Setter Property="Fill" Value="#D19442" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="58,50,*,35">
+    <Grid ColumnDefinitions="30,71,20,*,34,6,34,16,82" Margin="23,0" IsEnabled="{Binding !Busy}">
+      <Border Background="{StaticResource AccentInk}" CornerRadius="9" Height="30">
+        <Path Stroke="White" StrokeThickness="2.4" Width="30" Height="30" Data="M7 22V9 M6 9L16 18 M14 18L24 9 M23 9V22" />
+      </Border>
+      <TextBlock Grid.Column="1" Text="Mica" FontSize="19" FontWeight="Bold" Margin="9,0" VerticalAlignment="Center" />
+      <Border Grid.Column="2" HorizontalAlignment="Left" Height="18" Width="1" Background="{StaticResource Hairline}" />
+      <TextBlock Grid.Column="3" Name="DocumentName" Classes="filename" Classes.dirty="{Binding Dirty}"
+                 Text="{Binding FileName}" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+      <Button Grid.Column="4" Name="NewButton" Classes="tool" Command="{Binding New}"
+              AutomationProperties.Name="새 문서" ToolTip.Tip="새 문서   Ctrl+N">
+        <Path Classes="icon" Data="M5 12H19 M12 5V19" />
+      </Button>
+      <Button Grid.Column="6" Name="OpenButton" Classes="tool" Command="{Binding Open}"
+              AutomationProperties.Name="파일 열기" ToolTip.Tip="파일 열기   Ctrl+O">
+        <Path Classes="icon" Data="M4 18V6H10L12 8H19V11 M4 18L7 11H21L18 18Z" />
+      </Button>
+      <Button Grid.Column="8" Name="SaveButton" Classes="tool save" Command="{Binding Save}"
+              AutomationProperties.Name="저장" ToolTip.Tip="저장   Ctrl+S">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Path Classes="icon" Data="M5 5H16L19 8V19H5Z M9 19V13H15V19 M14 5V9" />
+          <TextBlock Text="저장" FontWeight="Bold" VerticalAlignment="Center" />
+        </StackPanel>
+      </Button>
+    </Grid>
+
+    <Border Grid.Row="1" Background="#F8FAF9" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1">
+      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,17,*,*,*,*" MaxWidth="565" Margin="4,0"
+            VerticalAlignment="Center" IsEnabled="{Binding !Busy}">
+        <Button Grid.Column="0" Name="UndoButton" Classes="tool" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
+                AutomationProperties.Name="실행 취소" ToolTip.Tip="실행 취소   Ctrl+Z">
+          <Path Classes="icon" Data="M10 5L5 10L10 15 M5 10H14L17 11L19 14V18" />
+        </Button>
+        <Button Grid.Column="1" Name="RedoButton" Classes="tool" Command="{Binding Redo}" IsEnabled="{Binding CanRedo}"
+                AutomationProperties.Name="다시 실행" ToolTip.Tip="다시 실행   Ctrl+Shift+Z">
+          <Path Classes="icon" Data="M14 5L19 10L14 15 M19 10H10L7 11L5 14V18" />
+        </Button>
+        <Border Grid.Column="2" Classes="divider" />
+        <Button Grid.Column="3" Name="ParagraphButton" Classes="tool" ToolTip.Tip="문단 스타일"
+                AutomationProperties.Name="문단 스타일" HorizontalContentAlignment="Stretch">
+          <Button.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedLeft" VerticalOffset="5" Opening="StyleMenuOpening">
+              <MenuItem FontWeight="Normal" Header="본문" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.Body}" />
+              <MenuItem Header="제목 1" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H1}" />
+              <MenuItem Header="제목 2" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H2}" />
+              <MenuItem Header="제목 3" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H3}" />
+              <MenuItem Header="제목 4" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H4}" />
+              <MenuItem Header="제목 5" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H5}" />
+              <MenuItem Header="제목 6" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H6}" />
+              <MenuItem Header="코드 블록" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.Code}" />
+            </MenuFlyout>
+          </Button.Flyout>
+          <Grid ColumnDefinitions="*,20">
+            <TextBlock Name="ParagraphLabel" Text="{Binding ParagraphStyle}" FontSize="13" Margin="8,0,0,0"
+                       FontWeight="Bold" VerticalAlignment="Center" />
+            <Path Grid.Column="1" Classes="icon" Data="M5 10L9 14L13 10" />
+          </Grid>
+        </Button>
+        <Border Grid.Column="4" Classes="divider" />
+        <ToggleButton Grid.Column="5" Name="BoldButton" Classes="tool" Command="{Binding Toggle}"
+                      CommandParameter="{x:Static local:Mark.Bold}" IsChecked="{Binding Bold, Mode=OneWay}"
+                      AutomationProperties.Name="굵게" ToolTip.Tip="굵게   Ctrl+B">
+          <TextBlock Text="B" FontSize="17" FontWeight="Bold" />
+        </ToggleButton>
+        <ToggleButton Grid.Column="6" Name="ItalicButton" Classes="tool" Command="{Binding Toggle}"
+                      CommandParameter="{x:Static local:Mark.Italic}" IsChecked="{Binding Italic, Mode=OneWay}"
+                      AutomationProperties.Name="기울임" ToolTip.Tip="기울임   Ctrl+I">
+          <Path Classes="icon" Data="M11 6H18 M6 18H13 M15 6L9 18" />
+        </ToggleButton>
+        <ToggleButton Grid.Column="7" Name="StrikeButton" Classes="tool" Command="{Binding Toggle}"
+                      CommandParameter="{x:Static local:Mark.Strike}" IsChecked="{Binding Strike, Mode=OneWay}"
+                      AutomationProperties.Name="취소선" ToolTip.Tip="취소선   Ctrl+Shift+X">
+          <Grid>
+            <TextBlock Text="S" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Path Classes="icon" Data="M5 12H19" />
+          </Grid>
+        </ToggleButton>
+        <ToggleButton Grid.Column="8" Name="CodeButton" Classes="tool" Command="{Binding Toggle}"
+                      CommandParameter="{x:Static local:Mark.Code}" IsChecked="{Binding InlineCode, Mode=OneWay}"
+                      AutomationProperties.Name="인라인 코드" ToolTip.Tip="인라인 코드   Ctrl+E">
+          <Path Classes="icon" Data="M7 7L2 12L7 17 M17 7L22 12L17 17 M10 20L14 4" />
+        </ToggleButton>
+        <Border Grid.Column="9" Classes="divider" />
+        <ToggleButton Grid.Column="10" Name="BulletButton" Classes="tool" Command="{Binding ToggleBlock}"
+                      CommandParameter="{x:Static local:Kind.Bullet}" IsChecked="{Binding Bullet, Mode=OneWay}"
+                      AutomationProperties.Name="글머리 목록" ToolTip.Tip="글머리 목록">
+          <Path Classes="icon" Data="M9 6H21 M9 12H21 M9 18H21 M3 6H6 M3 12H6 M3 18H6" />
+        </ToggleButton>
+        <ToggleButton Grid.Column="11" Name="NumberButton" Classes="tool" Command="{Binding ToggleBlock}"
+                      CommandParameter="{x:Static local:Kind.Number}" IsChecked="{Binding Number, Mode=OneWay}"
+                      AutomationProperties.Name="번호 목록" ToolTip.Tip="번호 목록">
+          <Grid>
+            <TextBlock Text="1&#10;2&#10;3" FontSize="7" LineHeight="6" FontWeight="Bold" VerticalAlignment="Center" Margin="2,0,0,0" />
+            <Path Classes="icon" Data="M9 6H21 M9 12H21 M9 18H21" />
+          </Grid>
+        </ToggleButton>
+        <ToggleButton Grid.Column="12" Name="TaskButton" Classes="tool" Command="{Binding ToggleBlock}"
+                      CommandParameter="{x:Static local:Kind.Task}" IsChecked="{Binding TaskList, Mode=OneWay}"
+                      AutomationProperties.Name="체크리스트" ToolTip.Tip="체크리스트">
+          <Path Classes="icon" Data="M8 5H16Q19 5 19 8V16Q19 19 16 19H8Q5 19 5 16V8Q5 5 8 5Z M8 12L11 15L16 9" />
+        </ToggleButton>
+        <ToggleButton Grid.Column="13" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
+                      CommandParameter="{x:Static local:Kind.Quote}" IsChecked="{Binding Quote, Mode=OneWay}"
+                      AutomationProperties.Name="인용문" ToolTip.Tip="인용문">
+          <Path Classes="icon" StrokeThickness="0" Fill="{Binding $parent[Button].Foreground}"
+                Data="M5 7H11V13L9 17L6 19L5 17L8 15L9 13H5Z M14 7H20V13L18 17L15 19L14 17L17 15L18 13H14Z" />
+        </ToggleButton>
+      </Grid>
+    </Border>
+
+    <local:EditorSurface Grid.Row="2" Name="Surface" />
+    <ScrollBar Grid.Row="2" Name="DocumentScroll" Orientation="Vertical" HorizontalAlignment="Right"
+               Focusable="False" Visibility="Auto" AllowAutoHide="False" Width="11"
+               Maximum="{Binding #Surface.ScrollMaximum}" Value="{Binding #Surface.ScrollOffset, Mode=TwoWay}"
+               ViewportSize="{Binding #Surface.Bounds.Height}" LargeChange="{Binding #Surface.Bounds.Height}">
+      <ScrollBar.Template>
+        <ControlTemplate>
+          <Track Orientation="Vertical" IsDirectionReversed="True" Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}">
+            <Track.DecreaseButton>
+              <RepeatButton Name="PART_PageUpButton" Classes="page" Focusable="False" AutomationProperties.Name="위로 한 화면" />
+            </Track.DecreaseButton>
+            <Track.IncreaseButton>
+              <RepeatButton Name="PART_PageDownButton" Classes="page" Focusable="False" AutomationProperties.Name="아래로 한 화면" />
+            </Track.IncreaseButton>
+            <Thumb MinHeight="24" Background="{StaticResource Hairline}" AutomationProperties.Name="문서 스크롤">
+              <Thumb.Template>
+                <ControlTemplate>
+                  <Border Background="Transparent">
+                    <Border Width="5" CornerRadius="2" Background="{TemplateBinding Background}" />
+                  </Border>
+                </ControlTemplate>
+              </Thumb.Template>
+            </Thumb>
+          </Track>
+        </ControlTemplate>
+      </ScrollBar.Template>
+    </ScrollBar>
+    <Border Grid.Row="3" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1,0,0" Background="#FAFBFA">
+      <Grid ColumnDefinitions="17,*,82,49,15,82" Margin="24,0,0,0" VerticalAlignment="Center"
+            TextElement.Foreground="#657379" TextElement.FontSize="12">
+        <Ellipse Classes="indicator" Classes.dirty="{Binding Dirty}" Width="7" Height="7" HorizontalAlignment="Left" />
+        <TextBlock Grid.Column="1" Name="StatusLabel" Text="{Binding Message}" TextTrimming="CharacterEllipsis" Margin="0,0,20,0" />
+        <TextBlock Grid.Column="2" Name="CharacterCount" Text="{Binding Count}" />
+        <TextBlock Grid.Column="3" Text="UTF-8" />
+        <Border Grid.Column="4" Width="1" Height="11" HorizontalAlignment="Left" Background="{StaticResource Hairline}" />
+        <TextBlock Grid.Column="5" Text="Markdown" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

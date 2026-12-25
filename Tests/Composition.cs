@@ -8,7 +8,7 @@ using Mica;
 
 static class Composition
 {
-    public static void Run(Window window, Workspace view, TextInputMethodClient ime, Action<string> open,
+    public static void Run(Window window, EditorSurface view, TextInputMethodClient ime, Action<string> open,
         Action<PhysicalKey, RawInputModifiers> Key, RawInputModifiers ctrl)
     {
         const string source = "첫 번째 문단\n\n마지막 **문단**";

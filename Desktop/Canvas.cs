@@ -1,17 +1,38 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Media.TextFormatting;
 
 namespace Mica;
 
-public sealed partial class Workspace
+public sealed partial class EditorSurface
 {
     private static IBrush C(string hex) => new ImmutableSolidColorBrush(Color.Parse("#" + hex));
-    private static readonly IBrush InkColor = C("202D31"), Muted = C("657379"), Accent = C("127669"),
-        Border = C("E1E7E5"), Mint = C("E7F5F1"), Paper = C("FFFFFD");
+    private static readonly IBrush InkColor = C("202D31"), Accent = C("127669"),
+        Border = C("E1E7E5"), Paper = C("FFFFFD");
     private DrawingContext dc = null!;
     private void Fill(Rect rect, IBrush color) => dc.FillRectangle(color, rect);
     private void Circle(Point p, double radius, IBrush color) => dc.DrawEllipse(color, null, p, radius, radius);
+
+    private void Round(Rect box, double radius, IBrush color) => dc.DrawRectangle(color, null, box, radius, radius);
+    private void Line(double x1, double y1, double x2, double y2, IBrush color, double width = 1) =>
+        dc.DrawLine(new Pen(color, width), new Point(x1, y1), new Point(x2, y2));
+    private void CheckBox(Rect rect, bool done)
+    {
+        if (!done) dc.DrawRectangle(null, new Pen(C("91A29F"), 1.5), rect, 4, 4);
+        else
+        {
+            Round(rect, 4, Accent);
+            Line(rect.X + 4, rect.Y + 9, rect.X + 8, rect.Y + 13, Paper, 2);
+            Line(rect.X + 7, rect.Y + 13, rect.X + 14, rect.Y + 5, Paper, 2);
+        }
+    }
+    private void Label(string text, double x, double y, double size, IBrush color, bool bold = false)
+    {
+        var face = new Typeface(Fonts, weight: bold ? FontWeight.Bold : FontWeight.Normal);
+        using var label = new TextLayout(text, face, size, color);
+        label.Draw(dc, new Point(Math.Round(x), Math.Round(y - label.Height / 2)));
+    }
 
     public override void Render(DrawingContext context)
     {
@@ -19,13 +40,12 @@ public sealed partial class Workspace
         try
         {
             var box = new Rect(Bounds.Size);
-            buttons.Clear();
             Fill(box, Paper);
             EnsureRows();
             using (dc.PushClip(viewport))
             {
                 for (int i = 0; i < rows.Count; i++)
-                    if (rows[i].Bottom + 16 > viewport.Top && rows[i].Y - 16 < viewport.Bottom) DrawRow(rows[i], i);
+                    if (rows[i].Bottom + 16 > viewport.Top && rows[i].Y - 16 < viewport.Bottom) DrawRow(rows[i]);
                 if (Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
                     Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 15, 17, C("A1ABA8"));
                 if (IsFocused && !Editor.HasSelection)
@@ -33,18 +53,12 @@ public sealed partial class Workspace
                     var caret = GetCaretRect();
                     Fill(new(caret.X, caret.Top + 2, 1.8, Math.Max(14, caret.Height - 4)), Accent);
                 }
-                if (maxScroll > 0)
-                {
-                    double h = viewport.Height * viewport.Height / (viewport.Height + maxScroll);
-                    Round(new(viewport.Right - 8, viewport.Top + scroll / maxScroll * (viewport.Height - h), 5, h), 2, Border);
-                }
             }
-            Chrome(box);
         }
         finally { dc = null!; }
     }
 
-    private void DrawRow(Row r, int i)
+    private void DrawRow(Row r)
     {
         var b = r.Block;
         double x = r.X, y = r.Y;
@@ -62,7 +76,6 @@ public sealed partial class Workspace
             case Kind.Number: Label(b.Number + ".", x - 27, y + 15, 15, Accent, true); break;
             case Kind.Task:
                 CheckBox(new(x - 29, y + 6, 18, 18), b.Done);
-                buttons.Add(new("task" + i, new(x - 33, y + 2, 26, 26), () => Editor.Check(i)));
                 break;
         }
         foreach (var (a, end, ink) in b.Content.Runs())

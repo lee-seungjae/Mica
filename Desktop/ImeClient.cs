@@ -4,11 +4,11 @@ using Avalonia.Threading;
 
 namespace Mica;
 
-internal sealed class ImeClient(Workspace surface) : TextInputMethodClient
+internal sealed class ImeClient(EditorSurface surface) : TextInputMethodClient
 {
     private Editor Model => surface.Editor;
     private int generation;
-    private (string Text, int Anchor, int Caret) lastInput = surface.Editor.CommittedInput;
+    private (string Text, int Anchor, int Caret) lastInput = ("", 0, 0);
     public bool ExpectingSelectionDelete { get; private set; }
     public override Visual TextViewVisual => surface;
     public override Rect CursorRectangle => surface.GetCaretRect();

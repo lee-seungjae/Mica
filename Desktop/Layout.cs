@@ -5,7 +5,7 @@ using Avalonia.Utilities;
 
 namespace Mica;
 
-public sealed partial class Workspace
+public sealed partial class EditorSurface
 {
     internal static readonly FontFamily Fonts = new(
         "Pretendard, Malgun Gothic, Apple SD Gothic Neo, Noto Sans CJK KR, Segoe UI, DejaVu Sans");
@@ -60,8 +60,28 @@ public sealed partial class Workspace
     private Document? arranged;
     private Size arrangedSize;
     private Rect viewport;
-    private double scroll, maxScroll;
+    private double scroll, maxScroll, publishedOffset, publishedMaximum;
     private bool reveal = true;
+
+    public static readonly DirectProperty<EditorSurface, double> ScrollMaximumProperty =
+        AvaloniaProperty.RegisterDirect<EditorSurface, double>(nameof(ScrollMaximum), s => s.ScrollMaximum);
+    public static readonly DirectProperty<EditorSurface, double> ScrollOffsetProperty =
+        AvaloniaProperty.RegisterDirect<EditorSurface, double>(nameof(ScrollOffset),
+            s => s.ScrollOffset, (s, v) => s.ScrollOffset = v);
+
+    public double ScrollMaximum => publishedMaximum;
+    public double ScrollOffset
+    {
+        get => publishedOffset;
+        set
+        {
+            double next = Math.Clamp(value, 0, maxScroll);
+            if (next == scroll) return;
+            scroll = next;
+            arranged = null;
+            Refresh(follow: false, notify: false);
+        }
+    }
 
     private static bool IsHeading(Block b) => b.Kind is >= Kind.H1 and <= Kind.H6;
     private static GenericTextRunProperties StyleFor(Block b, Ink ink)
@@ -114,7 +134,7 @@ public sealed partial class Workspace
         var size = Bounds.Size;
         if (ReferenceEquals(arranged, Editor.Doc) && arrangedSize == size && !reveal) return;
         if (cache.Count > Editor.Doc.Blocks.Count * 2 + 30) ClearLayoutCache();
-        viewport = new Rect(0, 108, size.Width, Math.Max(1, size.Height - 143));
+        viewport = new Rect(size);
         double width = Math.Max(40, Math.Min(710, viewport.Width - 88));
         double x = Math.Round(viewport.Center.X - width / 2);
         double y = viewport.Top + 39;
@@ -132,19 +152,22 @@ public sealed partial class Workspace
             y += Math.Ceiling(layout.Height) + (panel ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10);
             pos += block.Length + 1;
         }
-        maxScroll = Math.Max(0, y + 80 - viewport.Bottom);
+        double maximum = Math.Max(0, y + 80 - viewport.Bottom);
+        double offset = scroll;
         if (reveal)
         {
             var caret = rows[Editor.Row].Caret(Editor.Caret, upstream);
-            if (caret.Bottom - scroll > viewport.Bottom - 15) scroll = caret.Bottom - viewport.Bottom + 15;
-            if (caret.Top - scroll < viewport.Top + 15) scroll = caret.Top - viewport.Top - 15;
+            if (caret.Bottom - offset > viewport.Bottom - 15) offset = caret.Bottom - viewport.Bottom + 15;
+            if (caret.Top - offset < viewport.Top + 15) offset = caret.Top - viewport.Top - 15;
         }
-        scroll = Math.Clamp(scroll, 0, maxScroll);
-        if (scroll != 0)
-            for (int i = 0; i < rows.Count; i++) rows[i] = rows[i] with { Y = rows[i].Y - scroll };
+        offset = Math.Clamp(offset, 0, maximum);
+        if (offset != 0)
+            for (int i = 0; i < rows.Count; i++) rows[i] = rows[i] with { Y = rows[i].Y - offset };
         arranged = Editor.Doc;
         arrangedSize = size;
         reveal = false;
+        maxScroll = maximum;
+        scroll = offset;
     }
 
     public Rect GetCaretRect()

@@ -7,34 +7,21 @@ using Avalonia.Media;
 
 namespace Mica;
 
-public sealed partial class Workspace : Control
+public sealed partial class EditorSurface : Control
 {
-    public const string Sample = """
-        # 제주, 느린 여행의 기록
-        익숙한 길을 벗어나, 바람이 부는 쪽으로 걸었던 사흘.
-
-        ## 첫날의 산책
-        아침 일찍 **비자림**에 도착했다. 밤새 비가 내린 숲은 조용했고, 붉은 흙길 위로 나무 사이를 비집고 들어온 빛이 길게 늘어졌다.
-        > 먼 곳에 가는 것보다 한곳에 오래 머무는 게 더 어려울 때가 있다.
-        돌아오는 길에 작은 책방에 들러 엽서 두 장을 골랐다. 한 장은 친구에게, 나머지 하나는 미래의 나에게 보낼 생각이다.
-
-        ## 내일 할 일
-        - [x] 오름에서 일출을 볼 수 있는 시간 확인하기
-        - [ ] 세화 해변까지 자전거로 달리기
-        - [ ] 필름 한 롤 더 사기
-        """;
-    public Editor Editor { get; private set; } = new(Markdown.Read(Sample));
+    internal MainWindowViewModel Model => (MainWindowViewModel)DataContext!;
+    public Editor Editor => Model.Editor;
     public int Length => Editor.Doc.Text.Length;
     private readonly ImeClient ime;
     private readonly Cursor textCursor = new(StandardCursorType.Ibeam);
     private readonly Cursor handCursor = new(StandardCursorType.Hand);
-    private bool dragging, menu;
+    private bool dragging;
+    private int? pressedTask;
     private IPointer? pressedPointer;
-    private string? hover, pressedButton;
+    private Editor? displayedEditor;
 
-    public Workspace()
+    public EditorSurface()
     {
-        saved = Editor.Doc;
         Focusable = true;
         ClipToBounds = true;
         TextInputOptions.SetMultiline(this, true);
@@ -45,34 +32,56 @@ public sealed partial class Workspace : Control
         {
             if (pressedPointer == e.Pointer) CancelPointer();
         };
-        PointerExited += (_, _) => { hover = null; InvalidateVisual(); };
         GotFocus += (_, _) => InvalidateVisual();
         LostFocus += (_, _) =>
         {
             CancelPointer();
-            menu = false;
             ime.Finish();
+            Refresh(follow: false);
         };
         SizeChanged += (_, _) =>
         {
             arranged = null;
             upstream = false;
-            ime.Notify();
+            Refresh(follow: false, notify: false);
         };
     }
 
     internal void ReleaseResources()
     {
         ClearLayoutCache();
-        ClearLabels();
         textCursor.Dispose();
         handCursor.Dispose();
-        file?.Dispose();
     }
 
-    private void Refresh(bool follow = true)
+    internal void PrepareCommand()
     {
+        CancelPointer();
+        ime.Finish();
+        upstream = false;
+        preferredX = null;
+    }
+
+    internal void CommandCompleted()
+    {
+        if (!ReferenceEquals(displayedEditor, Editor))
+        {
+            ClearLayoutCache();
+            scroll = 0;
+        }
+        Refresh(notify: false);
+    }
+
+    private void Refresh(bool follow = true, bool notify = true)
+    {
+        displayedEditor = Editor;
+        if (notify) Model.Notify();
         reveal |= follow;
+        // Publish the extent during input/layout. Updating a bound ScrollBar from
+        // Render would change the visual tree while Avalonia is painting it.
+        EnsureRows();
+        SetAndRaise(ScrollMaximumProperty, ref publishedMaximum, maxScroll);
+        SetAndRaise(ScrollOffsetProperty, ref publishedOffset, scroll);
         InvalidateVisual();
         ime.Notify();
     }
@@ -80,14 +89,14 @@ public sealed partial class Workspace : Control
     internal void InputChanged()
     {
         preferredX = null;
-        upstream = menu = false;
-        status = "";
+        upstream = false;
+        Model.ClearStatus();
         Refresh();
     }
 
     protected override void OnTextInput(TextInputEventArgs e)
     {
-        if (busy || e.Text is not { Length: > 0 } text) return;
+        if (Model.Busy || e.Text is not { Length: > 0 } text) return;
         Editor.Insert(text);
         InputChanged();
         e.Handled = true;
@@ -97,52 +106,55 @@ public sealed partial class Workspace : Control
     {
         EnsureRows();
         // Avalonia reports positive steps upwards, including fractional trackpad steps.
-        scroll = Math.Clamp(scroll - e.Delta.Y * 48, 0, maxScroll);
-        arranged = null;
-        menu = false;
+        ScrollOffset -= e.Delta.Y * 48;
         e.Handled = true;
-        Refresh(false);
     }
 
-    private Button? ButtonAt(Point point) =>
-        buttons.LastOrDefault(b => b.Bounds.Contains(point) && (!b.Id.StartsWith("task") || viewport.Contains(point)));
+    private int? TaskAt(Point point)
+    {
+        EnsureRows();
+        if (!viewport.Contains(point)) return null;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.Y > point.Y) break;
+            if (row.Block.Kind == Kind.Task && new Rect(row.X - 33, row.Y + 2, 26, 26).Contains(point))
+                return i;
+        }
+        return null;
+    }
 
     internal void CancelPointer()
     {
         var pointer = pressedPointer;
         pressedPointer = null;
-        pressedButton = null;
+        pressedTask = null;
         dragging = false;
         if (pointer?.Captured == this) pointer.Capture(null);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        if (busy || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (Model.Busy || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (pressedPointer != null) CancelPointer();
         Focus();
         ime.Finish();
         preferredX = null;
         upstream = false;
-        status = "";
+        Model.ClearStatus();
         var point = e.GetPosition(this);
-        EnsureRows();
         pressedPointer = e.Pointer;
-        pressedButton = ButtonAt(point)?.Id;
-        if (pressedButton == null)
+        pressedTask = TaskAt(point);
+        if (pressedTask == null)
         {
-            menu = false;
-            if (viewport.Contains(point))
-            {
-                int pos = Hit(point);
-                Editor.Move(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-                if (e.ClickCount >= 2) SelectWord(pos);
-                else dragging = true;
-            }
+            int pos = Hit(point);
+            Editor.Move(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            if (e.ClickCount >= 2) SelectWord(pos);
+            else dragging = true;
         }
         e.Pointer.Capture(this);
         e.Handled = true;
-        Refresh(pressedButton == null);
+        Refresh(pressedTask == null);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -154,29 +166,25 @@ public sealed partial class Workspace : Control
             Refresh();
             return;
         }
-        string? id = ButtonAt(point)?.Id;
-        Cursor = id != null ? handCursor : viewport.Contains(point) ? textCursor : null;
-        if (hover != id) { hover = id; InvalidateVisual(); }
+        Cursor = TaskAt(point) != null ? handCursor : textCursor;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         if (e.Pointer != pressedPointer) return;
-        var button = pressedButton;
-        var hit = ButtonAt(e.GetPosition(this));
-        // A file picker or modal dialog must never open with the pointer captured.
+        var task = pressedTask;
         CancelPointer();
         e.Handled = true;
-        if (busy || hit == null || hit.Id != button) return;
-        bool closeMenu = menu && hit.Id == "kind";
-        menu = false;
-        if (!closeMenu) hit.Action?.Invoke();
-        Refresh();
+        if (!Model.Busy && task is int index && TaskAt(e.GetPosition(this)) == index)
+        {
+            Editor.Check(index);
+            Refresh();
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (busy) return;
+        if (Model.Busy) return;
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         bool ctrl = e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
                     && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
@@ -186,24 +194,28 @@ public sealed partial class Workspace : Control
             return;
         }
         if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
-        status = "";
-        menu = false;
+        Model.ClearStatus();
         if (e.Key is not (Key.Up or Key.Down)) preferredX = null;
         if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) upstream = false;
+        void Command(Action command)
+        {
+            e.Handled = true;
+            command();
+        }
         switch (e.Key)
         {
             case Key.A when ctrl: Editor.Select(0, Length); break;
-            case Key.Z when ctrl && !shift: Editor.Undo(); break;
-            case Key.Z or Key.Y when ctrl: Editor.Redo(); break;
-            case Key.B when ctrl: Editor.Toggle(Mark.Bold); break;
-            case Key.I when ctrl: Editor.Toggle(Mark.Italic); break;
-            case Key.E when ctrl: Editor.Toggle(Mark.Code); break;
-            case Key.X when ctrl && shift: Editor.Toggle(Mark.Strike); break;
-            case Key.S when ctrl: Save(shift); break;
-            case Key.O when ctrl: Open(); break;
-            case Key.N when ctrl: New(); break;
-            case Key.C or Key.X when ctrl: Copy(e.Key == Key.X); break;
-            case Key.V when ctrl: Paste(shift); break;
+            case Key.Z when ctrl && !shift: Command(Model.Undo); return;
+            case Key.Z or Key.Y when ctrl: Command(Model.Redo); return;
+            case Key.B when ctrl: Command(() => Model.Toggle(Mark.Bold)); return;
+            case Key.I when ctrl: Command(() => Model.Toggle(Mark.Italic)); return;
+            case Key.E when ctrl: Command(() => Model.Toggle(Mark.Code)); return;
+            case Key.X when ctrl && shift: Command(() => Model.Toggle(Mark.Strike)); return;
+            case Key.S when ctrl: Command(() => Model.SaveDocument(shift)); return;
+            case Key.O when ctrl: Command(Model.Open); return;
+            case Key.N when ctrl: Command(Model.New); return;
+            case Key.C or Key.X when ctrl: Command(() => Model.Copy(e.Key == Key.X)); return;
+            case Key.V when ctrl: Command(() => Model.Paste(shift)); return;
             case Key.Back: Editor.Delete(true); break;
             case Key.Delete when ime.ExpectingSelectionDelete && Editor.HasSelection:
                 Editor.BeginImeReplacement();

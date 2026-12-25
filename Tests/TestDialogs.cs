@@ -1,4 +1,3 @@
-using Avalonia.Controls;
 using Mica;
 using System.Text;
 
@@ -15,7 +14,7 @@ internal sealed class TestDialogs : IDocumentDialogs
     public MemoryFile? NextOpen { get; set; }
     public MemoryFile? NextSave { get; set; }
     public bool Discard { get; set; } = true;
-    public Task<DocumentFile?> Open(Window owner) => Task.FromResult(NextOpen?.Target);
-    public Task<DocumentFile?> SaveAs(Window owner, string name) => Task.FromResult(NextSave?.Target);
-    public Task<bool> ConfirmDiscard(Window owner) => Task.FromResult(Discard);
+    public Task<DocumentFile?> Open() => Task.FromResult(NextOpen?.Target);
+    public Task<DocumentFile?> SaveAs(string name) => Task.FromResult(NextSave?.Target);
+    public Task<bool> ConfirmDiscard() => Task.FromResult(Discard);
 }

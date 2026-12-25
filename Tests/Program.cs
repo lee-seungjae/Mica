@@ -1,5 +1,8 @@
 using System.Text;
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.VisualTree;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -16,13 +19,13 @@ Paragraphs.Run();
 AppBuilder.Configure<App>().UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
     .SetupWithClassicDesktopLifetime([]);
-if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } window } lifetime
-    || window.Content is not Workspace workspace)
+if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow window } lifetime)
     throw new Exception("Mica window missing");
+var workspace = window.Surface;
 window.Show();
 Dispatcher.UIThread.RunJobs();
 var files = new TestDialogs();
-workspace.Dialogs = files;
+window.Model.Dialogs = files;
 var request = new TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
 workspace.RaiseEvent(request);
 var ime = request.Client ?? throw new Exception("Missing IME client");
@@ -48,6 +51,13 @@ void Open(string source)
 
 Eq(workspace.IsFocused, true, "surface focus");
 // Verify the window's pointer target before any keyboard input, including after a DPI change.
+Point WindowPoint(Visual control, Point local) =>
+    control.TranslatePoint(local, window) ?? throw new Exception("Detached control");
+Point Center(Visual control) => WindowPoint(control, new Rect(control.Bounds.Size).Center);
+Point InEditor(Point local) => WindowPoint(workspace, local);
+bool Targets(Visual control, Point point) => window.InputHitTest(point) is Visual hit &&
+    (hit == control || control.IsVisualAncestorOf(hit));
+
 void ClickAt(Point point)
 {
     window.MouseMove(point);
@@ -59,22 +69,28 @@ foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
 {
     window.SetRenderScaling(scale);
     using var frame = window.CaptureRenderedFrame();
-    var subtitle = workspace.GetTextBounds(workspace.Editor.Doc.Start(1) + 2).Center;
+    var subtitle = InEditor(workspace.GetTextBounds(workspace.Editor.Doc.Start(1) + 2).Center);
     var margin = new Point(12, subtitle.Y);
-    var bold = new Point(workspace.Bounds.Center.X - 41, 83);
-    foreach (var p in new[] { subtitle, margin, bold, new Point(workspace.Bounds.Width - 55, 30) })
-        Eq(window.InputHitTest(p) == workspace, true, $"pointer target at {p}, scale {scale}");
+    var bold = Center(window.BoldButton);
+    Eq(Targets(workspace, subtitle), true, $"editor text target at scale {scale}");
+    Eq(Targets(workspace, margin), true, $"editor margin target at scale {scale}");
+    Eq(Targets(window.BoldButton, bold), true, $"native bold button at scale {scale}");
+    Eq(Targets(window.SaveButton, Center(window.SaveButton)), true, $"native save button at scale {scale}");
     window.MouseMove(subtitle);
     Eq(workspace.Cursor?.ToString(), nameof(StandardCursorType.Ibeam), "text hover before a click");
     window.MouseMove(bold);
-    Eq(workspace.Cursor?.ToString(), nameof(StandardCursorType.Hand), "toolbar hover before a click");
+    Eq(window.BoldButton.Cursor?.ToString(), nameof(StandardCursorType.Hand), "toolbar hover before a click");
+    Eq(window.BoldButton.IsPointerOver, true, "real toolbar control receives hover");
+    Eq(window.StatusLabel.Text, "굵게   Ctrl+B", "toolbar hover updates status hint");
     ClickAt(subtitle);
     Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(1) + 2, "place caret in subtitle");
     ClickAt(margin);
     Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(1), "blank margin selects line start");
     ClickAt(bold);
     Eq(workspace.Editor.Style.Has(Mark.Bold), true, "toolbar receives click");
-    ClickAt(workspace.GetTextBounds(0).Center);
+    Eq(workspace.IsFocused, true, "editor focus survives toolbar click");
+    Eq(window.BoldButton.IsChecked, true, "bold toggle follows model");
+    ClickAt(InEditor(workspace.GetTextBounds(0).Center));
     Eq(workspace.Editor.Caret, 0, "return to title with mouse");
     Eq(workspace.Editor.Style.Has(Mark.Bold), false, "moving clears pending style");
 }
@@ -84,7 +100,7 @@ window.SetRenderScaling(1);
 IPointer? pointer = null;
 void RememberPointer(object? sender, PointerPressedEventArgs e) => pointer = e.Pointer;
 workspace.AddHandler(InputElement.PointerPressedEvent, RememberPointer, handledEventsToo: true);
-var start = new Point(50, workspace.GetTextBounds(0).Center.Y);
+var start = InEditor(new Point(50, workspace.GetTextBounds(0).Center.Y));
 window.MouseDown(start, MouseButton.Left);
 workspace.RemoveHandler(InputElement.PointerPressedEvent, RememberPointer);
 Eq(pointer?.Captured == workspace, true, "drag captures the pointer");
@@ -93,10 +109,10 @@ Eq(workspace.IsFocused, false, "focus left the workspace");
 Eq(pointer?.Captured == null, true, "release the pointer on focus loss before mouse-up");
 window.MouseUp(start, MouseButton.Left);
 workspace.Focus();
-window.MouseMove(workspace.GetTextBounds(2).Center);
+window.MouseMove(InEditor(workspace.GetTextBounds(2).Center));
 Eq(workspace.Editor.HasSelection, false, "interrupted drag stays cancelled");
 
-var newButton = new Point(workspace.Bounds.Width - 178, 29);
+var newButton = Center(window.NewButton);
 window.MouseDown(newButton, MouseButton.Left);
 Eq(workspace.Editor.Doc.Text.Length > 0, true, "do not open a dialog or replace a document on mouse-down");
 window.MouseUp(start, MouseButton.Left);
@@ -106,6 +122,49 @@ Key(PhysicalKey.Escape);
 Eq(pointer?.Captured == null, true, "Escape releases the pressed toolbar button");
 window.MouseUp(newButton, MouseButton.Left);
 Eq(workspace.Editor.Doc.Text.Length > 0, true, "cancelled click cannot run on release");
+
+Eq(window.DocumentName.Text, "제주 여행.md", "document name binding");
+Eq(window.ParagraphLabel.Text, "제목 1", "heading style label");
+Eq(window.UndoButton.IsEnabled, false, "undo unavailable initially");
+Eq(window.DocumentScroll.IsVisible, false, "short document fits without scrolling");
+ClickAt(Center(window.ParagraphButton));
+var flyout = (MenuFlyout)window.ParagraphButton.Flyout!;
+Eq(flyout.IsOpen, true, "open style menu");
+var heading = flyout.Items.OfType<MenuItem>().Single(item => Equals(item.CommandParameter, Kind.H2));
+var popup = TopLevel.GetTopLevel(heading) ?? throw new Exception("Missing style menu popup");
+using (var menuFrame = popup.CaptureRenderedFrame())
+{
+    if (args.Length > 1) menuFrame?.Save(args[1], PngBitmapEncoderOptions.Default);
+}
+var headingPoint = heading.TranslatePoint(new Rect(heading.Bounds.Size).Center, popup)!.Value;
+popup.MouseMove(headingPoint);
+popup.MouseDown(headingPoint, MouseButton.Left);
+popup.MouseUp(headingPoint, MouseButton.Left);
+Dispatcher.UIThread.RunJobs();
+Eq(flyout.IsOpen, false, "style menu dismisses");
+Eq(workspace.Editor.Current.Kind, Kind.H2, "select heading via menu");
+Eq(window.ParagraphLabel.Text, "제목 2", "updated heading label");
+Eq(workspace.IsFocused, true, "focus returns from flyout");
+Eq(window.DocumentName.Text, "제주 여행.md  •", "unsaved changes indicator");
+Eq(window.UndoButton.IsEnabled, true, "undo available after style change");
+ClickAt(Center(window.UndoButton));
+Eq(workspace.Editor.Current.Kind, Kind.H1, "undo action from toolbar");
+Eq(window.RedoButton.IsEnabled, true, "redo available after undo");
+ClickAt(Center(window.RedoButton));
+Eq(workspace.Editor.Current.Kind, Kind.H2, "redo action from toolbar");
+Key(PhysicalKey.Z, ctrl);
+
+// A narrow window still leaves room for all tools, without changing the document.
+var originalWidth = window.Width;
+window.Width = window.MinWidth;
+using (var narrow = window.CaptureRenderedFrame())
+{
+    Eq(Targets(window.QuoteButton, Center(window.QuoteButton)), true, "last tool stays reachable");
+    Eq(Targets(window.SaveButton, Center(window.SaveButton)), true, "save fits at minimum width");
+    Eq(workspace.Bounds.Width, window.MinWidth, "editor rewraps to fit the window");
+}
+window.Width = originalWidth;
+using (window.CaptureRenderedFrame()) { }
 
 // Walk the opening heading, its subtitle, the next heading and its paragraph.
 for (int i = 1; i <= 3; i++)
@@ -119,18 +178,27 @@ for (int i = 2; i >= 0; i--)
     Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(i), $"sample up to row {i}");
 }
 var task = workspace.GetTextBounds(workspace.Editor.Doc.Start(8));
-window.MouseDown(new Point((int)task.X - 20, (int)task.Center.Y), MouseButton.Left);
-window.MouseUp(new Point((int)task.X - 20, (int)task.Center.Y), MouseButton.Left);
+window.MouseDown(InEditor(new Point(task.X - 20, task.Center.Y)), MouseButton.Left);
+window.MouseUp(InEditor(new Point(task.X - 20, task.Center.Y)), MouseButton.Left);
 Eq(workspace.Editor.Doc.Blocks[8].Done, true, "check task");
 Key(PhysicalKey.Z, ctrl);
 Eq(workspace.Editor.Doc.Blocks[8].Done, false, "uncheck");
 var word = workspace.GetTextBounds(0, 2);
-window.MouseDown(new Point((int)word.X, (int)word.Center.Y), MouseButton.Left);
-window.MouseMove(new Point((int)word.Right, (int)word.Center.Y));
-window.MouseUp(new Point((int)word.Right, (int)word.Center.Y), MouseButton.Left);
+window.MouseDown(InEditor(new Point(word.X, word.Center.Y)), MouseButton.Left);
+window.MouseMove(InEditor(new Point(word.Right, word.Center.Y)));
+window.MouseUp(InEditor(new Point(word.Right, word.Center.Y)), MouseButton.Left);
 Eq(workspace.Editor.SelectedText, "제주", "drag");
-Key(PhysicalKey.N, ctrl);
+Eq(window.CharacterCount.Text, "2자 선택", "selection count binding");
+ClickAt(Center(window.ItalicButton));
+Eq(workspace.Editor.SelectedText, "제주", "toolbar preserves selection");
+Eq(workspace.Editor.Style.Has(Mark.Italic), true, "toolbar formats selected text");
+Eq(window.ItalicButton.IsChecked, true, "selected state is displayed");
+Key(PhysicalKey.Z, ctrl);
+Eq(window.ItalicButton.IsChecked, false, "keyboard undo updates the toolbar");
+ClickAt(Center(window.NewButton));
+Eq(workspace.IsFocused, true, "new document keeps editor focus");
 Eq(workspace.Length, 0, "new file");
+Eq(window.StatusLabel.Text, "새 문서   Ctrl+N", "new button hint");
 Text("#"); Text(" ");
 Eq(workspace.Editor.Current.Kind, Kind.H1, "live heading");
 ime.SetPreeditText("ㅎ", 1);
@@ -146,6 +214,10 @@ Text("**"); Text("본문"); Text("**");
 Eq(workspace.Editor.Doc.Text, "한\n본문", "live shortcut");
 var output = new MemoryFile("test.md", "");
 files.NextSave = output;
+ClickAt(Center(window.SaveButton));
+window.MouseMove(InEditor(workspace.GetCaretRect().Center));
+Eq(window.DocumentName.Text, "test.md", "name after using save button");
+Eq(window.StatusLabel.Text, "저장 완료", "saved status binding");
 Key(PhysicalKey.S, ctrl);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n\n**본문**", "save file");
 
@@ -163,7 +235,7 @@ files.NextSave = output;
 Key(PhysicalKey.S, ctrl | RawInputModifiers.Shift);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "첫 줄  \n다음 줄\n\n&nbsp;\n\n끝", "save paragraph and hard breaks");
 files.NextOpen = output;
-Key(PhysicalKey.O, ctrl);
+ClickAt(Center(window.OpenButton));
 Eq(workspace.Editor.Doc.Text, "첫 줄\n다음 줄\n\n끝", "reopen without markup");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Row, 0, "down stays inside paragraph");
@@ -176,8 +248,19 @@ void Wheel(double steps) => window.MouseWheel(new Point(500, 400), new Vector(0,
 string navigation = "# 제목\n본문\n\n&nbsp;\n\n&nbsp;\n\n다음 문단\n\n" + string.Join("\n\n", Enumerable.Repeat("긴 문서", 40));
 Open(navigation);
 double top = workspace.GetCaretRect().Y;
+Eq(window.DocumentScroll.IsVisible, true, "long document has a scrollbar");
+Eq(window.DocumentScroll.Maximum > 0, true, "scroll extent tracks the text layout");
+var thumb = window.DocumentScroll.GetVisualDescendants().OfType<Thumb>().Single();
+var thumbPoint = Center(thumb);
+window.MouseDown(thumbPoint, MouseButton.Left);
+window.MouseMove(thumbPoint + new Vector(0, 50), RawInputModifiers.LeftMouseButton);
+window.MouseUp(thumbPoint + new Vector(0, 50), MouseButton.Left);
+Eq(workspace.GetCaretRect().Y < top, true, "dragging the scrollbar moves the document");
+Wheel(100);
+Eq(window.DocumentScroll.Value, 0d, "scrollbar tracks wheel and clamps at the top");
 // One wheel step is 48 logical pixels. Trackpads may send fractions.
 Wheel(-1);
+Eq(window.DocumentScroll.Value, 48d, "wheel updates scrollbar thumb");
 Eq(workspace.GetCaretRect().Y, top - 48, "wheel down scrolls once by the supplied distance");
 Wheel(1);
 Eq(workspace.GetCaretRect().Y, top, "wheel up returns to top");
@@ -261,8 +344,8 @@ IEnumerable<(string Markdown, TextSelection Selection, Rect Caret, (int, int)? C
     Open("**한글** 문단\n\n&nbsp;\n\n" + new string('나', 100));
     void Click(Point point)
     {
-        window.MouseDown(point, MouseButton.Left);
-        window.MouseUp(point, MouseButton.Left);
+        window.MouseDown(InEditor(point), MouseButton.Left);
+        window.MouseUp(InEditor(point), MouseButton.Left);
     }
     // Move the previous click away so fast replays never become a double-click.
     Click(workspace.GetTextBounds(workspace.Editor.Doc.Start(1)).Center);
@@ -284,18 +367,20 @@ IEnumerable<(string Markdown, TextSelection Selection, Rect Caret, (int, int)? C
 }
 
 Composition.Run(window, workspace, ime, Open, Key, ctrl);
-workspace.Dialogs = new DocumentDialogs();
+window.Model.Dialogs = new DocumentDialogs(window);
 var original = workspace.Editor.Doc;
 window.MouseDown(newButton, MouseButton.Left);
 Eq(lifetime.Windows.Count, 1, "wait for mouse-up before showing the discard prompt");
 window.MouseUp(newButton, MouseButton.Left);
 Eq(pointer?.Captured == null, true, "the editor released the pointer for the dialog");
 var dialog = lifetime.Windows.Single(w => w != window);
+Eq(dialog is DiscardDialog, true, "AXAML discard dialog");
+Eq(((DiscardDialog)dialog).CancelButton.IsFocused, true, "safe default focus");
 dialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
 Dispatcher.UIThread.RunJobs();
 Eq(dialog.IsVisible, false, "Escape cancels the discard dialog");
 Eq(workspace.Editor.Doc, original, "cancel leaves unsaved changes intact");
-workspace.Dialogs = files;
+window.Model.Dialogs = files;
 window.Close();
 Dispatcher.UIThread.RunJobs();
 Eq(window.IsVisible, false, "close after discarding changes");
