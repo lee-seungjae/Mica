@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
-using SkiaSharp;
+using AwAUI.Imaging;
+using static System.Buffers.Binary.BinaryPrimitives;
 
 namespace Mica;
 
@@ -8,6 +9,7 @@ internal static class ImageStore
 {
     internal static readonly string[] Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp"];
     private const int MaxBytes = 64 * 1024 * 1024;
+    internal const long MaxPixels = 50_000_000;
 
     internal static bool Supported(string name) =>
         Patterns.Contains("*" + Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
@@ -57,30 +59,63 @@ internal static class ImageStore
         return data.ToArray();
     }
 
-    private static void CheckSize(int width, int height)
+    internal static void CheckSize(int width, int height)
     {
-        if ((long)width * height > 50_000_000)
+        if (width <= 0 || height <= 0) throw new InvalidDataException("이미지 크기가 잘못되었습니다.");
+        if ((long)width * height > MaxPixels)
             throw new InvalidDataException("이미지가 5천만 픽셀을 넘습니다.");
     }
 
+    // 원격 캐시에는 헤더가 허용 범위인 파일만 넣는다. 픽셀은 표시할 때 한 번만 푼다.
     internal static void Validate(byte[] bytes)
     {
-        // 압축된 파일이 작아도 디코딩한 크기는 클 수 있으므로 먼저 헤더를 확인한다.
-        using var codec = SKCodec.Create(new MemoryStream(bytes, false));
-        if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or
-            SKEncodedImageFormat.Gif or SKEncodedImageFormat.Webp or SKEncodedImageFormat.Bmp))
-            throw new InvalidDataException("지원하지 않거나 손상된 이미지입니다.");
-        CheckSize(codec.Info.Width, codec.Info.Height);
+        ReadOnlySpan<byte> data = bytes;
+        try
+        {
+            switch (ImageDecoder.DetectFormat(data))
+            {
+                case ImageFormat.Png:
+                    PngImage.Inspect(data);
+                    break;
+                case ImageFormat.Jpeg:
+                    var jpeg = JpegCodec.ReadInfo(bytes);
+                    CheckSize(jpeg.Width, jpeg.Height);
+                    break;
+                case ImageFormat.WebP:
+                    var webp = WebPCodec.ReadInfo(bytes);
+                    CheckSize(webp.Width, webp.Height);
+                    break;
+                case ImageFormat.Gif when data.Length >= 13:
+                    CheckSize(ReadUInt16LittleEndian(data[6..]), ReadUInt16LittleEndian(data[8..]));
+                    break;
+                case ImageFormat.Bmp when data.Length >= 26:
+                    if (ReadUInt32LittleEndian(data[14..]) == 12)
+                        CheckSize(ReadUInt16LittleEndian(data[18..]), ReadUInt16LittleEndian(data[20..]));
+                    else
+                        CheckSize(ReadInt32LittleEndian(data[18..]), Math.Abs(ReadInt32LittleEndian(data[22..])));
+                    break;
+                default:
+                    throw new InvalidDataException("지원하지 않거나 손상된 이미지입니다.");
+            }
+        }
+        catch (Exception ex) when (ex is NotSupportedException or OverflowException)
+        {
+            throw new InvalidDataException("이미지 헤더가 잘못되었습니다.", ex);
+        }
     }
 
     internal static Bitmap Decode(byte[] bytes)
     {
-        Validate(bytes);
-        using var codec = SKCodec.Create(new MemoryStream(bytes, false));
-        int width = codec.Info.Width, height = codec.Info.Height;
-        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-        using var pixels = SKBitmap.Decode(codec, info) ?? throw new InvalidDataException("이미지 디코딩 실패");
-        return Bitmap.FromRgbaUnpremultiplied(pixels.GetPixelSpan(), new(width, height), PixelFormat.Rgba8888);
+        var format = ImageDecoder.DetectFormat(bytes);
+        if (format is not (ImageFormat.Png or ImageFormat.Jpeg or ImageFormat.Gif or ImageFormat.WebP or ImageFormat.Bmp))
+            throw new InvalidDataException("지원하지 않거나 손상된 이미지입니다.");
+        // 디코더가 버퍼를 할당하기 전에 파일에 기록된 픽셀 수를 제한한다.
+        try
+        {
+            if (format == ImageFormat.Png) return PngImage.Decode(bytes);
+            return ImageDecoder.Decode(bytes, MaxPixels);
+        }
+        catch (NotSupportedException ex) { throw new InvalidDataException("지원하지 않는 이미지 형식 또는 크기입니다.", ex); }
     }
 
     private static DocumentImage Pending(string name, byte[] bytes) =>
@@ -101,7 +136,7 @@ internal static class ImageStore
     internal static DocumentImage Screenshot(Bitmap bitmap)
     {
         CheckSize(bitmap.Width, bitmap.Height);
-        var png = AwAUI.Imaging.PngCodec.Encode(bitmap);
+        var png = PngCodec.Encode(bitmap);
         if (png.Length > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
         return Pending($"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png", png) with { Alt = "스크린샷" };
     }
@@ -171,45 +206,56 @@ internal static class ImageStore
         return paths.Count == 0 ? doc : new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
     }
 
+    private static bool SamePixels(Bitmap a, Bitmap b)
+    {
+        if (a.Size != b.Size || a.Format != b.Format) return false;
+        for (int y = 0; y < a.Height; y++)
+            if (!a.GetRow(y).SequenceEqual(b.GetRow(y))) return false;
+        return true;
+    }
+
     private static string? FindExisting(string folder, string name, ImmutableArray<byte> data)
     {
         var bytes = ImmutableCollectionsMarshal.AsArray(data)!;
-        bool png = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
-        using var original = png ? SKCodec.Create(new MemoryStream(bytes, false)) : null;
-        using var pixels = original == null ? null : new LazyBitmap(original);
-        foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
+        var size = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? PngImage.ComparableSize(bytes) : null;
+        Span<byte> prefix = stackalloc byte[24];
+        Bitmap? original = null;
+        try
         {
-            if (!Supported(file.Name) || file.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
-                file.Length > MaxBytes) continue;
-            try
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
             {
-                if (file.Length == bytes.Length && bytes.AsSpan().SequenceEqual(File.ReadAllBytes(file.FullName)))
-                    return file.Name;
-                // 클립보드에서 다시 인코딩한 PNG에는 sRGB 정보가 추가될 수 있다.
-                // 정지 이미지의 크기와 방향을 먼저 확인하고, 실제 픽셀까지 같은 경우만 재사용한다.
-                if (original == null || !file.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase)) continue;
-                using var candidate = SKCodec.Create(file.FullName);
-                if (candidate?.EncodedFormat != SKEncodedImageFormat.Png || original.EncodedFormat != SKEncodedImageFormat.Png ||
-                    candidate.Info.Size != original.Info.Size || candidate.EncodedOrigin != original.EncodedOrigin ||
-                    candidate.FrameCount > 1 || original.FrameCount > 1 ||
-                    candidate.Info.ColorSpace is { IsSrgb: false } || original.Info.ColorSpace is { IsSrgb: false }) continue;
-                using var bitmap = SKBitmap.Decode(candidate);
-                if (bitmap != null && pixels!.Value is { } source && bitmap.ColorType == source.ColorType &&
-                    bitmap.GetPixelSpan().SequenceEqual(source.GetPixelSpan())) return file.Name;
+                if (!Supported(file.Name) || file.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    file.Length > MaxBytes) continue;
+                bool png = size.HasValue && file.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase);
+                if (!png && file.Length != bytes.Length) continue;
+                try
+                {
+                    using var stream = file.OpenRead();
+                    if (stream.Length > MaxBytes) continue;
+                    // 크기가 다른 PNG는 IHDR까지만 읽고 건너뛴다.
+                    if (png)
+                    {
+                        stream.ReadExactly(prefix);
+                        if (!prefix[..8].SequenceEqual(bytes.AsSpan(0, 8)) ||
+                            !prefix[16..24].SequenceEqual(bytes.AsSpan(16, 8))) continue;
+                        stream.Position = 0;
+                    }
+                    var candidate = new byte[stream.Length];
+                    stream.ReadExactly(candidate);
+                    if (bytes.AsSpan().SequenceEqual(candidate)) return file.Name;
+                    if (!png || PngImage.ComparableSize(candidate) != size) continue;
+                    original ??= Decode(bytes);
+                    using var bitmap = Decode(candidate);
+                    if (SamePixels(original, bitmap)) return file.Name;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    // 읽을 수 없거나 손상된 파일은 재사용하지 않는다.
+                }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // 다른 문서가 쓰는 중이거나 읽을 수 없는 파일은 재사용하지 않는다.
-            }
+            return null;
         }
-        return null;
-    }
-
-    private sealed class LazyBitmap(SKCodec codec) : IDisposable
-    {
-        private SKBitmap? bitmap;
-        public SKBitmap? Value => bitmap ??= SKBitmap.Decode(codec);
-        public void Dispose() => bitmap?.Dispose();
+        finally { original?.Dispose(); }
     }
 
     private static async Task<string> Store(string directory, string folderName, string name, ImmutableArray<byte> data)

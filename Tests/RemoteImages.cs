@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using Mica;
-using SkiaSharp;
 using static Checks;
 
 static class RemoteImages
@@ -72,9 +71,17 @@ static class RemoteImages
         Eq(RemoteImageHttp.PublicAddress(IPAddress.Parse("8.8.8.8")), true, "공인 IPv4");
         Eq(RemoteImageHttp.PublicAddress(IPAddress.Parse("2606:4700:4700::1111")), true, "공인 IPv6");
         var data = (await source.Read(url, default)).Bytes;
-        using var bitmap = SKBitmap.Decode(data);
+        using var bitmap = PngCodec.Decode(data);
         Eq(bitmap.Width, 101, "확장자가 없는 SVG 배지의 실제 너비");
-        Eq(bitmap.GetPixel(45, 5), new SKColor(0x12, 0x76, 0x69), "배지 배경색");
+        Eq(bitmap.GetPixel(45, 5), Color.FromRgb(0x12, 0x76, 0x69), "배지 배경색");
+        foreach (int left in new[] { 0, 41 })
+        {
+            int letters = 0;
+            for (int y = 3; y < 18; y++)
+                for (int x = left; x < (left == 0 ? 41 : 101); x++)
+                    if (bitmap.GetPixel(x, y).R > 0.8f) letters++;
+            Eq(letters > 10, true, left == 0 ? "배지 왼쪽 build 글자" : "배지 오른쪽 passing 글자");
+        }
         await Read("/badge?color=green#title");
         Eq(server.Count, 1, "같은 이미지의 프래그먼트는 전송하지 않음");
         await Read("/badge?color=blue");

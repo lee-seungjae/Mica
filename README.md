@@ -229,7 +229,7 @@ flowchart TD
 
 - `Core`에서 각 블록은 보이는 텍스트, 서식, 원문과 줄 끝 문자를 보관합니다. 선택 영역과 IME 위치는 화면의 텍스트에 대한 UTF-16 오프셋입니다. 단축키와 마크다운 변환은 이 모델을 사용합니다.
 - [메인 창](Desktop/MainWindow.cs)과 [도구 모음](Desktop/Toolbar.cs), [저장 확인 창](Desktop/FileDialogs.cs)은 AwAUI 컴포넌트로 구성합니다. [헤드리스 검사](Tests/Headless.cs)에서도 같은 컴포넌트를 사용합니다.
-- 본문은 [EditorSurface](Desktop/EditorSurface.cs)가 직접 그립니다. 클릭과 드래그, 캐럿, 한글 조합 위치에는 본문을 그릴 때 계산한 `AwAUI.Text.TextLayout`을 사용합니다. SkiaSharp와 Svg.Skia는 이미지 디코딩과 SVG 처리에 사용합니다.
+- 본문은 [EditorSurface](Desktop/EditorSurface.cs)가 직접 그립니다. 클릭과 드래그, 캐럿, 한글 조합 위치에는 본문을 그릴 때 계산한 `AwAUI.Text.TextLayout`을 사용합니다. 이미지 디코딩과 정적 SVG 배지 렌더링에는 `AwAUI.Imaging`과 `AwAUI.Svg`를 사용합니다.
 - UTF-8 파일을 읽고 씁니다. 수정하지 않은 줄은 공백, 구분 기호, 줄바꿈을 유지합니다. UTF-8 BOM이 있으면 보존합니다. 수정한 줄은 내용을 다시 마크다운으로 만듭니다. 여러 줄의 코드 블록은 하나의 단위입니다.
 - 일반 문단에서 단순 개행은 같은 문단으로 이어 읽고 연속된 빈 줄은 한 번의 문단 구분으로 표시합니다. 원래 파일의 빈 줄 수는 보존합니다.
 - 서식 경계에서 공백에 적용한 굵게와 기울임은 저장할 때 생략할 수 있습니다. 공백에 걸친 취소선, 인라인 코드와 링크 범위는 유지합니다. 마크다운 기호가 그대로 보일 수 있는 구간에는 `<strong>`, `<em>`, `<del>`을 사용합니다.
@@ -250,4 +250,4 @@ flowchart TD
 
 경로를 제공하지 않는 저장소는 공급자의 스트림으로 저장하므로 파일 교체와 외부 변경 감지를 지원하지 않습니다.
 
-AwAUI 0.3.23의 [MIT 라이선스](AwAUI-LICENSE.txt)를 참고하세요.
+인터레이스 PNG, 1·2·4비트 PNG, 투명색을 지정한 회색조·RGB PNG는 PngSharp 0.6.1로 읽습니다. [AwAUI 라이선스](AwAUI-LICENSE.txt)와 [PngSharp 라이선스](PngSharp-LICENSE.txt)를 참고하세요.

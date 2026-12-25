@@ -1,7 +1,8 @@
 using System.Xml;
 using System.Xml.Linq;
-using SkiaSharp;
-using Svg.Skia;
+using AwAUI.Imaging;
+using AwAUI.Render;
+using AwAUI.Svg;
 
 namespace Mica;
 
@@ -67,12 +68,27 @@ internal static class StaticSvg
         return safe.ToArray();
     }
 
-    internal static byte[] Render(byte[] sanitized, int? pixelWidth = null)
+    // 외부 이미지는 창의 UI 스레드 밖에서도 그리므로 시스템 글꼴을 쓰는 엔진을 공유한다.
+    private static readonly SvgParseOptions Options = new()
     {
-        using var safe = new MemoryStream(sanitized, false);
-        using var svg = new SKSvg();
-        var picture = svg.Load(safe) ?? throw new InvalidDataException();
-        var bounds = picture.CullRect;
+        TextRenderer = new TextEngineSvgTextRenderer(new DefaultTextEngine(SystemFonts.CreateCollection()))
+    };
+
+    internal static byte[] Render(byte[] sanitized) => Draw(sanitized, null, PngCodec.Encode);
+
+    internal static Bitmap Resize(byte[] sanitized, int pixelWidth) => Draw(sanitized, pixelWidth, bitmap =>
+    {
+        var copy = new Bitmap(bitmap.Size, bitmap.Format);
+        bitmap.CopyTo(copy);
+        return copy;
+    });
+
+    private static T Draw<T>(byte[] sanitized, int? pixelWidth, Func<Bitmap, T> read)
+    {
+        SvgDocument svg;
+        try { svg = SvgDocument.Parse(sanitized, Options); }
+        catch (SvgParseException ex) { throw new InvalidDataException("손상된 SVG입니다.", ex); }
+        var bounds = svg.IntrinsicSize;
         if (!(bounds.Width > 0 && bounds.Height > 0 && bounds.Width <= 4096 && bounds.Height <= 4096 &&
             bounds.Width * bounds.Height <= 4_000_000)) throw new InvalidDataException();
         // 화면 배율이 높아져도 초기 로딩과 같은 픽셀 한도를 지킨다.
@@ -86,13 +102,11 @@ internal static class StaticSvg
         int height = pixelWidth.HasValue
             ? (int)Math.Clamp(Math.Round(width * ratio), 1, Math.Min(4096, 4_000_000 / width))
             : (int)Math.Ceiling(bounds.Height);
-        using var bitmap = new SKBitmap(width, height);
-        using var canvas = new SKCanvas(bitmap);
-        canvas.Clear(SKColors.Transparent);
-        canvas.Scale(width / bounds.Width, height / bounds.Height);
-        canvas.Translate(-bounds.Left, -bounds.Top);
-        canvas.DrawPicture(picture);
-        using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-        return png.ToArray();
+        if ((long)width * height > 4_000_000) throw new InvalidDataException();
+        using var backend = new SoftwareRenderBackend();
+        using var target = (BitmapRenderTarget)backend.CreateOffscreenTarget(new PixelSize(width, height), 1);
+        var content = svg.ToDisplayList(new Rect(0, 0, width, height));
+        target.Render(content, new RenderOptions(Color.Transparent));
+        return read(target.Bitmap);
     }
 }

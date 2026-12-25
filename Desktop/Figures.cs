@@ -166,7 +166,7 @@ public sealed partial class EditorSurface
         try
         {
             await Task.Yield();
-            var bitmap = await Task.Run(() => ImageStore.Decode(StaticSvg.Render(svg, width)), pending.Token);
+            var bitmap = await Task.Run(() => StaticSvg.Resize(svg, width), pending.Token);
             if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
             slot.Image?.Dispose();
             slot.Image = bitmap;

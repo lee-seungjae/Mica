@@ -369,6 +369,11 @@ static class Images
             Eq(model.Editor.Current.Content.OnlyImage?.Data.Length, bytes.Length, "교체한 파일 적용");
             model.Editor.Undo();
             Eq(model.Editor.Doc, previous, "한 번에 교체와 설명 편집 실행 취소");
+            // 기존 파일에만 sRGB 청크를 넣어 바이트가 다른 같은 그림의 재사용을 검증한다.
+            var largeFile = Directory.GetFiles(assets).Single(path => Path.GetFileName(path) != "제주 바다.png");
+            var originalPng = File.ReadAllBytes(largeFile);
+            var srgb = Convert.FromBase64String("AAAAAXNSR0IArs4c6Q==");
+            File.WriteAllBytes(largeFile, [.. originalPng[..33], .. srgb, .. originalPng[33..]]);
             using var screenshot = ImageStore.Decode(File.ReadAllBytes(imagePath));
             window.Clipboard!.ClearAsync().GetAwaiter().GetResult();
             window.Clipboard!.SetImageAsync(screenshot).GetAwaiter().GetResult();

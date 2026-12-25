@@ -5,12 +5,11 @@
   <ItemGroup>
     <ProjectReference Include="../Core/Mica.Core.csproj" />
     <PackageReference Include="AwAUI.Desktop.App" Version="[0.3.23]" />
-    <PackageReference Include="SkiaSharp" Version="[3.119.4]" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
-    <PackageReference Include="Svg.Skia" Version="[4.9.1]" />
+    <PackageReference Include="PngSharp" Version="[0.6.1]" />
     <InternalsVisibleTo Include="Mica.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="../AwAUI-LICENSE.txt;../PngSharp-LICENSE.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Mermaid/Web/*.js;Mermaid/Web/*.html;Mermaid/Web/*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">

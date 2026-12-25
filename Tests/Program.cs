@@ -11,6 +11,7 @@ if (args is ["--roundtrip", .. var options])
 Diagrams.Model();
 FileSafety.Model();
 Images.Model();
+ImageCodecs.Run();
 ImageResizing.Model();
 RemoteImages.Model();
 Tables.Model();

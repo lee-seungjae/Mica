@@ -89,7 +89,7 @@ internal static class RemoteImageHttp
                 svg = StaticSvg.Sanitize(bytes);
                 bytes = StaticSvg.Render(svg);
             }
-            ImageStore.Validate(bytes);
+            else ImageStore.Validate(bytes);
             return (new RemoteImageData(bytes, svg), lifetime);
         }
         throw new IOException("외부 이미지 주소나 리디렉션을 확인해 주세요.");

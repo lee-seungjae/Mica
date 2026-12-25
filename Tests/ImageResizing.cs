@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using Mica;
-using SkiaSharp;
 using static Checks;
 
 static class ImageResizing
@@ -254,11 +253,10 @@ static class ImageResizing
             bool Sharp()
             {
                 using var frame = window.Capture()!;
-                using var bitmap = SKBitmap.Decode(PngCodec.Encode(frame));
                 var center = Position(Box().Center);
                 double scale = window.Native.RenderScale;
                 double x = center.X - (scale == 2 ? Box().Width / 4 : 0);
-                return bitmap.GetPixel((int)(x * scale), (int)(center.Y * scale)).Red < 40;
+                return frame.GetPixel((int)(x * scale), (int)(center.Y * scale)).R < 40 / 255f;
             }
             Pump(Sharp);
             window.SetScale(2);
