@@ -26,6 +26,8 @@ internal static class Diagrams
         e.Redo();
         Eq(e.Current.IsMermaid, true, "redo diagram");
         Eq(Markdown.DiagramSource(Fenced + "\r\n"), Source, "unwrap exact pasted diagram");
+        string indented = "```mermaid\n예시\n    ```";
+        Eq(Markdown.DiagramSource(indented), indented, "들여쓴 예시를 닫는 펜스로 보고 도표 원문을 자르지 않음");
         foreach (var text in new[] { "before\n" + Fenced, Fenced + "\nafter", Fenced + "\n" + Fenced,
             "```mermaid\nopen", "```js\nabc\n```", " A\r\n B " })
             Eq(Markdown.DiagramSource(text), text, "preserve other clipboard text");

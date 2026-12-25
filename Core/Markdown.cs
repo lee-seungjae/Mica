@@ -40,6 +40,18 @@ public static partial class Markdown
         return column;
     }
 
+    // 닫는 펜스도 세 칸까지만 들여쓸 수 있다. 탭 폭은 목록·인용 기호를 포함한 원래 열에서 센다.
+    private static bool ClosesFence(ReadOnlySpan<char> line, string marker, ReadOnlySpan<char> margin = default)
+    {
+        var content = line.TrimStart(" \t");
+        if (content.Length < marker.Length || content[0] != marker[0]) return false;
+        var indent = line[..(line.Length - content.Length)];
+        int column = Columns(margin);
+        if (Columns(indent, column) - column > 3) return false;
+        content = content.TrimEnd(" \t");
+        return content.Length >= marker.Length && !content.ContainsAnyExcept(marker[0]);
+    }
+
     // 자식 목록의 기준은 부모의 본문 시작 열이다. 체크박스는 본문에 속한다.
     private static int ContentColumn(Match marker, int indent)
     {
@@ -59,8 +71,7 @@ public static partial class Markdown
         if (!open.Success || !open.Groups[2].Value.Trim().Equals("mermaid", StringComparison.OrdinalIgnoreCase))
             return text;
         string marker = open.Groups[1].Value;
-        var close = input[(input.LastIndexOf('\n') + 1)..].Trim();
-        if (close.Length < marker.Length || !close.All(c => c == marker[0])) return text;
+        if (!ClosesFence(input.AsSpan(input.LastIndexOf('\n') + 1), marker)) return text;
         var doc = Read(input);
         return doc.Blocks is [{ IsMermaid: true } block] && block.Source == input ? block.Text : text;
     }
@@ -73,6 +84,7 @@ public static partial class Markdown
         public string Eol { get; } = match.Groups[2].Value;
         public string Margin => Raw[..(Raw.Length - Text.Length)];
         public bool Blank => Text.AsSpan().Trim(" \t").IsEmpty;
+        public bool Closes(string marker) => ClosesFence(Text, marker, Raw.AsSpan(0, Raw.Length - Text.Length));
     }
 
     public static Document Read(string source)
@@ -148,8 +160,7 @@ public static partial class Markdown
                             string quoteText = Raw(i);
                             if (openFence != null)
                             {
-                                string close = quoteText.Trim();
-                                if (close.Length >= openFence.Length && close.All(c => c == openFence[0])) openFence = null;
+                                if (lines[i].Closes(openFence)) openFence = null;
                                 lazy = false;
                             }
                             else
@@ -210,11 +221,7 @@ public static partial class Markdown
                 {
                     string marker = fence.Groups[1].Value;
                     int stop = i + 1;
-                    for (; stop < end; stop++)
-                    {
-                        var close = Raw(stop).Trim();
-                        if (close.Length >= marker.Length && close.All(c => c == marker[0])) break;
-                    }
+                    while (stop < end && !lines[stop].Closes(marker)) stop++;
                     var body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1).Select(Raw));
                     block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
                         { UnclosedFence = stop == end ? marker : null };

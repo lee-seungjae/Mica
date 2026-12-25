@@ -95,6 +95,22 @@ static class Containers
         var code = Markdown.Read("> ```cs\n> 코드\n밖");
         Eq(code.Blocks[0].Text, "코드", "인용 경계에서 열린 펜스 종료");
         Eq(code.Blocks[^1].Path.IsEmpty, true, "열린 펜스 뒤의 인용 밖 문단");
+        foreach (string marker in new[] { "```", "~~~~" })
+        {
+            foreach (string sample in new[] { "    " + marker, "\t" + marker, marker + "\u00a0", "\u3000" + marker })
+            {
+                string raw = $"{marker}cs\n앞\n{sample}\n뒤\n   {marker}\t \n\n## 제목";
+                var fenced = Markdown.Read(raw);
+                Eq(fenced.Blocks[0].Text, $"앞\n{sample}\n뒤", "네 칸 들여쓰기와 특수 공백이 있는 줄은 코드 본문");
+                Eq(fenced.Blocks[1].Kind, Kind.H2, "세 칸 들여쓰고 탭으로 끝나는 펜스 뒤의 제목");
+                Eq(Markdown.Write(fenced), raw, "코드 본문과 닫는 펜스 원문 보존");
+            }
+            var quoted = Markdown.Read($"> {marker}cs\n> 앞\n>     {marker}\n> 뒤\n밖");
+            Eq(quoted.Blocks[0].Text, $"앞\n    {marker}\n뒤", "인용 안의 들여쓴 펜스 예시");
+            Eq(quoted.Blocks[1].Path.IsEmpty, true, "코드 다음 문단은 인용 밖에서 시작");
+            var listed = Markdown.Read($"- {marker}cs\n  예시\n  \t{marker}\n\n## 제목");
+            Eq(listed.Blocks[0].Text, "예시", "목록의 두 칸 뒤 탭은 두 칸 너비로 계산");
+        }
         Eq(Markdown.Read("- 문단\n계속").Text, "문단 계속", "목록 문단의 들여쓰기 생략");
 
         var padded = new Editor(Markdown.Read("> 5.   항목\n>\n>      | 이름 |\n>      | --- |\n>      | 값 |"));
