@@ -71,8 +71,82 @@ static class Tables
         }
     }
 
+    private static void ReplaceRuleAndTable()
+    {
+        const string source = "body\n\n---\n\n| a |\n|---|\n| 1 |";
+        var doc = Markdown.Read(source);
+        int rule = doc.Start(1);
+        foreach (bool whole in new[] { true, false })
+        foreach (string input in new[] { "입력", "붙여넣기", "굵게", "한글" })
+        {
+            var e = new Editor(doc);
+            e.Select(rule, whole ? doc.Text.Length : doc.Start(2) + 1);
+            var selection = (e.Anchor, e.Caret);
+            switch (input)
+            {
+                case "입력": e.Insert("한"); break;
+                case "붙여넣기": e.Paste("한"); break;
+                case "굵게": e.Paste("**한**"); break;
+                case "한글":
+                    e.Compose("ㅎ", 1, 1);
+                    e.Compose("한", 1, 1);
+                    e.FinishComposition();
+                    break;
+            }
+            string expected = "body\n\n" + (input == "굵게" ? "**한**" : "한") +
+                (whole ? "" : "\n\n| a |\n|---|\n| 1 |");
+            Eq(Markdown.Write(e.Doc), expected, $"구분선 교체 후 {input} 보존, 표 전체 선택 {whole}");
+            Eq(e.Doc.Blocks[1].Kind, Kind.Body, "구분선 자리에 본문 생성");
+            RoundTrip(e.Doc);
+            e.Undo();
+            Eq((e.Doc, e.Anchor, e.Caret), (doc, selection.Anchor, selection.Caret), "실행 취소 한 번으로 선택까지 복원");
+            e.Redo();
+            Eq(Markdown.Write(e.Doc), expected, "다시 실행해도 입력과 표 경계 유지");
+        }
+    }
+
+    private static void SelectionBoundaries()
+    {
+        const string grid = "| 이름 | 값 |\n| --- | --- |\n| 한글 |  |";
+        var doc = Markdown.Read("앞쪽\n\n" + grid + "\n\n사이\n\n" + grid + "\n\n뒤쪽");
+        var e = new Editor(doc);
+        int left = doc.Start(1), right = doc.Start(5) - 1, next = doc.Start(6);
+        int inside = doc.Start(3) + 1, other = doc.Start(7);
+        e.Select(1, inside);
+        Eq(e.SelectedText, "쪽", "위에서 표 안으로 드래그하면 표 제외");
+        e.Select(doc.Start(5) + 1, inside);
+        Eq(e.SelectedText, "사", "아래에서 표 안으로 드래그하면 표 제외");
+        e.Select(inside, 1);
+        Eq((e.Anchor, e.Caret), (right, 1), "위로 나가면 시작한 표의 빈 마지막 셀까지 포함");
+        e.Select(inside, other);
+        Eq((e.Anchor, e.Caret), (left, next - 1), "두 표 사이에서 시작한 표만 포함");
+        Eq(Markdown.Write(e.CopySelection()), grid + "\n\n사이", "표와 본문을 함께 복사");
+        e.Delete(false);
+        Eq(Markdown.Write(e.Doc), "앞쪽\n\n" + grid + "\n\n뒤쪽", "도착한 표는 삭제하지 않음");
+        e.Undo();
+        Eq((e.SelectionOrigin, e.Anchor, e.Caret), (inside, left, next - 1), "원래 시작 셀과 확장한 선택 복원");
+        e.Select(other, inside);
+        Eq((e.Anchor, e.Caret), (doc.Start(10) - 1, right + 1), "두 표 사이 역방향 선택");
+        e.Select(0, doc.Text.Length);
+        Eq(e.SelectedText, doc.PlainText, "여러 표를 가로지르는 전체 선택");
+
+        var end = new Editor(Markdown.Read("앞쪽\n\n" + grid));
+        end.Select(0, end.Doc.Text.Length);
+        Eq(Markdown.Write(end.CopySelection()), "앞쪽\n\n" + grid, "빈 셀로 끝나는 문서 전체 복사");
+        end.SetSourceMode(true);
+        int part = end.Doc.Text.IndexOf("한글", StringComparison.Ordinal) + 1;
+        end.Select(0, part);
+        Eq(end.Caret, part, "소스 모드에서는 임의의 범위 선택");
+        end.SetSourceMode(false);
+        Eq(end.SelectedText, "앞쪽", "본문으로 돌아오면 표 중간에서 끝나는 선택 제한");
+        end.SetSourceMode(true);
+        Eq(end.Caret, part, "다시 소스로 돌아오면 소스 선택 복원");
+    }
+
     public static void Model()
     {
+        SelectionBoundaries();
+        ReplaceRuleAndTable();
         InsertAfterChildTable();
         const string source = "# 표\r\n\r\nA  |   B\r\n :--| --: \r\n1|2\r\n|__굵게__ | [표시](https://example.org) |\r\n\r\n끝";
         var e = new Editor(Markdown.Read(source));
@@ -239,6 +313,89 @@ static class Tables
         Eq(Markdown.Write(copy.Doc), "전부", "본문에서 표를 가로지르는 선택 교체");
     }
 
+    private static void SelectionGestures(MainWindow window, Action<PhysicalKey, KeyModifiers> key)
+    {
+        var model = window.Model;
+        var surface = window.Surface;
+        var files = (TestDialogs)model.Dialogs;
+        const string grid = "| 이름 | 값 |\n| --- | --- |\n| 한글 |  |";
+        files.NextOpen = new MemoryFile("선택.md", "앞쪽\n\n" + grid + "\n\n뒤쪽");
+        model.LoadFixture();
+        var e = model.Editor;
+        int left = e.Doc.Start(1), right = e.Doc.Start(4), inside = e.Doc.Start(3) + 1;
+        Point At(int pos)
+        {
+            var box = surface.GetTextBounds(pos, 1);
+            return ToWindow(surface, new Point(box.Left + 1, box.Center.Y));
+        }
+        var before = At(1);
+        var after = At(right + 2);
+        var cell = At(inside);
+        var empty = ToWindow(surface, surface.GetBlockBounds(4).Center);
+        bool Highlighted()
+        {
+            using var frame = window.Capture();
+            double scale = window.Native.RenderScale;
+            return frame.GetPixel((int)(empty.X * scale), (int)(empty.Y * scale)) == Color.FromRgb(0xBC, 0xE6, 0xDA);
+        }
+
+        window.MouseDown(before);
+        window.MouseMove(empty);
+        Eq(e.SelectedText, "쪽", "마지막 빈 셀 안에서도 바깥에서 시작한 선택은 표 직전까지");
+        Eq(Highlighted(), false, "제외한 표의 빈 셀은 강조하지 않음");
+        window.MouseMove(after);
+        Eq(Highlighted(), true, "표를 지나가면 빈 셀까지 강조");
+        window.MouseMove(cell);
+        window.MouseUp(cell);
+        Eq(e.SelectedText, "쪽", "다시 표 안으로 들어오면 표 전체 제외");
+
+        window.MouseDown(cell);
+        window.MouseMove(before);
+        Eq((e.Anchor, e.Caret), (right, 1), "위로 벗어나면 표 전체 선택");
+        window.MouseMove(after);
+        Eq((e.Anchor, e.Caret), (left, right + 2), "아래로 방향을 바꾸면 반대쪽 끝까지 표 전체 선택");
+        window.MouseMove(At(left));
+        window.MouseUp(At(left));
+        Eq((e.Anchor, e.Caret), (inside, left), "표 내부로 돌아오면 처음 누른 셀의 글자 위치 복원");
+        Eq(Highlighted(), false, "셀 일부만 선택하면 전체 강조 해제");
+
+        foreach (var (from, to, add, remove) in new[]
+        {
+            (left - 1, right, PhysicalKey.ArrowRight, PhysicalKey.ArrowLeft),
+            (right + 1, left, PhysicalKey.ArrowLeft, PhysicalKey.ArrowRight),
+            (left - 1, right, PhysicalKey.ArrowDown, PhysicalKey.ArrowUp),
+            (right + 1, left, PhysicalKey.ArrowUp, PhysicalKey.ArrowDown)
+        })
+        {
+            e.Move(from);
+            key(add, KeyModifiers.Shift);
+            Eq((e.Anchor, e.Caret), (from, to), $"Shift+{add}로 표 전체 선택");
+            key(remove, KeyModifiers.Shift);
+            Eq((e.Anchor, e.Caret), (from, from), $"Shift+{remove}로 표 전체 제외");
+        }
+        key(PhysicalKey.ArrowLeft, KeyModifiers.None);
+        Eq(e.Caret, right, "일반 방향키는 빈 셀 안으로 이동");
+
+        files.NextOpen = new MemoryFile("구분선.md", "body\n\n---\n\n" + grid);
+        model.LoadFixture();
+        e = model.Editor;
+        var rule = ToWindow(surface, surface.GetBlockBounds(1).Center);
+        var last = surface.GetBlockBounds(5);
+        var past = ToWindow(surface, new Point(last.Left, last.Bottom + 4));
+        window.MouseDown(rule);
+        window.MouseMove(At(e.Doc.Start(2) + 1));
+        Eq(e.Caret, e.Doc.Start(1), "구분선에서 첫 셀에 걸쳐도 셀은 선택하지 않음");
+        window.MouseMove(past);
+        window.MouseUp(past);
+        Eq(e.End, e.Doc.Text.Length, "문서 끝의 표 아래로 드래그하면 마지막 셀까지 선택");
+        window.Ime.Compose("ㅎ", 1);
+        window.Ime.Compose("한", 1);
+        window.TextInput("한");
+        Eq(Markdown.Write(e.Doc), "body\n\n한", "구분선과 표를 한글로 교체한 뒤 저장");
+        e.Undo();
+        Eq((e.Start, e.End), (e.Doc.Start(1), e.Doc.Text.Length), "한글 교체 취소로 표 전체 선택 복원");
+    }
+
     public static void Window(DesktopApplicationLifetime lifetime)
     {
         var window = new MainWindow();
@@ -368,6 +525,7 @@ static class Tables
             Eq(e.Doc.Text, "교체", "표를 가로지르는 선택 입력");
             e.Undo();
             Eq(Markdown.Write(e.Doc), Markdown.Write(fragment), "선택 교체 실행 취소로 표 복원");
+            SelectionGestures(window, Key);
         }
         finally
         {

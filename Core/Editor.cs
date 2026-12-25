@@ -17,6 +17,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     private record State(Document Doc, int Anchor, int Caret, TypingMarks Pending = default, State? ImeReplacement = null)
     {
+        // 표 밖으로 나가 선택을 넓혔다가 돌아오면 처음 누른 셀 위치에서 다시 이어 간다.
+        public int? TableOrigin { get; init; }
+
         // 선택을 지운 직후의 임시 교체 정보는 실행 취소나 다시 실행으로 되살리지 않는다.
         public State WithoutImeReplacement() => ImeReplacement == null ? this : this with { ImeReplacement = null };
     }
@@ -69,6 +72,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     public Document Doc => Snapshot.Doc;
     public int Anchor => Snapshot.Anchor;
+    public int SelectionOrigin => Snapshot.TableOrigin ?? Anchor;
     public int Caret => Snapshot.Caret;
     public int Start => Math.Min(Anchor, Caret);
     public int End => Math.Max(Anchor, Caret);
@@ -115,18 +119,27 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         }
     }
 
-    public void Select(int anchor, int caret)
+    public void Select(int anchor, int caret, bool? includeTargetTable = null) =>
+        Snapshot = Selection(Doc, anchor, caret, includeTargetTable);
+
+    private static State Selection(Document doc, int anchor, int caret, bool? includeTargetTable = null)
     {
+        anchor = Math.Clamp(anchor, 0, doc.Text.Length);
+        caret = Math.Clamp(caret, 0, doc.Text.Length);
+        if (doc.IsSource) return new(doc, anchor, caret);
+        var (i, a) = doc.Locate(anchor);
+        var (j, b) = anchor == caret ? (i, a) : doc.Locate(caret);
+        var first = doc.Blocks[i];
+        var last = doc.Blocks[j];
+
         // 본문에서는 그림 안의 원문을 부분 선택하거나 보이지 않는 위치에 입력하지 않는다.
-        int Edge(int pos, bool right)
-        {
-            pos = Math.Clamp(pos, 0, Doc.Text.Length);
-            var (i, offset) = Doc.Locate(pos);
-            var b = Doc.Blocks[i];
-            if (!b.IsMermaid || offset == 0 || offset == b.Length) return pos;
-            return pos - offset + (right ? b.Length : 0);
-        }
-        Snapshot = new(Doc, Edge(anchor, anchor > caret), Edge(caret, caret > anchor));
+        static int Edge(Block block, int pos, int offset, bool right) =>
+            block.IsMermaid && offset > 0 && offset < block.Length
+                ? pos - offset + (right ? block.Length : 0) : pos;
+        (anchor, caret) = (Edge(first, anchor, a, anchor > caret), Edge(last, caret, b, caret > anchor));
+        if (i != j && (first.Cell != null || last.Cell != null))
+            return SelectAcrossTables(doc, anchor, caret, i, j, includeTargetTable);
+        return new(doc, anchor, caret);
     }
 
     public void ApplyMermaid(string source)
@@ -150,7 +163,16 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         }
         else Paste(new Document([diagram], Doc.NewLine));
     }
-    public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
+    public void Move(int target, bool extend = false)
+    {
+        if (!extend) Select(target, target);
+        else if (target != Caret)
+        {
+            // Shift+방향키로 표에 들어가면 한 번에 표를 더하거나 뺀다.
+            bool expanding = target > Math.Max(Caret, SelectionOrigin) || target < Math.Min(Caret, SelectionOrigin);
+            Select(SelectionOrigin, target, expanding);
+        }
+    }
 
     public DocumentImage? SelectedImage
     {

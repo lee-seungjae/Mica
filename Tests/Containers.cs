@@ -190,11 +190,16 @@ static class Containers
             Eq(rejected, true, $"손상된 복구본 거부 {fault}");
         }
 
-        // 표의 일부와 그 앞뒤 문단을 함께 선택하면 양쪽의 시작 표시가 달라진다.
+        // 앞 문단을 블록 단위로 제거하면 표가 바깥 경로의 시작을 이어받는다.
+        var remaining = doc.Change(0, 3, []);
+        Eq(Shape(remaining.Blocks[0]), "Q*/L*/I*/T*", "남은 첫 셀에 경계 이동");
+        RoundTrip(remaining);
         var cross = new Editor(doc);
         cross.Select(0, doc.Start(4) + 1);
+        Eq(cross.End, doc.Start(3) - 1, "인용 안 표의 직전 문단까지만 선택");
         cross.Delete(false);
-        Eq(Shape(cross.Doc.Blocks[0]), "Q*/L*/I*/T*", "선택 밖에 남은 첫 셀에 경계 이동");
+        Eq(cross.Doc.Blocks[1].Text, "장소", "본문을 지워도 표의 첫 셀 유지");
+        Eq(cross.Doc.Blocks[2].Text, "시각", "선택을 멈춘 셀의 내용도 유지");
         RoundTrip(cross.Doc);
         cross.Undo();
         cross.Select(doc.Start(5), doc.Start(7) + 2);
@@ -253,11 +258,15 @@ static class Containers
         RoundTrip(quote.Doc);
 
         var table = new Editor(Markdown.Read("- 앞\n- > - 둘\n\n  | 이름 |\n  | --- |\n  | 값 |\n\n- 뒤"));
-        table.Select(0, table.Doc.Start(3));
-        table.SetKind(Kind.Body);
-        Eq(table.Doc.Blocks.Select(Shape).SequenceEqual(["", "", "T*", "T", "L*/I*"]), true,
-            "선택이 표 중간에서 끝나도 표 전체를 함께 목록 밖으로 이동");
-        RoundTrip(table.Doc);
+        foreach (int end in new[] { table.Doc.Start(3), table.Doc.Start(4) - 1 })
+        {
+            table.Select(0, end);
+            table.SetKind(Kind.Body);
+            Eq(table.Doc.Blocks.Select(Shape).SequenceEqual(["", "", "T*", "T", "L*/I*"]), true,
+                "표를 제외하거나 통째로 선택해도 해제한 목록 밖으로 자식 표 이동");
+            RoundTrip(table.Doc);
+            table.Undo();
+        }
 
         var nested = new Editor(Markdown.Read("- 부모\n  - 하나\n  - > - 둘\n- 끝"));
         nested.Select(nested.Doc.Start(1), nested.Doc.Start(3));

@@ -27,6 +27,7 @@ public sealed partial class EditorSurface
     {
         public TextLayout Layout => Entry.Layout;
         public float CellHeight { get; init; }
+        public TableRange? Table { get; init; }
         public float CellImageLimit { get; init; }
         public Rect? TableClip { get; init; }
         public bool StripeRow { get; init; }
@@ -467,13 +468,14 @@ public sealed partial class EditorSurface
         return Editor.WordAt(row.Start + offset);
     }
 
-    private void MoveVisualCaret(int target, bool extend, bool trailing)
+    private void MoveVisualCaret(int target, bool extend, bool trailing, Point? pointer = null)
     {
         // 자동 줄바꿈 경계를 넘을 때 문서 위치는 그대로이고 화면의 캐럿만 이동할 수 있다.
         // 이때는 편집기에서 변경 알림이 오지 않으므로 화면에서 직접 위치를 갱신한다.
         bool sideOnly = upstream != trailing && target == Editor.Caret && (extend || !Editor.HasSelection);
         upstream = trailing;
-        Editor.Move(target, extend);
+        if (extend && pointer is { } point) SelectByPointer(Editor.SelectionOrigin, target, point);
+        else Editor.Move(target, extend);
         if (sideOnly) Refresh();
     }
 

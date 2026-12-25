@@ -260,7 +260,7 @@ public sealed partial class EditorSurface
         if (FigureAt(point) is int index)
         {
             var row = rows[index];
-            Editor.Select(e.Modifiers.HasFlag(KeyModifiers.Shift) ? Editor.Anchor : row.Start, row.Start + row.Block.Length);
+            Editor.Select(e.Modifiers.HasFlag(KeyModifiers.Shift) ? Editor.SelectionOrigin : row.Start, row.Start + row.Block.Length);
             e.PreventDefault();
             if (clickCount == 2) DiagramRequested?.Invoke();
             return;
@@ -275,8 +275,8 @@ public sealed partial class EditorSurface
             {
                 upstream = false;
                 bool extend = e.Modifiers.HasFlag(KeyModifiers.Shift);
-                int anchor = extend ? Editor.Anchor : at;
-                Editor.Select(anchor, anchor > at ? at : at + 1);
+                int anchor = extend ? Editor.SelectionOrigin : at;
+                SelectByPointer(anchor, anchor > at ? at : at + 1, point);
                 if (clickCount == 2 && !extend)
                 {
                     CancelPointer();
@@ -298,7 +298,7 @@ public sealed partial class EditorSurface
             else
             {
                 int pos = Hit(point, out bool trailing);
-                MoveVisualCaret(pos, e.Modifiers.HasFlag(KeyModifiers.Shift), trailing);
+                MoveVisualCaret(pos, e.Modifiers.HasFlag(KeyModifiers.Shift), trailing, point);
             }
         }
         Element!.SetPointerCapture(e.PointerId);
@@ -326,12 +326,12 @@ public sealed partial class EditorSurface
             {
                 // 방향이 바뀌어도 처음 누른 단어나 문단은 온전히 선택한다.
                 var range = HitRange(point, dragByParagraph);
-                if (range.Start < origin.Start) Editor.Select(origin.End, range.Start);
-                else Editor.Select(origin.Start, range.End);
+                if (range.Start < origin.Start) SelectByPointer(origin.End, range.Start, point);
+                else SelectByPointer(origin.Start, range.End, point);
                 return;
             }
             int pos = Hit(point, out bool trailing);
-            MoveVisualCaret(pos, true, trailing);
+            MoveVisualCaret(pos, true, trailing, point);
             return;
         }
         if (e.Modifiers == KeyModifiers.None && OnGrip(point))

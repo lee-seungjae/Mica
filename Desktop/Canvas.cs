@@ -6,7 +6,7 @@ public sealed partial class EditorSurface
 {
     private static Color C(string hex) => Color.Parse("#" + hex);
     private static readonly Color InkColor = C("202D31"), Accent = C("127669"),
-        Border = C("E1E7E5"), Paper = C("FFFFFF"), MatchColor = C("FFE6A1");
+        Border = C("E1E7E5"), Paper = C("FFFFFF"), MatchColor = C("FFE6A1"), SelectionColor = C("BCE6DA");
     private DrawingContext dc = null!;
     private void Fill(Rect rect, Color color) => dc.FillRect(rect, color);
     private void Circle(Point p, float radius, Color color) => dc.FillCircle(p, radius, color);
@@ -96,7 +96,7 @@ public sealed partial class EditorSurface
                 svgWidths.Clear();
                 DrawTableBars();
                 using var selectionClip = Clip(rows[Editor.Row].TableClip ?? viewport);
-                if (Editor.Current.Cell != null && IsFocused)
+                if (Editor.Current.Cell != null && IsFocused && !TableSelected(rows[Editor.Row]))
                     dc.StrokeRect(rows[Editor.Row].CellBox, Accent, new(1.5f));
                 DrawResizeHandle();
                 if (!Editor.SourceMode && Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
@@ -119,11 +119,12 @@ public sealed partial class EditorSurface
             return;
         }
         var b = r.Block;
+        bool selectedTable = TableSelected(r);
         float x = r.X, y = r.Y;
         switch (b.Kind)
         {
             case Kind.Cell:
-                DrawCell(r);
+                DrawCell(r, selectedTable);
                 break;
             case Kind.Code:
                 Round(new(x - CodePadding, r.OuterTop, r.Width + 2 * CodePadding, r.OuterBottom - r.OuterTop), 6, MutedFill);
@@ -143,13 +144,13 @@ public sealed partial class EditorSurface
             for (int i = results.FirstAtOrAfter(r.Start); i < matches.Length && matches[i].Start < r.Start + b.Length; i++)
                 foreach (var box in r.Boxes(matches[i].Start, matches[i].End)) Fill(box, MatchColor);
         }
-        if (Editor.HasSelection)
+        if (Editor.HasSelection && !selectedTable)
         {
-            foreach (var box in r.Boxes(Editor.Start, Editor.End)) Fill(box, C("BCE6DA"));
+            foreach (var box in r.Boxes(Editor.Start, Editor.End)) Fill(box, SelectionColor);
             if (Editor.Start <= r.Start + b.Length && Editor.End > r.Start + b.Length)
             {
                 var last = r.Caret(r.Start + b.Length);
-                Fill(new(last.X, last.Y, 6, last.Height), C("BCE6DA"));
+                Fill(new(last.X, last.Y, 6, last.Height), SelectionColor);
             }
         }
         r.Layout.Paint(dc, new Point(x, y));

@@ -45,7 +45,7 @@ public sealed partial class Editor
         if (source == state.Doc.IsSource) return state;
         var view = ViewOf(state.Doc);
         int Map(int pos) => view.Map(pos, source, state.Anchor != state.Caret && pos == Math.Max(state.Anchor, state.Caret));
-        return new(source ? view.Source : view.Body, Map(state.Anchor), Map(state.Caret));
+        return Selection(source ? view.Source : view.Body, Map(state.Anchor), Map(state.Caret));
     }
 
     // 화면의 UTF-16 위치는 개행 한 칸으로 통일하되 각 줄에 실제 줄 끝을 보관한다.

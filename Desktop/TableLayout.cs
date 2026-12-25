@@ -86,6 +86,7 @@ public sealed partial class EditorSurface
                     height = Math.Max(height, entry.Layout.Height);
                 rows.Add(new(block, entry, pos, left + CellPadding, y, w, null)
                 {
+                    Table = table,
                     StripeRow = r > 0 && r % 2 == 0,
                     TableClip = clip,
                     CellImageLimit = Math.Max(w, space - minTotal + minimum[c])
@@ -102,10 +103,27 @@ public sealed partial class EditorSurface
         FinishPan(pan, ref y);
     }
 
-    private void DrawCell(Row row)
+    private void SelectByPointer(int anchor, int caret, Point point)
+    {
+        // 마지막 셀 안의 여백과 표를 완전히 지나친 위치가 같은 글자 위치로 잡힐 수 있다.
+        var row = rows[Editor.Doc.Locate(caret).Index];
+        bool passed = row.Table is { } table && (anchor < caret
+            ? point.Y >= rows[table.End - 1].CellBox.Bottom
+            : point.Y < rows[table.Start].CellBox.Top);
+        Editor.Select(anchor, caret, passed);
+    }
+
+    private bool TableSelected(Row row)
+    {
+        if (row.Table is not { } table || !Editor.HasSelection) return false;
+        var last = rows[table.End - 1];
+        return Editor.Start <= rows[table.Start].Start && Editor.End >= last.Start + last.Block.Length;
+    }
+
+    private void DrawCell(Row row, bool selected)
     {
         var box = row.CellBox;
-        Fill(box, row.StripeRow ? MutedFill : Paper);
+        Fill(box, selected ? SelectionColor : row.StripeRow ? MutedFill : Paper);
         dc.StrokeRect(box, RuleColor, new(1));
     }
 

@@ -59,7 +59,7 @@ internal static class Diagrams
             (left, between.Text.Length, Fenced + "\n\n한"),
             (right, 0, "한\n\n" + Fenced),
             (left, right, Fenced + "\n\n한\n\n" + Fenced),
-            (left, between.Start(1) + 1, Fenced + "\n\n" + table.Replace("가", "한") + "\n\n" + Fenced)
+            (between.Start(1), between.Start(1) + 1, Fenced + "\n\n" + table.Replace("가", "한") + "\n\n" + Fenced)
         })
         {
             var replace = new Editor(between);
@@ -71,6 +71,11 @@ internal static class Diagrams
             replace.Paste(Markdown.Read("**한**"));
             Eq(Markdown.Write(replace.Doc), expected.Replace("한", "**한**"), "서식 붙여넣기도 선택 밖 도표 원문 유지");
         }
+        var boundary = new Editor(between);
+        boundary.Select(left, between.Start(1) + 1);
+        Eq((boundary.Anchor, boundary.Caret), (left, left), "도표 끝에서 첫 셀로 걸친 선택은 표 앞에서 멈춤");
+        boundary.Insert("한");
+        Eq(Markdown.Write(boundary.Doc), Fenced + "\n\n한\n\n" + table + "\n\n" + Fenced, "도표와 표 사이에 본문 삽입");
         var standalone = new Editor(Markdown.Read(Fenced));
         Eq(standalone.Step(true), Source.Length, "atomic right");
         Eq(standalone.Step(true, byWord: true), Source.Length, "단어 단위로 그림 오른쪽으로 이동");

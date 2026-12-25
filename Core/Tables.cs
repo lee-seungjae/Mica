@@ -141,6 +141,29 @@ public sealed partial class Editor
         Apply(new(doc, pos, pos));
     }
 
+    private static State SelectAcrossTables(Document doc, int anchor, int caret, int i, int j, bool? includeTargetTable)
+    {
+        bool forward = anchor < caret;
+        int origin = anchor;
+        if (doc.Blocks[i].Cell != null)
+        {
+            var start = TableRange.At(doc, i);
+            if (j >= start.Start && j < start.End) return new(doc, anchor, caret);
+            anchor = forward ? doc.Start(start.Start) : doc.Start(start.End) - 1;
+        }
+        if (doc.Blocks[j].Cell != null)
+        {
+            var target = TableRange.At(doc, j);
+            int left = doc.Start(target.Start), right = doc.Start(target.End) - 1;
+            // 직접 지정한 범위는 먼 쪽 끝까지 닿아야 표를 포함한다. 드래그와 방향키는
+            // 각각 포인터가 경계를 넘었는지, 선택을 늘리는 중인지로 포함 여부를 정한다.
+            int far = forward ? right : left;
+            int outside = forward ? left - 1 : right + 1;
+            caret = (includeTargetTable ?? caret == far) ? far : outside;
+        }
+        return new(doc, anchor, caret) { TableOrigin = origin == anchor ? null : origin };
+    }
+
     private State ReplaceCells(int first, int from, int last, int to, Rich inserted)
     {
         var start = Doc.Blocks[first];
@@ -189,8 +212,9 @@ public sealed partial class Editor
             if (a == b && (i != first || inserted.Length == 0)) kept.Add(block);
             else
             {
-                // 선택에 포함된 도표를 대신해 입력한 글은 도표 소스가 아닌 본문에 둔다.
-                if (block.IsMermaid && a == 0 && b == block.Length) block = block.As(Kind.Body);
+                // 구분선과 도표를 교체한 글은 저장할 때도 그대로 남도록 본문에 둔다.
+                if ((block.Kind == Kind.Rule || block.IsMermaid) && a == 0 && b == block.Length)
+                    block = block.As(Kind.Body);
                 var content = block.Content.Slice(0, a);
                 if (i == first) content += inserted;
                 kept.Add(block.Edit(content + block.Content.Tail(b)));
