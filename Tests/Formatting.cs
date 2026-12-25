@@ -161,5 +161,33 @@ static class Formatting
         Eq(window.BoldButton.IsChecked, false, "Enter 뒤 굵게 해제");
         window.KeyTextInput("글");
         Eq(editor.Current.Content.Styles[0], default, "Enter 뒤 남은 굵은 링크 앞에서 평문 입력");
+
+        open("앞`aaa`, `bbb`을 사용합니다.");
+        var surface = window.Surface;
+        editor = surface.Editor;
+        double Width(int i) => surface.GetTextBounds(i, 1).Width;
+        double left = Width(1) - Width(2), right = Width(3) - Width(2);
+        Eq(left is > 5 and < 6.5 && Math.Abs(left - right) < 0.1, true, "인라인 코드 양끝에 같은 너비의 여백");
+        Eq(Math.Abs(Width(6) - Width(1)) < 0.1, true, "두 번째 코드에도 같은 여백");
+        Eq(editor.Doc.Text, "앞aaa, bbb을 사용합니다.", "화면 여백은 원문에 미포함");
+        foreach (var (at, delta) in new[] { (1, 2), (4, -2), (6, 2), (9, -2), (10, 1) })
+        {
+            var caret = surface.GetTextBounds(at);
+            var hit = surface.TranslatePoint(new Point(caret.X + delta, caret.Center.Y), window)!.Value;
+            window.MouseDown(hit, MouseButton.Left);
+            window.MouseUp(hit, MouseButton.Left);
+            Eq(editor.Caret, at, $"인라인 코드 주변 클릭 위치 {at}");
+        }
+        editor.Select(1, 9);
+        Eq(editor.SelectedText, "aaa, bbb", "코드와 쉼표 선택에 화면 여백을 넣지 않음");
+
+        open("`" + new string('x', 180) + "`끝");
+        key(PhysicalKey.End, RawInputModifiers.None);
+        int wrap = surface.Editor.Caret;
+        Eq(wrap > 0 && wrap < 180, true, "긴 인라인 코드 자동 줄바꿈");
+        Eq(surface.GetTextBounds(wrap, 1).Top > surface.GetCaretRect().Top, true, "첫 줄 끝과 다음 줄 시작 위치 공유");
+        key(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        key(PhysicalKey.Home, RawInputModifiers.None);
+        Eq(surface.Editor.Caret, wrap, "줄 시작으로 이동할 때 코드 여백을 제외");
     }
 }

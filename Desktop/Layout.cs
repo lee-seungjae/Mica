@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
-using Avalonia.Utilities;
 
 namespace Mica;
 
@@ -17,14 +16,26 @@ public sealed partial class EditorSurface
     // 캐럿을 어느 쪽에 표시할지는 문서와 실행 취소 기록에 저장하지 않는다.
     private bool upstream;
     private double? preferredX;
-    private sealed record Row(Block Block, TextLayout Layout, int Start, double X, double Y, double Width, DiagramSlot? Diagram)
+    private sealed record LayoutEntry(double Width, TextLayout Layout, InlineCode? Code);
+    private sealed record Row(Block Block, LayoutEntry Entry, int Start, double X, double Y, double Width, DiagramSlot? Diagram)
     {
+        public TextLayout Layout => Entry.Layout;
+        private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
+        private int Source(int offset) => Entry.Code?.Source(offset) ?? offset;
+        public int CharacterAt(Point point, out bool inside)
+        {
+            var hit = Layout.HitTestPoint(new Point(point.X - X, point.Y - Y));
+            inside = hit.IsInside;
+            int index = hit.CharacterHit.FirstCharacterIndex;
+            return Entry.Code?.Source(index, character: true) ?? index;
+        }
+
         public double Height => Diagram == null ? Layout.Height :
             Diagram.Error != null ? Layout.Height + 50 : Diagram.Ratio > 0 ? Math.Ceiling(Width * Diagram.Ratio) : 62;
         public double Bottom => Y + Height;
         public Rect Box => new(X, Y, Width, Height);
         public int LineAt(int offset, bool trailing) => Diagram != null ? 0 :
-            Layout.GetLineIndexFromCharacterIndex(Math.Clamp(offset - Start, 0, Block.Length), trailing);
+            Layout.GetLineIndexFromCharacterIndex(Display(Math.Clamp(offset - Start, 0, Block.Length)), trailing);
 
         public Rect Caret(int offset, bool trailing = false)
         {
@@ -34,7 +45,7 @@ public sealed partial class EditorSurface
             var line = lines[index];
             double top = Y;
             for (int i = 0; i < index; i++) top += lines[i].Height;
-            var x = line.GetDistanceFromCharacterHit(new CharacterHit(offset - Start));
+            var x = line.GetDistanceFromCharacterHit(new CharacterHit(Display(offset - Start)));
             return new Rect(X + x, top, 1.8, line.Height);
         }
 
@@ -43,12 +54,14 @@ public sealed partial class EditorSurface
             int from = Math.Max(0, a - Start), to = Math.Min(b - Start, Block.Length);
             if (from >= to) yield break;
             if (Diagram != null) { yield return Box; yield break; }
-            foreach (var rect in Layout.HitTestTextRange(from, to - from))
+            int first = Display(from);
+            foreach (var rect in Layout.HitTestTextRange(first, Display(to) - first))
                 yield return rect.Translate(new Vector(X, Y));
         }
 
+        public int StartOf(TextLine line) => Source(line.FirstTextSourceIndex);
         public int EndOf(TextLine line) =>
-            Math.Min(Block.Length, line.FirstTextSourceIndex + line.Length - line.NewLineLength);
+            Math.Min(Block.Length, Source(line.FirstTextSourceIndex + line.Length - line.NewLineLength));
 
         public int HitLine(int index, double x, out bool trailing)
         {
@@ -59,14 +72,14 @@ public sealed partial class EditorSurface
             }
             var line = Layout.TextLines[index];
             var hit = line.GetCharacterHitFromDistance(x - X);
-            int pos = Math.Min(hit.FirstCharacterIndex + hit.TrailingLength, EndOf(line));
-            trailing = index + 1 < Layout.TextLines.Count && pos == Layout.TextLines[index + 1].FirstTextSourceIndex;
+            int pos = Math.Min(Source(hit.FirstCharacterIndex + hit.TrailingLength), EndOf(line));
+            trailing = index + 1 < Layout.TextLines.Count && pos == StartOf(Layout.TextLines[index + 1]);
             return Start + pos;
         }
     }
 
     private readonly List<Row> rows = [];
-    private readonly Dictionary<Block, (double Width, TextLayout Layout)> cache = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Block, LayoutEntry> cache = new(ReferenceEqualityComparer.Instance);
     private Document? arranged;
     private Size arrangedSize;
     private Rect viewport;
@@ -96,47 +109,42 @@ public sealed partial class EditorSurface
     private static bool IsHeading(Block b) => b.Kind is >= Kind.H1 and <= Kind.H6;
     private static GenericTextRunProperties StyleFor(Block b, Ink ink)
     {
-        bool code = b.Kind == Kind.Code || ink.Has(Mark.Code);
+        bool inline = b.Kind != Kind.Code && ink.Has(Mark.Code);
         double size = b.Kind switch
         {
             Kind.H1 => 34, Kind.H2 => 23, Kind.H3 => 20,
             Kind.H4 => 18, Kind.H5 => 16, Kind.H6 => 15,
-            _ => code ? 15 : 17
+            _ => b.Kind == Kind.Code ? 15 : 17
         };
-        var face = new Typeface(code ? Mono : Fonts, ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
+        if (inline) size = InlineCode.FontSize(size * InlineCode.Scale);
+        var family = inline ? InlineCode.Font : b.Kind == Kind.Code ? Mono : Fonts;
+        var face = new Typeface(family, ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
             IsHeading(b) || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal);
-        var brush = ink.Link != null || b.Kind == Kind.Quote ? Accent :
-            b.Done ? DoneInk : code ? CodeInk : IsHeading(b) ? InkColor : BodyInk;
+        var brush = ink.Link != null ? Accent : b.Done ? DoneInk : inline ? InlineCode.Foreground :
+            b.Kind == Kind.Quote ? Accent : b.Kind == Kind.Code ? CodeInk : IsHeading(b) ? InkColor : BodyInk;
         return new GenericTextRunProperties(face, size, foregroundBrush: brush,
             textDecorations: b.Done || ink.Has(Mark.Strike) ? TextDecorations.Strikethrough :
                 ink.Link != null ? TextDecorations.Underline : null);
     }
 
-    private TextLayout Layout(Block block, double width)
+    private LayoutEntry Layout(Block block, double width)
     {
         if (cache.TryGetValue(block, out var entry))
         {
-            if (entry.Width == width) return entry.Layout;
+            if (entry.Width == width) return entry;
             entry.Layout.Dispose();
         }
         var style = StyleFor(block, default);
-        var overrides = new List<ValueSpan<TextRunProperties>>();
-        string display = block.Text;
+        var (display, overrides, code) = PrepareText(block, style.FontRenderingEmSize);
         if (block.IsMermaid)
         {
             if (diagrams[block].Error == null) display = "";
             else if (display.Length > 50000) display = display[..1000] + "…";
         }
-        else
-        {
-            foreach (var (start, end, ink) in block.Content.Runs())
-                if (ink != default) overrides.Add(new(start, end - start, StyleFor(block, ink)));
-        }
         var layout = new TextLayout(display, style.Typeface, style.FontRenderingEmSize, style.ForegroundBrush,
             textWrapping: TextWrapping.Wrap, maxWidth: width, textDecorations: style.TextDecorations,
             lineHeight: style.FontRenderingEmSize * (IsHeading(block) ? 1.4 : 1.72), textStyleOverrides: overrides);
-        cache[block] = (width, layout);
-        return layout;
+        return cache[block] = new(width, layout, code);
     }
 
     internal void ClearLayoutCache()
@@ -228,10 +236,9 @@ public sealed partial class EditorSurface
     private (int Start, int End) HitRange(Point point, bool paragraph)
     {
         var row = NearestRow(point);
-        if (paragraph) return (row.Start, row.Start + row.Block.Length);
+        if (paragraph || row.Diagram != null) return (row.Start, row.Start + row.Block.Length);
         // 글자의 오른쪽 절반도 같은 단어에 속한다. 캐럿의 반올림된 위치를 쓰지 않는다.
-        var hit = row.Layout.HitTestPoint(new Point(point.X - row.X, point.Y - row.Y));
-        int offset = Math.Clamp(hit.CharacterHit.FirstCharacterIndex, 0, row.Block.Length);
+        int offset = Math.Clamp(row.CharacterAt(point, out _), 0, row.Block.Length);
         return Editor.WordAt(row.Start + offset);
     }
 
@@ -270,7 +277,7 @@ public sealed partial class EditorSurface
         var row = rows[Editor.Row];
         var line = row.Layout.TextLines[row.LineAt(Editor.Caret, upstream)];
         int target = document ? (end ? Length : 0) :
-            row.Start + (row.Diagram != null ? (end ? row.Block.Length : 0) : (end ? row.EndOf(line) : line.FirstTextSourceIndex));
+            row.Start + (row.Diagram != null ? (end ? row.Block.Length : 0) : (end ? row.EndOf(line) : row.StartOf(line)));
         bool trailing = !document && end && line.NewLineLength == 0 && target < row.Start + row.Block.Length;
         MoveVisualCaret(target, extend, trailing);
     }

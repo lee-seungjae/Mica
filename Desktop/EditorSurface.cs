@@ -148,9 +148,8 @@ public sealed partial class EditorSurface : Control
             if (row.Y > point.Y) break;
             if (row.Bottom <= point.Y) continue;
             if (row.Diagram != null) return null;
-            var hit = row.Layout.HitTestPoint(new Point(point.X - row.X, point.Y - row.Y));
-            int index = hit.CharacterHit.FirstCharacterIndex;
-            return hit.IsInside && (uint)index < (uint)row.Block.Length ? row.Block.Content.Styles[index].Link : null;
+            int index = row.CharacterAt(point, out bool inside);
+            return inside && (uint)index < (uint)row.Block.Length ? row.Block.Content.Styles[index].Link : null;
         }
         return null;
     }

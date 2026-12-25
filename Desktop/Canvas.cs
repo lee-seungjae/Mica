@@ -85,9 +85,7 @@ public sealed partial class EditorSurface
                 CheckBox(new(x - 29, y + 6, 18, 18), b.Done);
                 break;
         }
-        foreach (var (a, end, ink) in b.Content.Runs())
-            if (ink.Has(Mark.Code))
-                foreach (var box in r.Boxes(r.Start + a, r.Start + end)) Round(box, 4, C("F7F2EB"));
+        r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Vector(x, y));
         if (Editor.HasSelection)
         {
             foreach (var box in r.Boxes(Editor.Start, Editor.End)) Fill(box, C("BCE6DA"));

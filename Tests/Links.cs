@@ -165,6 +165,12 @@ static class Links
         open("[파일](file:///tmp/test)");
         Click(At(0, 0.2), ctrl);
         Eq(launched.Count, 2, "불러온 파일의 로컬 주소 실행 차단");
+        open($"`앞` [`abc`]({Address})뒤");
+        Click(At(2, 0.1), ctrl);
+        Click(At(4, 0.9), ctrl);
+        Eq(launched.Count, 4, "링크인 인라인 코드의 좌우 여백을 클릭해도 주소 열기");
+        Click(At(5, 0.1), ctrl);
+        Eq(launched.Count, 4, "인라인 코드 바로 뒤의 글자는 링크에서 제외");
         window.Model.LaunchUri = launch;
     }
 }
