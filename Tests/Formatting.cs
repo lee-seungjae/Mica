@@ -178,6 +178,25 @@ static class Formatting
         editor.Select(1, 9);
         Eq(editor.SelectedText, "aaa, bbb", "코드와 쉼표 선택에 화면 여백을 넣지 않음");
 
+        // 글자 배치와 별개로 그리는 배경이 실제로 해당 줄을 덮는지 검사한다.
+        bool HasCodeBackground(Bitmap frame, Rect bounds)
+        {
+            var start = ToWindow(surface, new Point(bounds.Left, bounds.Center.Y));
+            double scale = window.Native.RenderScale;
+            for (int x = (int)Math.Ceiling(start.X * scale); x < (start.X + bounds.Width) * scale; x++)
+                if (frame.GetPixel(x, (int)(start.Y * scale)) == Color.FromRgb(0xF0, 0xF1, 0xF2)) return true;
+            return false;
+        }
+
+        open("첫 줄  \n파일명에 `.assets`를 붙인다.  \n다음 줄");
+        using (var frame = window.Capture())
+        {
+            int at = surface.Editor.Doc.Text.IndexOf(".assets", StringComparison.Ordinal);
+            var code = surface.GetTextBounds(at, 7);
+            Eq(HasCodeBackground(frame, code), true, "둘째 줄에서 시작하는 인라인 코드 배경");
+            Eq(HasCodeBackground(frame, code.Offset(0, code.Height)), false, "다음 줄에 배경이 남지 않음");
+        }
+
         open("`" + new string('x', 180) + "`끝");
         key(PhysicalKey.End, KeyModifiers.None);
         int wrap = surface.Editor.Caret;
@@ -186,5 +205,7 @@ static class Formatting
         key(PhysicalKey.ArrowRight, KeyModifiers.None);
         key(PhysicalKey.Home, KeyModifiers.None);
         Eq(surface.Editor.Caret, wrap, "줄 시작으로 이동할 때 코드 여백을 제외");
+        using (var frame = window.Capture())
+            Eq(HasCodeBackground(frame, surface.GetTextBounds(wrap, 5)), true, "자동 줄바꿈된 코드의 둘째 줄 배경");
     }
 }

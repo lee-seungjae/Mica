@@ -56,11 +56,12 @@ public sealed partial class EditorSurface
                 int line = first;
                 foreach (var box in Rects(layout, spaces[i], spaces[i + 1] + 1))
                 {
-                    float top = box.Y + layout.GetLine(line).Baseline - 1.1f * em;
+                    // 기준선은 문단 시작점부터의 거리다. 한 줄에 여러 영역이 있어도 같은 기준선을 쓴다.
+                    while (line < last && layout.GetLine(line + 1).Top <= box.Y) line++;
+                    float top = layout.GetLine(line).Baseline - 1.1f * em;
                     var rect = new Rect(box.X + origin.X, top + origin.Y, box.Width, em * 1.5f);
                     float left = line == first ? 6 : 0, right = line == last ? 6 : 0;
                     context.FillRoundRect(new(rect, left, right, right, left), Background);
-                    if (line < last) line++;
                 }
             }
         }

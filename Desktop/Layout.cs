@@ -68,11 +68,11 @@ public sealed partial class EditorSurface
                 trailing ? TextAffinity.Upstream : TextAffinity.Downstream));
             if (Entry.Images.Length == 0) return new Rect(X + caret.X, Y + caret.Y, 1.8f, caret.Height);
             var line = Layout.GetLine(LineAt(offset, trailing));
-            // 큰 그림이 있는 줄에서도 캐럿은 글자 기준선에 맞춘다.
+            // Top과 Baseline은 모두 문단 기준이다. 그림이 커도 캐럿은 글자 높이로 제한한다.
             float em = SizeFor(Block);
-            float above = Math.Min(line.Baseline, 1.2f * em);
-            return new Rect(X + caret.X, Y + line.Top + line.Baseline - above, 1.8f,
-                above + Math.Min(line.Height - line.Baseline, em * 0.45f));
+            float top = Math.Max(line.Top, line.Baseline - 1.2f * em);
+            float bottom = Math.Min(line.Top + line.Height, line.Baseline + 0.45f * em);
+            return new Rect(X + caret.X, Y + top, 1.8f, bottom - top);
         }
 
         public IEnumerable<Rect> Boxes(int a, int b)

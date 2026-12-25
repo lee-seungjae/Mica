@@ -522,7 +522,11 @@ static class Images
         Pump(() => surface.GetTextBounds(4, 1).Width > 400);
         var wide = surface.GetTextBounds(4, 1);
         Eq(wide.Top >= surface.GetTextBounds(3, 1).Bottom, true, "넓은 이미지는 다음 줄로 이동");
-        Eq(surface.GetTextBounds(5, 1).Top >= wide.Bottom, true, "이미지 높이를 반영해 다음 줄 배치");
+        var last = surface.GetTextBounds(5, 1);
+        Eq(last.Top >= wide.Bottom, true, "이미지 높이를 반영해 다음 줄 배치");
+        var caret = surface.GetTextBounds(6);
+        Eq(caret.Height > 0 && caret.Height < last.Height, true, "줄바꿈 뒤 그림 옆 캐럿의 높이");
+        Eq(caret.Top < last.Bottom && caret.Bottom > last.Bottom, true, "마지막 그림과 캐럿의 기준선 일치");
         Click(InWindow(wide.Center));
         Eq((editor.Start, editor.End), (4, 5), "줄이 바뀌어도 이미지 클릭 위치 유지");
         var folder = root.CreateSubdirectory("배지");
