@@ -540,10 +540,11 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         bool separateFirst = paste.Blocks[0].IsImageParagraph && !paste.StartsInline;
         bool separateLast = paste.Blocks[^1].IsImageParagraph && !paste.EndsInline;
         bool images = separateFirst && separateLast && paste.Blocks.All(block => block.IsImageParagraph);
-        if (images && first is { Kind: Kind.Code, IsMermaid: false } ||
-            (images || focusTable) && !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1)
+        bool insertAfter = images && first is { Kind: Kind.Code, IsMermaid: false } ||
+            (images || focusTable) && !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1;
+        if (insertAfter)
         {
-            // 코드 안과 자식이 있는 목록 끝에서는 블록을 나누지 않고 그 뒤에 삽입한다.
+            // 블록 뒤에 삽입할 때는 마지막 자식이 빈 셀이어도 그대로 남겨야 한다.
             target = target.Continued();
             i = j = first.IsList ? Doc.SubtreeEnd(i) - 1 : i;
             first = last = Doc.Blocks[i];
@@ -586,15 +587,17 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                     Path = [.. (k == 0 && a == 0 ? target : target.Continued()), .. blocks[k].Path]
                 };
         }
+        int pasteStart = i;
         if (paste.Blocks[0].Kind == Kind.Body && paste.Blocks[0].Path.IsEmpty && !separateFirst && !first.IsMermaid)
         {
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
                 blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
         }
-        else if (a > 0 || images && first.Kind == Kind.Code && !first.IsMermaid)
+        else if (a > 0 || insertAfter)
         {
             var left = a == first.Length ? first : first.Edit(first.Content.Slice(0, a));
             blocks.Insert(0, Before(left, blocks[0]));
+            pasteStart++;
         }
         if (b < last.Length)
         {
@@ -616,14 +619,16 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (follow && (j + 1 == Doc.Blocks.Count || Doc.Blocks[j + 1].Kind != Kind.Body))
         {
             blocks[^1] = blocks[^1] with { Eol = ParagraphGap };
-            blocks.Add(new(Kind.Body, Rich.Plain(""), ""));
+            // 다음 항목과 이어진 목록이나 인용을 그림 뒤의 빈 문단이 끊지 않게 한다.
+            bool continuePath = insertAfter && j + 1 < Doc.Blocks.Count && Doc.Blocks[j + 1].Path.Shared() > 0;
+            blocks.Add(new(Kind.Body, Rich.Plain(""), "") { Path = continuePath ? target : [] });
             follow = false;
         }
         blocks[^1] = blocks[^1] with { Eol = last.Eol };
         var next = Doc.Change(i, j - i + 1, blocks);
         if (focusTable)
         {
-            int head = next.Start(i + (blocks[0].Cell == null ? 1 : 0));
+            int head = next.Start(pasteStart);
             Apply(new(next, head, head));
             return;
         }
