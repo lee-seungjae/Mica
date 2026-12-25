@@ -47,6 +47,8 @@ internal readonly record struct SourceLine(int Start, int Length, string Raw, st
 // 상대 경로의 기준을 잃지 않도록 해당 경로를 읽은 디렉터리를 기억한다.
 public sealed record DocumentImage(string Alt, string Target)
 {
+    public int? Width { get; init; }
+    public const int MinimumWidth = 16;
     public ImmutableArray<byte> Data { get; init; } = [];
     public string? Directory { get; init; }
     internal string Title { get; init; } = "";
@@ -98,7 +100,8 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
         if (ink.Image == null) throw new ArgumentException("이미지 위치가 아닙니다.", nameof(at));
         var content = Content with { Styles = Content.Styles.SetItem(at, ink with { Image = image }) };
         // 파일을 읽은 디렉터리나 임시 바이트만 바뀌면 원본 마크다운은 여전히 유효하다.
-        return ink.Image.Target == image.Target && ink.Image.Alt == image.Alt && ink.Image.Title == image.Title
+        return ink.Image.Target == image.Target && ink.Image.Alt == image.Alt && ink.Image.Title == image.Title &&
+               ink.Image.Width == image.Width
             ? this with { Content = content } : Edit(content);
     }
     public Block As(Kind kind) => new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol,

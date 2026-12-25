@@ -1,13 +1,18 @@
 namespace Mica;
 
+internal sealed record RemoteImageData(byte[] Bytes, byte[]? Svg)
+{
+    internal int Length => Bytes.Length + (Svg?.Length ?? 0);
+}
+
 // 창마다 요청과 인코딩된 이미지 바이트를 공유한다. 비트맵의 수명은 각 표시 위치가 관리한다.
 internal sealed class RemoteImageSource : IDisposable
 {
-    private sealed record Cached(byte[] Data, DateTimeOffset Expires);
+    private sealed record Cached(RemoteImageData Data, DateTimeOffset Expires);
     private sealed class Request
     {
         internal readonly CancellationTokenSource Stop = new();
-        internal Task<byte[]> Result = null!;
+        internal Task<RemoteImageData> Result = null!;
         internal int Readers;
     }
 
@@ -66,7 +71,7 @@ internal sealed class RemoteImageSource : IDisposable
         foreach (var request in requests) request.Stop.Cancel();
     }
 
-    internal async Task<byte[]> Read(Uri uri, CancellationToken token, bool cachedOnly = false)
+    internal async Task<RemoteImageData> Read(Uri uri, CancellationToken token, bool cachedOnly = false)
     {
         token.ThrowIfCancellationRequested();
         string key = uri.GetLeftPart(UriPartial.Query);
@@ -99,7 +104,7 @@ internal sealed class RemoteImageSource : IDisposable
         }
     }
 
-    private async Task<byte[]> Fetch(string key, Request request)
+    private async Task<RemoteImageData> Fetch(string key, Request request)
     {
         var token = request.Stop.Token;
         try
@@ -129,7 +134,7 @@ internal sealed class RemoteImageSource : IDisposable
         }
     }
 
-    private void Store(string key, byte[] data, TimeSpan lifetime)
+    private void Store(string key, RemoteImageData data, TimeSpan lifetime)
     {
         if (cache.Remove(key, out var old)) cacheSize -= old.Data.Length;
         while (cache.Count >= 128 || cacheSize + data.Length > 32 * 1024 * 1024)

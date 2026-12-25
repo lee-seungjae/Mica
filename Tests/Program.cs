@@ -21,6 +21,7 @@ if (args is ["--roundtrip", .. var options])
 
 Diagrams.Model();
 Images.Model();
+ImageResizing.Model();
 RemoteImages.Model();
 Tables.Model();
 if (Environment.GetEnvironmentVariable("MICA_TEST_WEBVIEW") == "1")
@@ -81,6 +82,7 @@ if (args.Contains("--diagrams-only"))
     return;
 }
 Images.Window(lifetime);
+ImageResizing.Window(lifetime);
 RemoteImages.Window(lifetime);
 Tables.Window(lifetime);
 // 키보드 입력 전에 포인터 이벤트를 받는 컨트롤을 확인한다. 화면 배율을 바꾼 뒤에도 반복한다.

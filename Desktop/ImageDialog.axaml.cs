@@ -26,6 +26,8 @@ public sealed partial class ImageDialog : Window
         draft = image;
         InitializeComponent();
         Alt.Text = image.Alt;
+        ImageWidth.Text = image.Width?.ToString();
+        ImageWidth.TextChanged += (_, _) => WidthError.IsVisible = false;
         Opened += async (_, _) =>
         {
             Alt.Focus();
@@ -52,6 +54,7 @@ public sealed partial class ImageDialog : Window
             preview?.Dispose();
             Placeholder.Text = "";
             Preview.Source = preview = bitmap;
+            ImageWidth.PlaceholderText = $"원본 ({bitmap.PixelSize.Width})";
         }
         catch (Exception)
         {
@@ -77,12 +80,36 @@ public sealed partial class ImageDialog : Window
     {
         if (this.GetVisualDescendants().OfType<TextPresenter>().Any(p => !string.IsNullOrEmpty(p.PreeditText))) return;
         if (e.Key == Key.Escape) Close();
-        else if (e.Key == Key.Enter && Alt.IsFocused && ApplyButton.IsEnabled) Apply();
+        else if (e.Key == Key.Enter && (Alt.IsFocused || ImageWidth.IsFocused) && ApplyButton.IsEnabled) Apply();
         else return;
         e.Handled = true;
     }
 
-    private void Apply() => Close(draft with { Alt = Alt.Text ?? "" });
+    private void ResetClick(object? sender, RoutedEventArgs e)
+    {
+        ImageWidth.Text = "";
+        ImageWidth.Focus();
+    }
+
+    private void Apply()
+    {
+        int? width = null;
+        if (!string.IsNullOrWhiteSpace(ImageWidth.Text))
+        {
+            // 외부 문서에 이미 있는 작은 아이콘은 설명만 바꿀 때도 크기를 유지한다.
+            if (!int.TryParse(ImageWidth.Text, out int value) ||
+                value < DocumentImage.MinimumWidth && value != draft.Width)
+            {
+                WidthError.Text = $"너비는 {DocumentImage.MinimumWidth}px 이상의 정수로 입력해 주세요.";
+                WidthError.IsVisible = true;
+                ImageWidth.Focus();
+                ImageWidth.SelectAll();
+                return;
+            }
+            width = value;
+        }
+        Close(draft with { Alt = Alt.Text ?? "", Width = width });
+    }
     private void ApplyClick(object? sender, RoutedEventArgs e) => Apply();
     private void CancelClick(object? sender, RoutedEventArgs e) => Close();
 }

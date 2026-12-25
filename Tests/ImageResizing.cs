@@ -1,0 +1,291 @@
+using System.Net;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Mica;
+using SkiaSharp;
+using static Checks;
+
+static class ImageResizing
+{
+    public static void Model()
+    {
+        const string original = "![바다](assets/beach.jpg)";
+        const string resized = """<img src="assets/beach.jpg" alt="바다" width="320">""";
+        var editor = new Editor(Markdown.Read(original));
+        editor.Select(0, 1);
+        editor.EditImage(editor.SelectedImage! with { Width = 320 });
+        Eq(Markdown.Write(editor.Doc), resized, "너비를 지정한 그림만 HTML로 저장");
+        Eq(editor.CopySelection().PlainText, "바다", "복사한 평문에 태그가 섞이지 않음");
+        Eq(editor.CopySelection().Blocks[0].Content.OnlyImage?.Width, 320, "내부 복사에서 너비 보존");
+        editor.Undo();
+        Eq(Markdown.Write(editor.Doc), original, "크기 조절 실행 취소로 원문 복구");
+        editor.Redo();
+        Eq(editor.SelectedImage?.Width, 320, "크기 조절 다시 실행");
+        editor = new Editor(Markdown.Read(resized));
+        editor.Select(0, 1);
+        editor.EditImage(editor.SelectedImage! with { Width = null });
+        Eq(Markdown.Write(editor.Doc), original, "원본 크기 복원 시 마크다운 사용");
+
+        const string html = "<IMG alt='사진 &amp; [설명] &quot;작은&quot; &lt;꽃&gt;' WIDTH = '210px' src=\"https://img.example.com/a(b)?x=1&amp;y=2\" title='A &quot;B&quot;' />";
+        foreach (var format in new[] { "@", "앞@뒤", "# @", "- @", "> @", "**@**",
+            "[@](https://example.org)", "| 그림 |\n| --- |\n| @ |", "그대로  \r\n@\r\n\r\n*   보존" })
+        {
+            string input = format.Replace("@", html);
+            var doc = Markdown.Read(input);
+            Eq(Markdown.Write(doc), input, "안 건드린 태그와 줄 끝 보존");
+            int index = doc.Text.IndexOf('\uFFFC');
+            var e = new Editor(doc);
+            e.Select(index, index + 1);
+            var image = e.SelectedImage!;
+            Eq(image.Width, 210, "대문자, 속성 순서와 공백 허용");
+            Eq(image.Alt, "사진 & [설명] \"작은\" <꽃>", "대체 텍스트의 엔티티 해석");
+            Eq(image.Target, "https://img.example.com/a(b)?x=1&y=2", "웹 주소의 쿼리 보존");
+            var changed = image with { Width = 128, Alt = "글자 ] * > | < & \"따옴표\"" };
+            e.EditImage(changed);
+            string written = Markdown.Write(e.Doc);
+            Eq(written.Contains("title=\"A &quot;B&quot;\""), true, "제목 속성 인코딩");
+            var reopened = Markdown.Read(written);
+            Eq(reopened.Text, doc.Text, "저장하고 다시 열어도 태그와 바깥 서식 기호 숨김");
+            var ink = reopened.Blocks.SelectMany(b => b.Content.Styles).Single(i => i.Image != null);
+            Eq(ink.Image, changed, "대체 텍스트, 제목, 이미지 경로와 너비 복원");
+            Eq(ink.Link, e.CurrentLink, "링크 대상 유지");
+            if (format == "**@**") Eq(ink.Has(Mark.Bold), true, "이미지 바깥 서식 복원");
+            if (format.StartsWith("그대로")) Eq(written.StartsWith("그대로  \r\n"), true, "편집한 줄만 다시 생성");
+        }
+
+        Eq(Markdown.Parse("<img width=123 src=a.png>").OnlyImage?.Width, 123, "따옴표 없는 HTML 속성");
+        Eq(Markdown.Parse("<img src=a.png width=80/>").OnlyImage?.Width, 80, "닫는 슬래시와 너비 구분");
+        foreach (string plain in new[] { "`" + resized + "`", "\\" + resized, "<img alt=\"누락\">", "<img src=\"미완성>" })
+            Eq(Markdown.Parse(plain).HasImages, false, "코드와 이스케이프, 잘못된 태그 보존");
+        var literal = new Editor(Markdown.Read(""));
+        literal.Insert(resized, false);
+        Eq(Markdown.Read(Markdown.Write(literal.Doc)).Text, resized, "평문으로 입력한 태그 유지");
+        var multi = new Editor(Markdown.Read(original + original));
+        multi.Select(1, 2);
+        multi.EditImage(multi.SelectedImage! with { Width = 51 });
+        Eq(Markdown.Write(multi.Doc), original + resized.Replace("320", "51"), "같은 파일도 두 번째만 변경");
+    }
+
+    private sealed class BadgeServer : HttpMessageHandler
+    {
+        public int Count;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken token)
+        {
+            Interlocked.Increment(ref Count);
+            const string svg = """
+                <svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">
+                  <rect width="100" height="20" fill="#fff"/>
+                  <rect x="50" width=".25" height="20" fill="#000"/>
+                  <rect x="25" width=".125" height="20" fill="#000"/>
+                </svg>
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Headers = { CacheControl = new() { NoStore = true } },
+                Content = new StringContent(svg, Encoding.UTF8, "image/svg+xml")
+            });
+        }
+    }
+
+    private static void Pump(Func<bool> ready)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        do
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (ready()) return;
+            Thread.Sleep(10);
+        } while (timer.Elapsed < TimeSpan.FromSeconds(8));
+        throw new TimeoutException("이미지 크기 조절 검사 시간 초과");
+    }
+
+    private static void Click(Control control)
+    {
+        var top = TopLevel.GetTopLevel(control)!;
+        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, top)!.Value;
+        top.MouseMove(point);
+        top.MouseDown(point, MouseButton.Left);
+        top.MouseUp(point, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
+    {
+        var root = Directory.CreateTempSubdirectory("Mica-Resize-");
+        var server = new BadgeServer();
+        var window = new MainWindow(new RemoteImageSource(handler: server));
+        var model = window.Model;
+        var surface = window.Surface;
+        var dialogs = new TestDialogs();
+        model.Dialogs = dialogs;
+        window.Show();
+        void Draw() { Dispatcher.UIThread.RunJobs(); using (window.CaptureRenderedFrame()) { } }
+        void Wait() => Pump(() => !model.Busy);
+        Rect Box(int at = 0) => surface.GetTextBounds(at, 1);
+        Point Position(Point point) => surface.TranslatePoint(point, window)!.Value;
+        void Open(string source)
+        {
+            dialogs.NextOpen = new("그림.md", source, Path.Combine(root.FullName, "그림.md"));
+            model.Open();
+            Wait();
+            Draw();
+        }
+        Point Begin(int at = 0)
+        {
+            model.Editor.Select(at, at + 1);
+            Draw();
+            var grip = Position(Box(at).BottomRight);
+            window.MouseMove(grip);
+            window.MouseDown(grip, MouseButton.Left);
+            return grip;
+        }
+        void Drag(int at, double delta)
+        {
+            var end = Begin(at) + new Vector(delta, 0);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left);
+            Draw();
+        }
+        ImageDialog Dialog()
+        {
+            window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
+            Pump(() => lifetime.Windows.OfType<ImageDialog>().Any());
+            return lifetime.Windows.OfType<ImageDialog>().Single();
+        }
+        try
+        {
+            const string src = "![사진](photo.png)";
+            string path = Path.Combine(root.FullName, "photo.png");
+            using (var image = new RenderTargetBitmap(new PixelSize(180, 90)))
+            {
+                image.Render(surface);
+                image.Save(path, PngBitmapEncoderOptions.Default);
+            }
+            var bytes = File.ReadAllBytes(path);
+            Open(src + "\n\n뒤 문단");
+            Pump(() => Box().Width == 180);
+            var editor = model.Editor;
+            double nextY = Box(2).Y;
+            var point = Begin();
+            window.MouseMove(point + new Vector(140, 70), RawInputModifiers.LeftMouseButton);
+            Draw();
+            Eq(Box().Size, new Size(320, 160), "드래그 중 가로세로 비율");
+            Eq(Box(2).Y, nextY + 70, "뒤 문단 실시간 배치");
+            Eq((model.Dirty, editor.CanUndo), (false, false), "미리보기 동안 문서 변경 없음");
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left);
+            Eq(Box().Size, new Size(180, 90), "Esc로 화면 복원");
+            Eq((editor.Start, editor.End), (0, 1), "취소 후 그림 선택 유지");
+            point = Begin();
+            window.MouseMove(point + new Vector(0, 30), RawInputModifiers.LeftMouseButton);
+            Eq(Box().Size, new Size(240, 120), "세로로 드래그해도 비율 유지");
+            window.FocusManager!.Focus(null);
+            window.MouseUp(point, MouseButton.Left);
+            surface.Focus();
+            Eq((model.Dirty, Box().Width), (false, 180d), "포커스를 잃으면 드래그 취소");
+            point = Begin();
+            for (int i = 1; i <= 14; i++)
+                window.MouseMove(point + new Vector(i * 10, i * 5), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(point + new Vector(140, 70), MouseButton.Left);
+            Eq(editor.SelectedImage?.Width, 320, "놓을 때 너비 확정");
+            Eq(model.Dirty, true, "크기 변경을 저장 대상으로 표시");
+            editor.Undo();
+            Eq((editor.CanUndo, model.Dirty, Box().Width), (false, false, 180d), "여러 이동을 실행 취소 한 번으로 복원");
+            editor.Redo();
+            Eq(Box().Width, 320d, "다시 실행으로 크기 복구");
+            model.Save();
+            Wait();
+            Eq(Encoding.UTF8.GetString(dialogs.NextOpen!.ReadAllBytes()),
+                "<img src=\"photo.png\" alt=\"사진\" width=\"320\">\n\n뒤 문단", "크기 변경 저장");
+            Eq(bytes.SequenceEqual(File.ReadAllBytes(path)), true, "원본 파일 유지");
+            model.Open();
+            Wait();
+            Draw();
+            Pump(() => Box().Size == new Size(320, 160));
+            Drag(0, -500);
+            Eq(model.Editor.SelectedImage?.Width, 16, "드래그 최소 너비");
+            Drag(0, 950);
+            Eq(model.Editor.SelectedImage?.Width, 710, "본문 가용 너비 제한");
+            window.Width = 560;
+            Draw();
+            Eq(Box().Width < 560 && model.Editor.SelectedImage?.Width == 710, true, "좁은 창에서는 표시만 축소");
+            Drag(0, 100);
+            Eq(model.Editor.SelectedImage?.Width, 710, "이미 화면을 채운 그림을 더 늘려도 원래 너비 유지");
+            window.Width = 1040;
+            Draw();
+            Eq(Box().Width, 710d, "넓은 창에서 크기 복원");
+            var dialog = Dialog();
+            Eq(dialog.ImageWidth.Text, "710", "대화상자에 지정 너비 표시");
+            dialog.ImageWidth.Text = "15";
+            Click(dialog.ApplyButton);
+            Eq(dialog.IsVisible && dialog.WidthError.IsVisible, true, "16 미만은 적용하지 않음");
+            dialog.ImageWidth.Text = "256";
+            dialog.ImageWidth.Focus();
+            dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Wait();
+            Eq(Box().Size, new Size(256, 128), "숫자로 너비 지정");
+            dialog = Dialog();
+            Click(dialog.ResetWidth);
+            Click(dialog.ApplyButton);
+            Wait();
+            Eq(Box().Width, 180d, "대화상자에서 원본 크기 복귀");
+            Eq(Markdown.Write(model.Editor.Doc), src + "\n\n뒤 문단", "원본 크기는 일반 마크다운으로 저장");
+
+            Open("앞" + src + src + "뒤");
+            Pump(() => Box(1).Width == 180 && Box(2).Width == 180);
+            Drag(2, 80);
+            Eq((Box(1).Width, Box(2).Width), (180d, 260d), "나란한 같은 그림을 따로 조절");
+            Drag(2, 350);
+            Eq(Box(2).Top > Box(1).Top, true, "그림이 다음 줄로 넘어가도 드래그 유지");
+            Eq(model.Editor.SelectedImage?.Width, 610, "줄바꿈에 따른 위치 변화 제외");
+
+            Open("| 사진 | 설명 |\n| --- | --- |\n| " + src + " | 다음 |");
+            int cell = model.Editor.Doc.Text.IndexOf('\uFFFC');
+            Pump(() => Box(cell).Width == 180);
+            Drag(cell, 600);
+            Eq(Box(cell).Size, new Size(333, 167), "셀 안쪽 너비까지만 확대");
+            Eq(Markdown.Read(Markdown.Write(model.Editor.Doc)).Blocks[2].Content.OnlyImage?.Width,
+                333, "표 안 그림의 저장과 재열기");
+
+            model.LoadRemoteImages = true;
+            Open("![배지](https://example.org/badge.svg)");
+            Pump(() => Box().Width == 100);
+            Drag(0, 300);
+            Eq(Box().Size, new Size(400, 80), "배지 확대");
+            // 원본에서 1픽셀보다 가는 선이 4배 확대 후 선명한 검은색 한 픽셀로 보이는지 확인한다.
+            bool Sharp()
+            {
+                using var frame = window.CaptureRenderedFrame()!;
+                using var stream = new MemoryStream();
+                frame.Save(stream, PngBitmapEncoderOptions.Default);
+                using var bitmap = SKBitmap.Decode(stream.ToArray());
+                var center = Position(Box().Center);
+                double scale = window.RenderScaling;
+                double x = center.X - (scale == 2 ? Box().Width / 4 : 0);
+                return bitmap.GetPixel((int)(x * scale), (int)(center.Y * scale)).Red < 40;
+            }
+            Pump(Sharp);
+            window.SetRenderScaling(2);
+            Eq(window.RenderScaling, 2d, "고해상도 화면 배율 적용");
+            Pump(Sharp);
+            Eq(Box().Width, 400d, "화면 배율은 표시 너비에 영향을 주지 않음");
+            window.SetRenderScaling(1);
+            Eq(server.Count, 1, "캐시 금지 SVG도 크기 변경 시 재요청하지 않음");
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            lifetime.MainWindow!.Activate();
+            ((MainWindow)lifetime.MainWindow).Surface.Focus();
+            root.Delete(true);
+        }
+    }
+}

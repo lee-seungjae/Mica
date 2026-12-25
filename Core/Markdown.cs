@@ -260,6 +260,12 @@ public static partial class Markdown
                 c = '\u00a0';
                 i += SpaceEntity.Length - 1;
             }
+            else if (c == '<' && ReadImageTag(text, i, out int length) is { } htmlImage)
+            {
+                Add(htmlImage.AsRich(parent));
+                i += length;
+                continue;
+            }
             else if (c == '!' && ImageSyntax.Match(text, i) is { Success: true } image)
             {
                 string alt = Regex.Replace(image.Groups["alt"].Value, @"\\([\\\[\]*_`~<&])", "$1");
@@ -345,6 +351,11 @@ public static partial class Markdown
                 continue;
             }
             // 이미지 안의 대괄호나 별표는 바깥 링크와 서식을 닫지 않는다.
+            if (text[j] == '<' && ReadImageTag(text, j, out int length) != null)
+            {
+                j += length - 1;
+                continue;
+            }
             if (text[j] == '!' && ImageSyntax.Match(text, j) is { Success: true } image)
             {
                 j += image.Length - 1;
@@ -645,7 +656,9 @@ public static partial class Markdown
             string s = rich.Text[a..z];
             Update(marks);
             output.Clear();
-            if (ink.Image is { } image)
+            if (ink.Image is { Width: not null } resized)
+                output.Append(WriteImageTag(resized));
+            else if (ink.Image is { } image)
             {
                 var alt = Regex.Replace(image.Alt.ReplaceLineEndings(" "), @"[\\\[\]*_`~<&]", @"\$0");
                 var path = image.Target;
@@ -675,7 +688,7 @@ public static partial class Markdown
                             continue;
                         }
                     }
-                    if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i))) ||
+                    if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i) || ReadImageTag(s, i, out _) != null)) ||
                         (c == '&' && (s.AsSpan(i).StartsWith(SpaceEntity) || cell && s.AsSpan(i).StartsWith(TabEntity)))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c) ||
                         (c == '!' && i == s.Length - 1 && z < rich.Length && rich.Styles[z].Link != null && ink.Link == null))

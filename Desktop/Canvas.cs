@@ -48,8 +48,11 @@ public sealed partial class EditorSurface
             {
                 for (int i = 0; i < rows.Count; i++)
                     if (rows[i].Bottom + 16 > viewport.Top && rows[i].Y - 16 < viewport.Bottom) DrawRow(rows[i]);
+                foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
+                svgWidths.Clear();
                 if (Editor.Current.Cell != null && IsFocused)
                     dc.DrawRectangle(null, new Pen(Accent, 1.5), rows[Editor.Row].CellBox);
+                DrawResizeHandle();
                 if (Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
                     Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 15, 17, C("A1ABA8"));
                 if (IsFocused && !Editor.HasSelection)

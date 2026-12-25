@@ -11,6 +11,8 @@ public sealed partial class EditorSurface
     {
         public CancellationTokenSource? Pending;
         public Bitmap? Image;
+        public byte[]? Svg;
+        public int RenderWidth;
         public string? Error;
         public double Ratio;
         public double NaturalWidth = double.PositiveInfinity;
@@ -20,11 +22,17 @@ public sealed partial class EditorSurface
             Pending = null;
             Image?.Dispose();
             Image = null;
+            Svg = null;
         }
     }
 
     private readonly Dictionary<Block, FigureSlot> figures = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DocumentImage, FigureSlot> images = [];
+    private readonly Dictionary<FigureSlot, int> svgWidths = [];
+
+    // 표시 너비가 달라도 한 파일의 픽셀과 정제한 SVG는 공유한다.
+    private static DocumentImage ImageKey(DocumentImage image) =>
+        image.Width == null ? image : image with { Width = null };
     internal IDiagramRenderer DiagramRenderer { get; set; } = new DiagramRenderer();
     internal event Action? DiagramRequested;
     internal bool DarkDiagrams { get; private set; }
@@ -69,7 +77,7 @@ public sealed partial class EditorSurface
     {
         if (images.Count > 0)
         {
-            var used = Editor.Doc.Blocks.SelectMany(b => b.Content.Images()).Select(pair => pair.Image).ToHashSet();
+            var used = Editor.Doc.Blocks.SelectMany(b => b.Content.Images()).Select(pair => ImageKey(pair.Image)).ToHashSet();
             foreach (var key in images.Keys.Where(image => !used.Contains(image)).ToArray())
             {
                 var slot = images[key];
@@ -116,9 +124,11 @@ public sealed partial class EditorSurface
             if (pending.IsCancellationRequested) return;
             if (image != null)
             {
-                var bitmap = await ImageStore.Load(image, Model.ImageDirectory, pending.Token, Model.RemoteImages);
+                var (bitmap, svg) = await ImageStore.LoadForDisplay(image, Model.ImageDirectory, pending.Token, Model.RemoteImages);
                 if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
                 slot.Image = bitmap;
+                slot.Svg = svg;
+                slot.RenderWidth = bitmap.PixelSize.Width;
                 slot.NaturalWidth = bitmap.PixelSize.Width;
                 slot.Ratio = (double)bitmap.PixelSize.Height / bitmap.PixelSize.Width;
             }
@@ -153,6 +163,33 @@ public sealed partial class EditorSurface
         else if (cache.Remove(block, out var old)) old.Layout.Dispose();
         arranged = null;
         Refresh(follow);
+    }
+
+    private async void RedrawSvg(FigureSlot slot, int width)
+    {
+        if (slot.Pending != null || slot.RenderWidth == width || slot.Svg is not { } svg) return;
+        using var pending = new CancellationTokenSource();
+        slot.Pending = pending;
+        try
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var bitmap = await Task.Run(() => ImageStore.Decode(StaticSvg.Render(svg, width)), pending.Token);
+            if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
+            slot.Image?.Dispose();
+            slot.Image = bitmap;
+            slot.RenderWidth = width;
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception)
+        {
+            // 더 큰 비트맵을 만들지 못해도 기존 그림은 유지하고 같은 요청을 반복하지 않는다.
+            if (!pending.IsCancellationRequested) slot.RenderWidth = width;
+        }
+        finally
+        {
+            if (slot.Pending == pending) slot.Pending = null;
+        }
+        InvalidateVisual();
     }
 
     private int? FigureAt(Point point)

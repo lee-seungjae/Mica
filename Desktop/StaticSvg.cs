@@ -52,7 +52,7 @@ internal static class StaticSvg
         return result;
     }
 
-    internal static byte[] Render(byte[] bytes)
+    internal static byte[] Sanitize(byte[] bytes)
     {
         if (bytes.Length > 512 * 1024) throw new InvalidDataException();
         using var reader = XmlReader.Create(new MemoryStream(bytes), new XmlReaderSettings
@@ -64,15 +64,32 @@ internal static class StaticSvg
         int count = 0;
         using var safe = new MemoryStream();
         Clean(root, 0, ref count).Save(safe, SaveOptions.DisableFormatting);
-        safe.Position = 0;
+        return safe.ToArray();
+    }
+
+    internal static byte[] Render(byte[] sanitized, int? pixelWidth = null)
+    {
+        using var safe = new MemoryStream(sanitized, false);
         using var svg = new SKSvg();
         var picture = svg.Load(safe) ?? throw new InvalidDataException();
         var bounds = picture.CullRect;
         if (!(bounds.Width > 0 && bounds.Height > 0 && bounds.Width <= 4096 && bounds.Height <= 4096 &&
             bounds.Width * bounds.Height <= 4_000_000)) throw new InvalidDataException();
-        using var bitmap = new SKBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height));
+        // 화면 배율이 높아져도 초기 로딩과 같은 픽셀 한도를 지킨다.
+        double ratio = (double)bounds.Height / bounds.Width;
+        int width = (int)Math.Ceiling(bounds.Width);
+        if (pixelWidth.HasValue)
+        {
+            double limit = Math.Min(4096, Math.Min(4096 / ratio, Math.Sqrt(4_000_000 / ratio)));
+            width = Math.Clamp(pixelWidth.Value, 1, Math.Max(1, (int)limit));
+        }
+        int height = pixelWidth.HasValue
+            ? (int)Math.Clamp(Math.Round(width * ratio), 1, Math.Min(4096, 4_000_000 / width))
+            : (int)Math.Ceiling(bounds.Height);
+        using var bitmap = new SKBitmap(width, height);
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
+        canvas.Scale(width / bounds.Width, height / bounds.Height);
         canvas.Translate(-bounds.Left, -bounds.Top);
         canvas.DrawPicture(picture);
         using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);

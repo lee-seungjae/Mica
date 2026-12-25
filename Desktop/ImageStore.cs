@@ -75,7 +75,7 @@ internal static class ImageStore
         CheckSize(codec.Info.Width, codec.Info.Height);
     }
 
-    private static Bitmap Decode(byte[] bytes)
+    internal static Bitmap Decode(byte[] bytes)
     {
         Validate(bytes);
         using var stream = new MemoryStream(bytes, false);
@@ -107,20 +107,25 @@ internal static class ImageStore
     }
 
     internal static async Task<Bitmap> Load(DocumentImage image, string? directory, CancellationToken token = default,
-        RemoteImageSource? remote = null, bool cachedOnly = false)
+        RemoteImageSource? remote = null, bool cachedOnly = false) =>
+        (await LoadForDisplay(image, directory, token, remote, cachedOnly)).Bitmap;
+
+    internal static async Task<(Bitmap Bitmap, byte[]? Svg)> LoadForDisplay(DocumentImage image,
+        string? directory, CancellationToken token, RemoteImageSource? remote, bool cachedOnly = false)
     {
         byte[] data;
+        byte[]? svg = null;
         if (!image.Data.IsEmpty)
             data = ImmutableCollectionsMarshal.AsArray(image.Data)!;
         else if (RemoteUri(image) is { } uri && remote != null)
-            data = await remote.Read(uri, token, cachedOnly);
+            (data, svg) = await remote.Read(uri, token, cachedOnly);
         else
         {
             var path = Resolve(image, directory) ?? throw new FileNotFoundException();
             await using var stream = File.OpenRead(path);
             data = await Read(stream, token);
         }
-        return await Task.Run(() => Decode(data), token);
+        return (await Task.Run(() => Decode(data), token), svg);
     }
 
     // 먼저 필요한 이미지를 저장한다. 성공한 뒤에만 해당 상대 경로를 본문에 기록한다.

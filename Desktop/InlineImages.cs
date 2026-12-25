@@ -54,13 +54,14 @@ public sealed partial class EditorSurface
         var runs = new Dictionary<int, ImageRun>();
         foreach (var (at, image) in block.Content.Images())
         {
-            if (!images.TryGetValue(image, out var slot))
+            var key = ImageKey(image);
+            if (!images.TryGetValue(key, out var slot))
             {
-                images.Add(image, slot = new());
+                images.Add(key, slot = new());
                 if (!Model.LoadRemoteImages && ImageStore.RemoteUri(image) != null)
                     slot.Error = ImageStore.FailureMessage(image, Model.RemoteImages);
             }
-            double w = Math.Min(width, slot.NaturalWidth);
+            double w = Math.Min(width, DisplayWidth(block, at, image, slot));
             var size = slot.Ratio > 0 ? new Size(w, Math.Ceiling(w * slot.Ratio))
                 : block.IsImageParagraph ? new Size(width, slot.Error == null ? 62 : 72)
                 : new Size(Math.Min(width, Math.Clamp(34 + image.Alt.Length * 13, 90, 240)), 24);
@@ -96,6 +97,12 @@ public sealed partial class EditorSurface
             var slot = run.Slot;
             var ink = row.Block.Content.Styles[run.Offset];
             var image = ink.Image!;
+            if (slot.Svg != null && resize == null)
+            {
+                // 여러 위치에 같은 배지가 있으면 가장 큰 표시 크기 한 번만 그린다.
+                int pixels = (int)Math.Ceiling(rect.Width * (Avalonia.Controls.TopLevel.GetTopLevel(this)?.RenderScaling ?? 1));
+                svgWidths[slot] = Math.Max(pixels, svgWidths.GetValueOrDefault(slot));
+            }
             if (slot.Image == null)
             {
                 if (slot.Pending == null && slot.Error == null) LoadFigure(row.Block, slot, image);

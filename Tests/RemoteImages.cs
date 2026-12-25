@@ -69,7 +69,7 @@ static class RemoteImages
             return Task.FromResult(response);
         });
         using var source = new RemoteImageSource(handler: server);
-        Task<byte[]> Read(string path) => source.Read(new Uri(url, path), default);
+        Task<RemoteImageData> Read(string path) => source.Read(new Uri(url, path), default);
         await Fails(source.Read(url, default), "기본 설정에서는 접속하지 않음");
         source.SetEnabled(true);
         foreach (string address in new[] { "file:///tmp/a.png", "ftp://example.org/img", "https://user:pass@example.org",
@@ -79,7 +79,7 @@ static class RemoteImages
         Eq(server.Count, 0, "접속 전에 차단");
         Eq(RemoteImageHttp.PublicAddress(IPAddress.Parse("8.8.8.8")), true, "공인 IPv4");
         Eq(RemoteImageHttp.PublicAddress(IPAddress.Parse("2606:4700:4700::1111")), true, "공인 IPv6");
-        var data = await source.Read(url, default);
+        var data = (await source.Read(url, default)).Bytes;
         using var bitmap = SKBitmap.Decode(data);
         Eq(bitmap.Width, 101, "확장자가 없는 SVG 배지의 실제 너비");
         Eq(bitmap.GetPixel(45, 5), new SKColor(0x12, 0x76, 0x69), "배지 배경색");

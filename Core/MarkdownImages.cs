@@ -1,0 +1,63 @@
+using System.Globalization;
+using System.Net;
+using System.Text.RegularExpressions;
+
+namespace Mica;
+
+public static partial class Markdown
+{
+    // 한 줄짜리 img만 읽는다. 따옴표 안의 >와 ]는 태그나 바깥 링크를 닫지 않는다.
+    private const string ImageAttribute =
+        """[ \t]+(?<key>[a-z_:][\w.:-]*)[ \t]*=[ \t]*""" +
+        """(?:"(?<value>[^"\r\n]*)"|'(?<value>[^'\r\n]*)'|(?<value>(?:[^\s"'=<>`/]|/(?!>))+))""";
+    private static readonly Regex ImageTag = new(
+        @"\G<img(?>(?:" + ImageAttribute + @")+)[ \t]*/?>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static DocumentImage? ReadImageTag(string text, int start, out int length)
+    {
+        length = 0;
+        if (!text.AsSpan(start).StartsWith("<img", StringComparison.OrdinalIgnoreCase)) return null;
+        var tag = ImageTag.Match(text, start);
+        if (!tag.Success) return null;
+        var keys = tag.Groups["key"].Captures;
+        var values = tag.Groups["value"].Captures;
+        string? path = null;
+        string alt = "", title = "";
+        int? width = null;
+        for (int i = 0; i < keys.Count; i++)
+        {
+            string value = WebUtility.HtmlDecode(values[i].Value);
+            if (value.Any(c => c is '\r' or '\n' or '\0')) return null;
+            switch (keys[i].Value.ToLowerInvariant())
+            {
+                case "src": path = value; break;
+                case "alt": alt = value; break;
+                case "title":
+                    title = " \"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+                    break;
+                case "width":
+                    string pixels = value.Trim();
+                    if (pixels.EndsWith("px", StringComparison.OrdinalIgnoreCase)) pixels = pixels[..^2];
+                    if (int.TryParse(pixels, NumberStyles.None, CultureInfo.InvariantCulture, out int w) && w > 0)
+                        width = w;
+                    break;
+            }
+        }
+        if (path == null) return null;
+        length = tag.Length;
+        return new DocumentImage(alt, path) { Width = width, Title = title };
+    }
+
+    private static string WriteImageTag(DocumentImage image)
+    {
+        static string Attribute(string value) => WebUtility.HtmlEncode(value.ReplaceLineEndings(" "));
+        string title = image.Title.Trim();
+        if (title.Length >= 2)
+        {
+            string value = Regex.Replace(title[1..^1], """\\([\\"'])""", "$1");
+            title = $" title=\"{Attribute(value)}\"";
+        }
+        return $"<img src=\"{Attribute(image.Target)}\" alt=\"{Attribute(image.Alt)}\" width=\"{image.Width}\"{title}>";
+    }
+}

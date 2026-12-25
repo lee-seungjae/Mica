@@ -50,6 +50,7 @@ public sealed partial class EditorSurface : Control
         };
         SizeChanged += (_, _) =>
         {
+            if (resize != null) CancelPointer();
             arranged = null;
             upstream = false;
             Refresh(follow: false);
@@ -65,6 +66,7 @@ public sealed partial class EditorSurface : Control
         ClearLayoutCache();
         textCursor.Dispose();
         handCursor.Dispose();
+        resizeCursor.Dispose();
     }
 
     internal void PrepareCommand()
@@ -83,6 +85,7 @@ public sealed partial class EditorSurface : Control
 
     internal void OnEditorChanged()
     {
+        if (resize != null) CancelPointer();
         if (!ReferenceEquals(arranged, Editor.Doc)) ShowLinkHint(null);
         if (!ReferenceEquals(displayedEditor, Editor))
         {
@@ -124,6 +127,7 @@ public sealed partial class EditorSurface : Control
 
     protected override void OnTextInput(TextInputEventArgs e)
     {
+        if (resize != null) { e.Handled = true; return; }
         if (Model.Busy || e.Text is not { Length: > 0 } text) return;
         Editor.Insert(text);
         e.Handled = true;
@@ -191,6 +195,7 @@ public sealed partial class EditorSurface : Control
         pressedLink = null;
         dragging = false;
         dragOrigin = null;
+        EndResize(false);
         if (pointer?.Captured == this) pointer.Capture(null);
     }
 
@@ -222,6 +227,13 @@ public sealed partial class EditorSurface : Control
         ime.Finish();
         preferredX = null;
         var point = e.GetPosition(this);
+        if (e.KeyModifiers == KeyModifiers.None && BeginResize(point))
+        {
+            pressedPointer = e.Pointer;
+            e.Pointer.Capture(this);
+            e.Handled = true;
+            return;
+        }
         if (FigureAt(point) is int index)
         {
             var row = rows[index];
@@ -273,6 +285,12 @@ public sealed partial class EditorSurface : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         var point = e.GetPosition(this);
+        if (resize != null && pressedPointer == e.Pointer)
+        {
+            PreviewResize(point);
+            e.Handled = true;
+            return;
+        }
         if (dragging && pressedPointer == e.Pointer && Editor.Composition == null)
         {
             if (dragOrigin is { } origin)
@@ -287,6 +305,12 @@ public sealed partial class EditorSurface : Control
             MoveVisualCaret(pos, true, trailing);
             return;
         }
+        if (e.KeyModifiers == KeyModifiers.None && OnGrip(point))
+        {
+            ShowLinkHint(null);
+            Cursor = resizeCursor;
+            return;
+        }
         var link = LinkAt(point);
         ShowLinkHint(link);
         bool hand = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null ||
@@ -297,6 +321,11 @@ public sealed partial class EditorSurface : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         if (e.Pointer != pressedPointer) return;
+        if (resize != null)
+        {
+            PreviewResize(e.GetPosition(this));
+            EndResize(!Model.Busy);
+        }
         var task = pressedTask;
         var link = pressedLink;
         CancelPointer();
@@ -313,6 +342,12 @@ public sealed partial class EditorSurface : Control
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (resize != null)
+        {
+            if (e.Key == Key.Escape) CancelPointer();
+            e.Handled = true;
+            return;
+        }
         if (Model.Busy) return;
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         bool ctrl = CommandModifier(e.KeyModifiers);

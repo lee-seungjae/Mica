@@ -59,7 +59,7 @@ internal static class RemoteImageHttp
         ConnectCallback = Connect, PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     };
 
-    internal static async Task<(byte[] Data, TimeSpan Lifetime)> Download(HttpClient client, Uri uri, CancellationToken token)
+    internal static async Task<(RemoteImageData Data, TimeSpan Lifetime)> Download(HttpClient client, Uri uri, CancellationToken token)
     {
         var lifetime = TimeSpan.FromMinutes(5);
         for (int hop = 0; hop <= 4 && Allowed(uri); hop++)
@@ -82,11 +82,15 @@ internal static class RemoteImageHttp
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             var bytes = await ImageStore.Read(stream, token, limit).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            byte[]? svg = null;
             if (response.Content.Headers.ContentType?.MediaType?.Equals("image/svg+xml", StringComparison.OrdinalIgnoreCase) == true ||
                 uri.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
-                bytes = StaticSvg.Render(bytes);
+            {
+                svg = StaticSvg.Sanitize(bytes);
+                bytes = StaticSvg.Render(svg);
+            }
             ImageStore.Validate(bytes);
-            return (bytes, lifetime);
+            return (new RemoteImageData(bytes, svg), lifetime);
         }
         throw new IOException("외부 이미지 주소나 리디렉션을 확인해 주세요.");
     }
