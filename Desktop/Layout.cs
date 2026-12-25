@@ -18,11 +18,15 @@ public sealed partial class EditorSurface
     private double? preferredX;
     private sealed record LayoutEntry(double Width, TextLayout Layout, InlineCode? Code)
     {
+        public TextAlignment Alignment { get; init; }
         public PlacedImage[] Images { get; init; } = [];
     }
     private sealed record Row(Block Block, LayoutEntry Entry, int Start, double X, double Y, double Width, FigureSlot? Figure)
     {
         public TextLayout Layout => Entry.Layout;
+        public double CellHeight { get; init; }
+        public bool StripeRow { get; init; }
+        public Rect CellBox => new(X - CellPadding, Y - 6, Width + CellPadding * 2, CellHeight);
         private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
         private int Source(int offset) => Entry.Code?.Source(offset) ?? offset;
         public int? ImageAt(Point point)
@@ -42,7 +46,7 @@ public sealed partial class EditorSurface
 
         public double Height => Figure == null ? Layout.Height :
             Figure.Error != null ? Layout.Height + 50 : Figure.Ratio > 0 ? Math.Ceiling(Width * Figure.Ratio) : 62;
-        public double Bottom => Y + Height;
+        public double Bottom => CellHeight == 0 ? Y + Height : CellBox.Bottom;
         public double MarkerY => Entry.Images.Length == 0 ? Y + 15 : Y + Layout.TextLines[0].Baseline - 6;
         public Rect Box => new(X, Y, Width, Height);
         public int LineAt(int offset, bool trailing) => Figure != null ? 0 :
@@ -144,7 +148,7 @@ public sealed partial class EditorSurface
         if (inline) size = InlineCode.FontSize(size * InlineCode.Scale);
         var family = inline ? InlineCode.Font : b.Kind == Kind.Code ? Mono : Fonts;
         var face = new Typeface(family, ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
-            IsHeading(b) || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal);
+            IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal);
         var brush = ink.Link != null ? Accent : b.Done ? DoneInk : inline ? InlineCode.Foreground :
             b.Kind == Kind.Quote ? Accent : b.Kind == Kind.Code ? CodeInk : IsHeading(b) ? InkColor : BodyInk;
         return new GenericTextRunProperties(face, size, foregroundBrush: brush,
@@ -152,26 +156,26 @@ public sealed partial class EditorSurface
                 ink.Link != null ? TextDecorations.Underline : null);
     }
 
-    private LayoutEntry Layout(Block block, double width)
+    private LayoutEntry Layout(Block block, double width, TextAlignment alignment = TextAlignment.Left)
     {
         if (cache.TryGetValue(block, out var entry))
         {
-            if (entry.Width == width) return entry;
+            if (entry.Width == width && entry.Alignment == alignment) return entry;
             entry.Layout.Dispose();
         }
         var style = StyleFor(block, default);
         var (display, overrides, code) = PrepareText(block, style.FontRenderingEmSize);
         if (block.Content.HasImages)
-            return cache[block] = LayoutImages(block, width, style, display, overrides, code);
+            return cache[block] = LayoutImages(block, width, style, display, overrides, code, alignment);
         if (block.IsMermaid)
         {
             if (figures[block].Error == null) display = "";
             else if (display.Length > 50000) display = display[..1000] + "…";
         }
         var layout = new TextLayout(display, style.Typeface, style.FontRenderingEmSize, style.ForegroundBrush,
-            textWrapping: TextWrapping.Wrap, maxWidth: width, textDecorations: style.TextDecorations,
+            textAlignment: alignment, textWrapping: TextWrapping.Wrap, maxWidth: width, textDecorations: style.TextDecorations,
             lineHeight: style.FontRenderingEmSize * (IsHeading(block) ? 1.4 : 1.72), textStyleOverrides: overrides);
-        return cache[block] = new(width, layout, code);
+        return cache[block] = new(width, layout, code) { Alignment = alignment };
     }
 
     internal void ClearLayoutCache()
@@ -194,8 +198,16 @@ public sealed partial class EditorSurface
         double y = viewport.Top + Math.Max(39, searchInset + 15);
         rows.Clear();
         int pos = 0;
-        foreach (var block in Editor.Doc.Blocks)
+        for (int index = 0; index < Editor.Doc.Blocks.Count; index++)
         {
+            var block = Editor.Doc.Blocks[index];
+            if (block.Cell != null)
+            {
+                var table = TableRange.At(Editor.Doc, index);
+                LayoutTable(table, x, width, ref pos, ref y);
+                index = table.End - 1;
+                continue;
+            }
             bool panel = block.Kind is Kind.Quote or Kind.Code;
             var figure = SlotFor(block);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
@@ -265,7 +277,14 @@ public sealed partial class EditorSurface
     private Row NearestRow(Point point)
     {
         EnsureRows();
-        return rows.MinBy(r => Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)))!;
+        return rows.MinBy(r =>
+        {
+            if (r.Block.Cell == null) return (Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)), 0d);
+            var rect = r.CellBox;
+            double dx = Math.Max(0, Math.Max(rect.Left - point.X, point.X - rect.Right));
+            double dy = Math.Max(0, Math.Max(rect.Top - point.Y, point.Y - rect.Bottom));
+            return (dy, dx);
+        })!;
     }
 
     private int Hit(Point point, out bool trailing)
@@ -307,7 +326,7 @@ public sealed partial class EditorSurface
         int line = row.LineAt(Editor.Caret, upstream) + step;
         if (row.Figure != null || line < 0 || line >= row.Layout.TextLines.Count)
         {
-            index += step;
+            index = AdjacentRow(index, step, x);
             if (index < 0 || index >= rows.Count) return;
             row = rows[index];
             line = down ? 0 : row.Layout.TextLines.Count - 1;

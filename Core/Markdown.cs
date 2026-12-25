@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Mica;
 
-public static class Markdown
+public static partial class Markdown
 {
     private const string ListMarker =
         @"(?:(?<bullet>[-*+])(?<gap>[ \t]+|$)(?:\[(?<task>[ xX])\](?:[ \t]+|$))?|(?<number>\d{1,9})[.)](?<gap>[ \t]+|$))";
@@ -96,6 +96,14 @@ public static class Markdown
                     { UnclosedFence = end == count ? marker : null };
                 i = Math.Min(end, count - 1);
             }
+            else if (i + 1 < count && ReadTable(lines, ref i, blocks))
+            {
+                int end = lines[i].Index + Raw(i).Length;
+                while (++i < count && Blank(i)) { }
+                blocks[^1] = blocks[^1] with { Eol = source[end..lines[i].Index] };
+                path.Visit(blocks[^1]);
+                continue;
+            }
             else if (Rule.IsMatch(raw))
                 block = new(Kind.Rule, Rich.Plain(""), "");
             else
@@ -137,7 +145,8 @@ public static class Markdown
                 }
                 while (true)
                 {
-                    bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1), column);
+                    bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1), column) &&
+                        !(kind == Kind.Body && i + 2 < count && TableHeader(Raw(i + 1), Raw(i + 2)) != null);
                     string part = text;
                     bool hard = false;
                     if (more)
@@ -201,7 +210,7 @@ public static class Markdown
             return Columns(next.AsSpan(0, next.Length - trimmed.Length)) >= column && !Prefix.IsMatch(trimmed);
         }
         if (kind != Kind.Body || Prefix.IsMatch(next) || Fence.IsMatch(next) || Rule.IsMatch(next)) return false;
-        // 주변 문단을 편집해도 아직 지원하지 않는 표의 행과 들여쓴 코드가 문단에 합쳐지지 않도록 한다.
+        // 주변 문단을 편집해도 파이프로 시작하는 줄과 들여쓴 코드가 문단에 합쳐지지 않도록 한다.
         return !current.TrimStart().StartsWith('|') && !next.TrimStart().StartsWith('|') &&
             !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
     }
@@ -379,17 +388,23 @@ public static class Markdown
         for (int i = 0; i < doc.Blocks.Count; i++)
         {
             var block = doc.Blocks[i];
-            bool last = i == doc.Blocks.Count - 1;
-            if (block.IsList)
+            if (block.Cell != null)
+            {
+                path.Visit(block);
+                WriteTableRow(output, doc, ref i);
+                block = doc.Blocks[i];
+            }
+            else if (block.IsList)
                 output.Append(SerializeList(block, doc.NewLine, path));
             else
             {
                 path.Visit(block);
-                if (!last && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
+                if (i + 1 < doc.Blocks.Count && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
                     output.Append(SpaceEntity);
                 else
                     output.Append(Serialize(block, doc.NewLine));
             }
+            bool last = i == doc.Blocks.Count - 1;
             // 파일 끝은 닫는 펜스를 대신한다. 원문 뒤에 다른 블록이 생긴 경우에만 직접 닫는다.
             if (!last && block.Source != null && block.UnclosedFence is { } marker)
                 output.Append(doc.NewLine).Append(marker);
@@ -413,6 +428,8 @@ public static class Markdown
 
     private static bool NeedsParagraphGap(Block left, Block right, ListPath path)
     {
+        if (left.Cell != null && right.Cell is { Header: false }) return false;
+        if (left.Cell != null || right.Cell != null) return left.Source == null || right.Source == null;
         // 내어쓰기만으로 기존 형제가 새 부모와 자식이 될 수 있다. 원래 붙어 있던 원문만 예외로 둔다.
         if (NeedsListGap(left, right))
             return !right.OriginalTightStart || left.Source == null || right.Source == null || right.OriginalNumber != right.Number ||
@@ -590,7 +607,7 @@ public static class Markdown
     }
 
     // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
-    private static string Inline(Rich rich)
+    private static string Inline(Rich rich, bool cell = false)
     {
         var output = new StringBuilder();
         var parts = new List<string>();
@@ -659,7 +676,7 @@ public static class Markdown
                         }
                     }
                     if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i))) ||
-                        (c == '&' && s.AsSpan(i).StartsWith(SpaceEntity))) output.Append('\\');
+                        (c == '&' && (s.AsSpan(i).StartsWith(SpaceEntity) || cell && s.AsSpan(i).StartsWith(TabEntity)))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c) ||
                         (c == '!' && i == s.Length - 1 && z < rich.Length && rich.Styles[z].Link != null && ink.Link == null))
                         output.Append('\\');

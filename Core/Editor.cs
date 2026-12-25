@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Mica;
 
-public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
+public sealed partial class Editor(Document initial, TimeProvider? timeProvider = null)
 {
     // 직접 켜거나 끈 속성만 고정한다. 예를 들어 굵은 글자 사이에서 기울임을 켜고
     // 왼쪽 글자를 지우면 기울임은 남고 굵기는 새 경계에서 다시 결정된다.
@@ -73,7 +73,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     public int Start => Math.Min(Anchor, Caret);
     public int End => Math.Max(Anchor, Caret);
     public bool HasSelection => Anchor != Caret;
-    public string SelectedText => Doc.Text.AsSpan(Start, End - Start).Contains('\uFFFC')
+    public string SelectedText => Doc.Text.AsSpan(Start, End - Start).Contains('\uFFFC') ||
+        Doc.Text.AsSpan(Start, End - Start).Contains('\n') && Doc.Blocks.Any(b => b.Cell != null)
         ? CopySelection().PlainText : Doc.Text[Start..End];
     public int Row => Doc.Locate(Caret).Index;
     public Block Current => Doc.Blocks[Row];
@@ -261,6 +262,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         var (j, b) = doc.Locate(to);
         var first = doc.Blocks[i];
         var last = doc.Blocks[j];
+        if (first.Cell != null || last.Cell != null)
+            return ReplaceCells(i, a, j, b, Rich.Plain(text, lineBreak ? default : Style));
         if (i < j && !first.IsMermaid && !last.IsMermaid && (first.Kind == Kind.Code || last.Kind == Kind.Code))
         {
             // 일반 입력도 IME의 선택 교체와 같이 삭제 후 남은 블록에 입력한다.
@@ -396,11 +399,39 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             to = Doc.Blocks[--last].Length;
         var blocks = ImmutableList.CreateBuilder<Block>();
         int baseDepth = Doc.Blocks[first].Depth;
+        TableRange? table = null;
+        bool fullTable = false;
         for (int i = first; i <= last; i++)
         {
             var block = Doc.Blocks[i];
             baseDepth = Math.Min(baseDepth, block.Depth);
             int a = i == first ? from : 0, b = i == last ? to : block.Length;
+            if (block.Cell is { } cell)
+            {
+                if (table == null || i >= table.Value.End)
+                {
+                    var region = TableRange.At(Doc, i);
+                    table = region;
+                    fullTable = (first < region.Start || first == region.Start && from == 0) &&
+                        (last >= region.End || last == region.End - 1 && to == Doc.Blocks[region.End - 1].Length);
+                }
+                if (fullTable)
+                {
+                    bool rowEnd = cell.Column == table.Value.Columns - 1;
+                    blocks.Add(block with { Source = null, Cell = cell with { Divider = null, Extra = null },
+                        Eol = i == last || !rowEnd ? "" : i + 1 == table.Value.End ? ParagraphGap : Doc.NewLine });
+                    continue;
+                }
+                // 표 일부만 복사할 때에는 선택한 셀의 서식을 유지한 채 열 사이를 탭으로 잇는다.
+                if (i > first && cell.Column > 0)
+                {
+                    var line = blocks[^1];
+                    blocks[^1] = line.Edit(line.Content + Rich.Plain("\t") + block.Content.Slice(a, b - a))
+                        with { Eol = i == last ? "" : ParagraphGap };
+                    continue;
+                }
+                block = block.As(Kind.Body);
+            }
             // 제목이나 할 일 항목의 일부만 복사하면 붙여넣을 문단의 서식을 유지한다.
             if (first == last && (a != 0 || b != block.Length)) block = block.As(Kind.Body);
             blocks.Add(block with
@@ -426,17 +457,40 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         else Paste(paste);
     }
 
-    public void Paste(Document paste)
+    public void Paste(Document paste) => Paste(paste, focusTable: false);
+
+    private void Paste(Document paste, bool focusTable)
     {
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
         var last = Doc.Blocks[j];
+        // 선택 범위에 양 끝의 표가 통째로 들어가면 일반 블록처럼 교체한다.
+        if (i < j && (first.Cell == null || a == 0 && first.Cell.First) &&
+            (last.Cell == null || b == last.Length && TableRange.At(Doc, j).End == j + 1))
+        {
+            if (first.Cell != null) first = first.As(Kind.Body);
+            if (last.Cell != null) last = last.As(Kind.Body);
+        }
+        if (first.Cell != null || last.Cell != null)
+        {
+            // 셀 안에 붙여넣은 여러 문단은 셀 내부 줄바꿈으로, 이미지 파일은 나란히 둔다.
+            var content = Rich.Plain("");
+            bool pictures = paste.Blocks.All(block => block.IsImageParagraph);
+            for (int k = 0; k < paste.Blocks.Count; k++)
+            {
+                var part = paste.Blocks[k];
+                if (k > 0 && !pictures) content += Rich.Plain(part.Cell is { Column: > 0 } ? "\t" : "\n");
+                content += part.Content;
+            }
+            Apply(ReplaceCells(i, a, j, b, content));
+            return;
+        }
         bool separateFirst = paste.Blocks[0].IsImageParagraph && !paste.StartsInline;
         bool separateLast = paste.Blocks[^1].IsImageParagraph && !paste.EndsInline;
         bool images = separateFirst && separateLast && paste.Blocks.All(block => block.IsImageParagraph);
-        if (images && (first is { Kind: Kind.Code, IsMermaid: false } ||
-            !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1))
+        if (images && first is { Kind: Kind.Code, IsMermaid: false } ||
+            (images || focusTable) && !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1)
         {
             // 코드 안과 자식이 있는 목록 끝에서는 블록을 나누지 않고 그 뒤에 삽입한다.
             i = j = first.IsList ? Doc.SubtreeEnd(i) - 1 : i;
@@ -500,6 +554,12 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         }
         blocks[^1] = blocks[^1] with { Eol = last.Eol };
         var next = Doc.Change(i, j - i + 1, blocks);
+        if (focusTable)
+        {
+            int head = next.Start(i + (blocks[0].Cell == null ? 1 : 0));
+            Apply(new(next, head, head));
+            return;
+        }
         // 새 블록 경계까지 지나서, 선택 영역 뒤에 남아 있던 글자 바로 앞에 놓는다.
         int pos = follow ? next.Start(i + blocks.Count)
             : next.Start(i + blocks.Count - 1) + blocks[^1].Length - (last.Length - b);
@@ -679,7 +739,8 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     {
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         var selected = Doc.Blocks.GetRange(first, last - first + 1);
-        bool Keep(Block block) => block.Kind == kind || kind is Kind.Code or Kind.Rule && block.Content.HasImages;
+        if (kind == Kind.Cell) return;
+        bool Keep(Block block) => block.Cell != null || block.Kind == kind || kind is Kind.Code or Kind.Rule && block.Content.HasImages;
         if (selected.All(Keep)) return;
         var blocks = new List<Block>();
         foreach (var block in selected)
@@ -779,6 +840,11 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
     public void Enter(bool after = false, bool lineBreak = false)
     {
         var row = Current;
+        if (row.Cell != null && !lineBreak)
+        {
+            EnterCell(after);
+            return;
+        }
         if (lineBreak && !after && row.Kind != Kind.Rule && !row.IsMermaid)
         {
             // 줄바꿈 자체에는 서식을 저장하지 않고 다음 입력에만 본문 서식을 이어 준다.
@@ -866,6 +932,7 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
             return;
         }
         if (HasSelection) { Insert(""); return; }
+        if (current.Cell != null && (backward ? offset == 0 : offset == current.Length)) return;
         if (backward && offset == 0 && row > 0 && Doc.Blocks[row - 1].IsMermaid ||
             !backward && offset == current.Length && row + 1 < Doc.Blocks.Count && Doc.Blocks[row + 1].IsMermaid)
         {

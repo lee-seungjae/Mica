@@ -163,7 +163,7 @@ public sealed partial class EditorSurface : Control
         foreach (var row in rows)
         {
             if (row.Y > point.Y) break;
-            if (row.Bottom <= point.Y) continue;
+            if (row.Bottom <= point.Y || row.Block.Cell != null && !row.CellBox.Contains(point)) continue;
             if (row.Figure != null) return null;
             if (row.ImageAt(point) is int at) return row.Block.Content.Styles[at].Link;
             int index = row.CharacterAt(point, out bool inside);
@@ -320,7 +320,7 @@ public sealed partial class EditorSurface : Control
         {
             if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y or Key.F or Key.H)
                 e.Handled = true;
-            if (e.Key == Key.Tab && Editor.Current.IsList) e.Handled = true;
+            if (e.Key == Key.Tab && (Editor.Current.IsList || Editor.Current.Cell != null)) e.Handled = true;
             return;
         }
         if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
@@ -358,6 +358,9 @@ public sealed partial class EditorSurface : Control
             case Key.Enter when !ctrl && !shift && Editor.Current.IsMermaid:
                 Command(() => DiagramRequested?.Invoke()); return;
             case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
+            case Key.Tab when !ctrl && Editor.Current.Cell != null:
+                Editor.TabCell(shift);
+                break;
             case Key.Tab when !ctrl && Editor.Current.IsList:
                 if (shift) Command(Model.Outdent);
                 else Command(Model.Indent);

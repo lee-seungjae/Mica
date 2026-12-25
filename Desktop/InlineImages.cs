@@ -49,7 +49,7 @@ public sealed partial class EditorSurface
     private sealed record PlacedImage(ImageRun Run, Rect Bounds);
 
     private LayoutEntry LayoutImages(Block block, double width, TextRunProperties style, string display,
-        List<ValueSpan<TextRunProperties>> overrides, InlineCode? code)
+        List<ValueSpan<TextRunProperties>> overrides, InlineCode? code, TextAlignment alignment)
     {
         var runs = new Dictionary<int, ImageRun>();
         foreach (var (at, image) in block.Content.Images())
@@ -62,7 +62,7 @@ public sealed partial class EditorSurface
             runs.Add(code?.Display(at) ?? at, new(at, slot, size, style));
         }
         var source = new ImageTextSource(display, style, overrides, runs);
-        var paragraph = new GenericTextParagraphProperties(style, textWrapping: TextWrapping.Wrap);
+        var paragraph = new GenericTextParagraphProperties(style, textAlignment: alignment, textWrapping: TextWrapping.Wrap);
         var layout = new TextLayout(source, paragraph, maxWidth: width);
         var placed = new List<PlacedImage>();
         foreach (var (index, run) in runs)
@@ -71,7 +71,7 @@ public sealed partial class EditorSurface
             var box = layout.HitTestTextPosition(index);
             placed.Add(new(run, new Rect(new Point(box.X, box.Y + line.Baseline - run.Baseline), run.Size)));
         }
-        return new(width, layout, code) { Images = [.. placed] };
+        return new(width, layout, code) { Alignment = alignment, Images = [.. placed] };
     }
 
     private int? ImageAt(Point point)

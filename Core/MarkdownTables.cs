@@ -1,0 +1,146 @@
+using System.Collections.Immutable;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Mica;
+
+public static partial class Markdown
+{
+    // GFM은 인라인 코드를 해석하기 전에 표의 파이프를 나눈다. 코드 안의 \|도 여기서 복원한다.
+    private static string[]? TableFields(string line)
+    {
+        if (line.StartsWith("    ") || line.StartsWith('\t') || string.IsNullOrWhiteSpace(line)) return null;
+        var fields = new List<string>();
+        int start = 0;
+        for (int i = 0; i < line.Length; i++)
+        {
+            if (line[i] != '|' || i > 0 && line[i - 1] == '\\') continue;
+            string value = line[start..i].Trim(' ', '\t');
+            if (start != 0 || value.Length != 0) fields.Add(value);
+            start = i + 1;
+        }
+        string last = line[start..].Trim(' ', '\t');
+        if (last.Length != 0) fields.Add(last);
+        return fields.Count > 0 ? [.. fields] : null;
+    }
+
+    private static ColumnAlignment[]? TableHeader(string line, string divider)
+    {
+        if (!divider.Contains('-') || !(divider.Contains('|') || divider.Contains(':')) ||
+            Prefix.IsMatch(line) || Fence.IsMatch(line) || Rule.IsMatch(line)) return null;
+        var markers = TableFields(divider);
+        if (markers == null || TableFields(line)?.Length != markers.Length) return null;
+        var alignments = new ColumnAlignment[markers.Length];
+        for (int i = 0; i < markers.Length; i++)
+        {
+            var marker = markers[i];
+            if (!Regex.IsMatch(marker, @"^:?-+:?$")) return null;
+            alignments[i] = (marker.StartsWith(':'), marker.EndsWith(':')) switch
+            {
+                (true, true) => ColumnAlignment.Center,
+                (false, true) => ColumnAlignment.Right,
+                (true, false) => ColumnAlignment.Left,
+                _ => ColumnAlignment.Default
+            };
+        }
+        return alignments;
+    }
+
+    private const string TabEntity = "&#9;";
+
+    // 표 구문에서 잘려 나갈 양 끝 공백과 탭만 변환한다. 인라인 코드나 직접 입력한
+    // 엔티티는 각각 백틱과 역슬래시로 보호되어 있으므로 경계에 포함되지 않는다.
+    private static Rich ParseCell(string field)
+    {
+        field = field.Replace(@"\|", "|");
+        if (!field.Contains('&')) return Parse(field);
+        // 끝의 엔티티 앞에 역슬래시가 짝수 개 있으면 실제 공백, 홀수 개 있으면 문자다.
+        string Decode(Match match) => match.Value.Replace(SpaceEntity, " ").Replace(TabEntity, "\t");
+        return Parse(Regex.Replace(field, @"^(?:&nbsp;|&#9;)+|(?<!\\)(?:\\\\)*(?:&nbsp;|&#9;)+$", Decode));
+    }
+
+    private static bool ReadTable(MatchCollection lines, ref int index, ImmutableList<Block>.Builder blocks)
+    {
+        string Raw(int i) => lines[i].Groups[1].Value;
+        string Eol(int i) => lines[i].Groups[2].Value;
+        var alignments = TableHeader(Raw(index), Raw(index + 1));
+        if (alignments == null) return false;
+
+        void AddRow(int line, string[] fields, bool header)
+        {
+            for (int col = 0; col < alignments.Length; col++)
+            {
+                var value = ParseCell(col < fields.Length ? fields[col] : "");
+                var cell = new TableCell(col, header, header ? alignments[col] : ColumnAlignment.Default)
+                {
+                    Divider = header && col == 0 ? Eol(line) + Raw(line + 1) : null,
+                    // GitHub가 표시하지 않는 초과 필드도 원래 행을 편집할 때 잃지 않는다.
+                    Extra = col == 0 && fields.Length > alignments.Length ? string.Join(" | ", fields[alignments.Length..]) : null
+                };
+                // 행의 원문은 첫 셀에 한 번만 둔다. 어느 한 셀이라도 편집하면 해당 행만 다시 쓴다.
+                string end = col + 1 == alignments.Length ? Eol(header ? line + 1 : line) : "";
+                blocks.Add(new Block(Kind.Cell, value, end, col == 0 ? Raw(line) : "") { Cell = cell });
+            }
+        }
+        AddRow(index, TableFields(Raw(index))!, true);
+        index++;
+        int padding = 0;
+        while (index + 1 < lines.Count - 1)
+        {
+            string raw = Raw(index + 1);
+            if (Prefix.IsMatch(raw) || Fence.IsMatch(raw) || Rule.IsMatch(raw) ||
+                raw.TrimStart().StartsWith("<!--", StringComparison.Ordinal) || TableFields(raw) is not { } fields) break;
+            // 긴 머리글과 한 칸짜리 행이 반복되는 입력에서 빈 셀이 무제한으로 늘지 않게 한다.
+            padding += Math.Max(0, alignments.Length - fields.Length);
+            if (padding > 65536) break;
+            AddRow(++index, fields, false);
+        }
+        return true;
+    }
+
+    private static string CellMarkdown(Rich value)
+    {
+        var output = new StringBuilder();
+        for (int start = 0; start < value.Length;)
+        {
+            int end = value.Text.IndexOf('\n', start);
+            if (end < 0) end = value.Length;
+            string part = Inline(value.Slice(start, end - start), cell: true).Replace("|", @"\|");
+            int left = 0, right = part.Length;
+            while (start == 0 && left < right && part[left] is ' ' or '\t') left++;
+            while (end == value.Length && right > left && part[right - 1] is ' ' or '\t') right--;
+            for (int i = 0; i < left; i++) output.Append(part[i] == '\t' ? TabEntity : SpaceEntity);
+            output.Append(part.AsSpan(left, right - left));
+            for (int i = right; i < part.Length; i++) output.Append(part[i] == '\t' ? TabEntity : SpaceEntity);
+            if (end < value.Length) output.Append("<br>");
+            start = end + 1;
+        }
+        return output.ToString();
+    }
+
+    private static void WriteTableRow(StringBuilder output, Document doc, ref int index)
+    {
+        int first = index;
+        while (index + 1 < doc.Blocks.Count && doc.Blocks[index + 1].Cell is { Column: > 0 }) index++;
+        var row = doc.Blocks.GetRange(first, index - first + 1);
+        if (row.All(b => b.Source != null)) output.Append(row[0].Source);
+        else
+        {
+            output.Append("| ").AppendJoin(" | ", row.Select(b => CellMarkdown(b.Content)));
+            if (row[0].Cell?.Extra is { } extra) output.Append(" | ").Append(extra);
+            output.Append(" |");
+        }
+        if (row[0].Cell is not { Header: true } head) return;
+        if (head.Divider is { } raw) output.Append(raw);
+        else
+        {
+            output.Append(doc.NewLine).Append("| ");
+            output.AppendJoin(" | ", row.Select(b => b.Cell!.Alignment switch
+            {
+                ColumnAlignment.Left => ":---", ColumnAlignment.Center => ":---:",
+                ColumnAlignment.Right => "---:", _ => "---"
+            }));
+            output.Append(" |");
+        }
+    }
+}

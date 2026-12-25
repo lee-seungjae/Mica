@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Mica;
 
-public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule }
+public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule, Cell }
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
 
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
@@ -60,6 +60,7 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     bool Done = false, int Number = 1, string Language = "", int Depth = 0)
 {
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
+    public TableCell? Cell { get; init; }
     public bool IsImageParagraph => Kind == Kind.Body && Content.OnlyImage != null;
     internal string? UnclosedFence { get; init; }
     internal char NumberDelimiter { get; init; } = '.';
@@ -140,7 +141,8 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine, strin
     internal bool StartsInline { get; init; }
     internal bool EndsInline { get; init; }
     public string Text { get; } = string.Join('\n', Blocks.Select(b => b.Text));
-    public string PlainText => string.Join('\n', Blocks.Select(b => b.Content.PlainText));
+    public string PlainText => string.Concat(Blocks.Select((block, i) =>
+        (i == 0 ? "" : block.Cell is { Column: > 0 } ? "\t" : "\n") + block.Content.PlainText));
     public int Start(int index) => Blocks.Take(index).Sum(b => b.Length + 1);
     public (int Index, int Offset) Locate(int position)
     {

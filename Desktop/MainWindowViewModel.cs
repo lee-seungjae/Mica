@@ -83,6 +83,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool Italic => Editor.Style.Has(Mark.Italic);
     public bool Strike => Editor.Style.Has(Mark.Strike);
     public bool InlineCode => Editor.Style.Has(Mark.Code);
+    public bool InTable => Editor.Current.Cell != null;
+    public bool CanUseTable => InTable || Editor.CanInsertTable;
+    public string TableActionLabel => InTable ? "표 편집" : "표 삽입";
     public bool Bullet => Editor.Current.Kind == Kind.Bullet;
     public bool Number => Editor.Current.Kind == Kind.Number;
     public bool TaskList => Editor.Current.Kind == Kind.Task;
@@ -128,6 +131,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         Kind.Task => "체크리스트",
         Kind.Bullet => "글머리 목록",
         Kind.Number => "번호 목록",
+        Kind.Cell => "표 셀",
         Kind.Code => "코드 블록",
         Kind.Rule => "구분선",
         _ => "인용문"

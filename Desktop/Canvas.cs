@@ -48,6 +48,8 @@ public sealed partial class EditorSurface
             {
                 for (int i = 0; i < rows.Count; i++)
                     if (rows[i].Bottom + 16 > viewport.Top && rows[i].Y - 16 < viewport.Bottom) DrawRow(rows[i]);
+                if (Editor.Current.Cell != null && IsFocused)
+                    dc.DrawRectangle(null, new Pen(Accent, 1.5), rows[Editor.Row].CellBox);
                 if (Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
                     Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 15, 17, C("A1ABA8"));
                 if (IsFocused && !Editor.HasSelection)
@@ -71,6 +73,9 @@ public sealed partial class EditorSurface
         double x = r.X, y = r.Y;
         switch (b.Kind)
         {
+            case Kind.Cell:
+                DrawCell(r);
+                break;
             case Kind.Quote:
                 Round(new(x - 19, y - 10, r.Width + 38, r.Layout.Height + 20), 6, C("EFF7F4"));
                 Round(new(x - 19, y - 10, 3, r.Layout.Height + 20), 1.5f, Accent);

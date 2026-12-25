@@ -1,0 +1,78 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Mica" x:Class="Mica.TableTools"
+             x:DataType="local:MainWindowViewModel" FontFamily="{StaticResource UiFont}"
+             KeyboardNavigation.TabNavigation="Cycle" KeyDown="ToolsKeyDown">
+  <UserControl.Styles>
+    <Style Selector="Button">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Background" Value="#F2F6F5" />
+      <Setter Property="Margin" Value="2" />
+      <Setter Property="Padding" Value="4,6" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Foreground" Value="#324645" />
+    </Style>
+    <Style Selector="Button.cell">
+      <Setter Property="Height" Value="24" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="BorderBrush" Value="#CCDCD8" />
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
+    <Style Selector="Button.picked">
+      <Setter Property="Background" Value="#D9F0E9" />
+      <Setter Property="BorderBrush" Value="#4EAB99" />
+      <Setter Property="Foreground" Value="{StaticResource AccentInk}" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#D9F0E9" />
+      <Setter Property="BorderBrush" Value="{StaticResource AccentInk}" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Margin" Value="3,4,3,5" />
+    </Style>
+  </UserControl.Styles>
+  <Border Margin="15,5,15,18" Padding="13,10,13,13" Background="{StaticResource Paper}"
+          BorderBrush="{StaticResource Hairline}" BorderThickness="1" CornerRadius="11"
+          BoxShadow="0 5 16 0 #250F302B">
+    <Panel>
+      <StackPanel Name="Picker" Width="248" Spacing="4">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="section" Text="표 삽입" />
+          <TextBlock Grid.Column="1" Classes="section" Name="SizeLabel" Foreground="{StaticResource AccentInk}" />
+        </Grid>
+        <UniformGrid Name="Sizes" Columns="8" Rows="6" />
+        <TextBlock Text="첫 행은 머리글입니다" FontSize="12" Foreground="#5D736F" Margin="3,5,0,0" />
+      </StackPanel>
+      <StackPanel Name="Actions" Width="300" Spacing="3">
+        <TextBlock Classes="section" Name="PositionLabel" />
+        <UniformGrid Columns="3" Rows="2">
+          <Button Name="AddAbove" Content="위에 행 추가" Tag="{x:Static local:TableAction.RowAbove}" Click="Change" />
+          <Button Name="AddBelow" Content="아래에 행 추가" Tag="{x:Static local:TableAction.RowBelow}" Click="Change" />
+          <Button Content="행 삭제" Tag="{x:Static local:TableAction.DeleteRow}" Click="Change" />
+          <Button Content="왼쪽 열 추가" Tag="{x:Static local:TableAction.ColumnLeft}" Click="Change" />
+          <Button Name="AddRight" Content="오른쪽 열 추가" Tag="{x:Static local:TableAction.ColumnRight}" Click="Change" />
+          <Button Content="열 삭제" Tag="{x:Static local:TableAction.DeleteColumn}" Click="Change" />
+        </UniformGrid>
+        <TextBlock Classes="section" Text="열 정렬" />
+        <UniformGrid Name="Alignments" Columns="3" Rows="1">
+          <Button Content="왼쪽" Tag="{x:Static local:ColumnAlignment.Left}" Click="Align" />
+          <Button Name="CenterColumn" Content="가운데" Tag="{x:Static local:ColumnAlignment.Center}" Click="Align" />
+          <Button Content="오른쪽" Tag="{x:Static local:ColumnAlignment.Right}" Click="Align" />
+        </UniformGrid>
+        <Border Height="1" Background="{StaticResource Hairline}" Margin="2,7" />
+        <Grid ColumnDefinitions="*,*">
+          <Button Content="표 삭제" Foreground="#A34436" Background="Transparent"
+                  Tag="{x:Static local:TableAction.DeleteTable}" Click="Change" />
+          <Button Grid.Column="1" Content="표 아래로 이동" Click="LeaveTable" />
+        </Grid>
+      </StackPanel>
+    </Panel>
+  </Border>
+</UserControl>

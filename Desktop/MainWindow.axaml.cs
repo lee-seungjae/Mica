@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window
         Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Launcher.LaunchUriAsync(uri));
         DataContext = Model;
         InitializeComponent();
+        TablePanel.Dismiss += () => TablePopup.IsOpen = false;
         Model.BeforeCommand += CancelToolPress;
         Model.BeforeCommand += Surface.PrepareCommand;
         Model.EditorChanged += Surface.OnEditorChanged;
@@ -110,6 +111,18 @@ public sealed partial class MainWindow : Window
         else return;
         e.Handled = true;
     }
+
+    private void ShowTableTools(object? sender, RoutedEventArgs e)
+    {
+        Model.Edit(() =>
+        {
+            TablePanel.Prepare(Model);
+            TablePopup.IsOpen = true;
+            TablePanel.FocusFirst();
+        });
+    }
+
+    private void TableToolsClosed(object? sender, EventArgs e) => Surface.Focus();
 
     private void ShowLinkEditor()
     {

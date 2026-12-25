@@ -57,7 +57,7 @@
     </Grid>
 
     <Border Grid.Row="1" Background="#F8FAF9" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1">
-      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,*,17,*,*,*,*,*,*" MaxWidth="729" Margin="4,0"
+      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,*,*,17,*,*,*,*,*,*" MaxWidth="729" Margin="4,0"
             VerticalAlignment="Center" IsEnabled="{Binding !Busy}">
         <Button Grid.Column="0" Name="UndoButton" Classes="tool" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
                 AutomationProperties.Name="실행 취소" ToolTip.Tip="실행 취소   Ctrl+Z">
@@ -68,7 +68,7 @@
           <Path Classes="icon" Data="M14 5L19 10L14 15 M19 10H10L7 11L5 14V18" />
         </Button>
         <Border Grid.Column="2" Classes="divider" />
-        <Button Grid.Column="3" Name="ParagraphButton" Classes="tool" ToolTip.Tip="문단 스타일"
+        <Button Grid.Column="3" Name="ParagraphButton" Classes="tool" IsEnabled="{Binding !InTable}" ToolTip.Tip="문단 스타일"
                 AutomationProperties.Name="문단 스타일" HorizontalContentAlignment="Stretch">
           <Button.Flyout>
             <MenuFlyout Placement="BottomEdgeAlignedLeft" VerticalOffset="5" Opening="StyleMenuOpening">
@@ -122,13 +122,18 @@
                 AutomationProperties.Name="{Binding ImageAction}" ToolTip.Tip="{Binding ImageAction}">
           <Path Classes="icon" Data="M5 4.5H19Q20.5 4.5 20.5 6V18Q20.5 19.5 19 19.5H5Q3.5 19.5 3.5 18V6Q3.5 4.5 5 4.5Z M4 17L9 12L12 15L16 10L20 14 M10 8.5A1.3 1.3 0 1 1 7.4 8.5A1.3 1.3 0 1 1 10 8.5" />
         </Button>
-        <Border Grid.Column="11" Classes="divider" />
-        <ToggleButton Grid.Column="12" Name="BulletButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <Button Grid.Column="11" Name="TableButton" Classes="tool" Classes.linked="{Binding InTable}"
+                IsEnabled="{Binding CanUseTable}" Click="ShowTableTools"
+                AutomationProperties.Name="{Binding TableActionLabel}" ToolTip.Tip="{Binding TableActionLabel}">
+          <Path Classes="icon" Data="M5 4.5H19Q20.5 4.5 20.5 6V18Q20.5 19.5 19 19.5H5Q3.5 19.5 3.5 18V6Q3.5 4.5 5 4.5Z M4 9.5H20 M4 14.5H20 M10 10V19" />
+        </Button>
+        <Border Grid.Column="12" Classes="divider" />
+        <ToggleButton Grid.Column="13" Name="BulletButton" Classes="tool" IsEnabled="{Binding !InTable}" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Bullet}" IsChecked="{Binding Bullet, Mode=OneWay}"
                       AutomationProperties.Name="글머리 목록" ToolTip.Tip="글머리 목록">
           <Path Classes="icon" Data="M9 6H21 M9 12H21 M9 18H21 M3 6H6 M3 12H6 M3 18H6" />
         </ToggleButton>
-        <ToggleButton Grid.Column="13" Name="NumberButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="14" Name="NumberButton" Classes="tool" IsEnabled="{Binding !InTable}" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Number}" IsChecked="{Binding Number, Mode=OneWay}"
                       AutomationProperties.Name="번호 목록" ToolTip.Tip="번호 목록">
           <Grid>
@@ -136,20 +141,20 @@
             <Path Classes="icon" Data="M9 6H21 M9 12H21 M9 18H21" />
           </Grid>
         </ToggleButton>
-        <ToggleButton Grid.Column="14" Name="TaskButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="15" Name="TaskButton" Classes="tool" IsEnabled="{Binding !InTable}" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Task}" IsChecked="{Binding TaskList, Mode=OneWay}"
                       AutomationProperties.Name="체크리스트" ToolTip.Tip="체크리스트">
           <Path Classes="icon" Data="M8 5H16Q19 5 19 8V16Q19 19 16 19H8Q5 19 5 16V8Q5 5 8 5Z M8 12L11 15L16 9" />
         </ToggleButton>
-        <Button Grid.Column="15" Name="OutdentButton" Classes="tool" Command="{Binding Outdent}" IsEnabled="{Binding CanOutdent}"
+        <Button Grid.Column="16" Name="OutdentButton" Classes="tool" Command="{Binding Outdent}" IsEnabled="{Binding CanOutdent}"
                 AutomationProperties.Name="목록 내어쓰기" ToolTip.Tip="목록 내어쓰기   Shift+Tab">
           <Path Classes="icon" StrokeLineCap="Round" Data="M4 5H20 M11 10H20 M11 14H20 M4 19H20 M7 9L4 12L7 15" />
         </Button>
-        <Button Grid.Column="16" Name="IndentButton" Classes="tool" Command="{Binding Indent}" IsEnabled="{Binding CanIndent}"
+        <Button Grid.Column="17" Name="IndentButton" Classes="tool" Command="{Binding Indent}" IsEnabled="{Binding CanIndent}"
                 AutomationProperties.Name="목록 들여쓰기" ToolTip.Tip="목록 들여쓰기   Tab">
           <Path Classes="icon" StrokeLineCap="Round" Data="M4 5H20 M11 10H20 M11 14H20 M4 19H20 M4 9L7 12L4 15" />
         </Button>
-        <ToggleButton Grid.Column="17" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="18" Name="QuoteButton" Classes="tool" IsEnabled="{Binding !InTable}" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Quote}" IsChecked="{Binding Quote, Mode=OneWay}"
                       AutomationProperties.Name="인용문" ToolTip.Tip="인용문">
           <Path Classes="icon" StrokeThickness="0" Fill="{Binding $parent[Button].Foreground}"
@@ -159,6 +164,10 @@
     </Border>
 
     <local:EditorSurface Grid.Row="2" Name="Surface" />
+    <Popup Name="TablePopup" Grid.Row="2" PlacementTarget="{Binding #TableButton}" Placement="Bottom"
+           IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" Closed="TableToolsClosed">
+      <local:TableTools Name="TablePanel" />
+    </Popup>
     <Popup Name="LinkPopup" Grid.Row="2" PlacementTarget="{Binding #Surface}" Placement="BottomEdgeAlignedLeft"
            HorizontalOffset="-16" IsLightDismissEnabled="True" ShouldUseOverlayLayer="True" Closed="LinkClosed">
       <Border Width="356" Margin="16,8,16,20" Padding="18,16" CornerRadius="12"
