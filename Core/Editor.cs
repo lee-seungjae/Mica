@@ -56,7 +56,9 @@ public sealed class Editor(Document initial)
     }
     public void Redo() { if (redo.TryPop(out var next)) { undo.AddLast(state); state = next; } }
 
-    private State Replace(string text)
+    private string ParagraphGap => Doc.NewLine + Doc.NewLine;
+
+    private State Replace(string text, bool withinBlock = false)
     {
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);
@@ -70,7 +72,7 @@ public sealed class Editor(Document initial)
         var suffix = last.Content.Tail(b);
         if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
         var ink = first.Kind == Kind.Code ? default : Style;
-        string[] lines = first.Kind == Kind.Code ? [text] : text.Split('\n');
+        string[] lines = withinBlock || first.Kind == Kind.Code ? [text] : text.Split('\n');
         var blocks = new List<Block>();
         for (int k = 0; k < lines.Length; k++)
         {
@@ -80,7 +82,7 @@ public sealed class Editor(Document initial)
             if (final) content += suffix;
             var row = k == 0 ? first : first.IsList || first.Kind == Kind.Quote ?
                 first with { Done = false, Number = first.Number + k } : first.As(Kind.Body);
-            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : Doc.NewLine });
+            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? Doc.NewLine : ParagraphGap });
         }
         int pos = Start + text.Length;
         return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? state.Pending : null);
@@ -129,7 +131,7 @@ public sealed class Editor(Document initial)
             Insert(text, false);
             return;
         }
-        if (a > 0 || blocks[0].Kind == Kind.Body && first.Kind != Kind.Rule)
+        if (a > 0 || blocks[0].Kind == Kind.Body && first.Kind is not (Kind.Rule or Kind.Body))
             blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
         if (b < last.Length)
         {
@@ -219,7 +221,7 @@ public sealed class Editor(Document initial)
             }
             start += block.Length + 1;
         }
-        Apply(state with { Doc = new(blocks.ToImmutable(), Doc.NewLine) });
+        Apply(state with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
     }
 
     public void SetKind(Kind kind)
@@ -235,13 +237,13 @@ public sealed class Editor(Document initial)
                 var lines = block.Text.Split('\n');
                 blocks.RemoveAt(i);
                 blocks.InsertRange(i, lines.Select((s, k) =>
-                    new Block(kind, Rich.Plain(s), k == lines.Length - 1 ? block.Eol : Doc.NewLine)));
+                    new Block(kind, Rich.Plain(s), k == lines.Length - 1 ? block.Eol : ParagraphGap)));
                 last += lines.Length - 1;
                 i += lines.Length - 1;
             }
             else blocks[i] = block.As(kind) with { Number = i - first + 1 };
         }
-        Apply(new(new(blocks.ToImmutable(), Doc.NewLine), Anchor, Caret));
+        Apply(new(new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble), Anchor, Caret));
     }
 
     public void Check(int index)
@@ -251,9 +253,14 @@ public sealed class Editor(Document initial)
             Apply(state with { Doc = Doc.Change(index, 1, b with { Done = !b.Done, Source = null }) });
     }
 
-    public void Enter(bool after = false)
+    public void Enter(bool after = false, bool lineBreak = false)
     {
         var row = Current;
+        if (lineBreak && !after && row.Kind != Kind.Rule)
+        {
+            Apply(Replace("\n", withinBlock: true));
+            return;
+        }
         if (!HasSelection && row.Length == 0 && (row.IsList || row.Kind == Kind.Quote))
         {
             SetKind(Kind.Body);
@@ -262,7 +269,7 @@ public sealed class Editor(Document initial)
         if (after || row.Kind == Kind.Rule)
         {
             int pos = Doc.Start(Row) + row.Length + 1;
-            Apply(new(Doc.Change(Row, 1, row with { Eol = Doc.NewLine },
+            Apply(new(Doc.Change(Row, 1, row with { Eol = ParagraphGap },
                 new Block(Kind.Body, Rich.Plain(""), row.Eol)), pos, pos));
             return;
         }
@@ -272,9 +279,9 @@ public sealed class Editor(Document initial)
         {
             var (i, at) = Doc.Locate(Caret);
             if (at == row.Length)
-                next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = Doc.NewLine }) };
+                next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = row.IsList ? Doc.NewLine : ParagraphGap }) };
             else if (at == 0 && !row.IsList)
-                next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), Doc.NewLine), row) };
+                next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), ParagraphGap), row) };
         }
         Apply(next with { Pending = new Ink() });
     }

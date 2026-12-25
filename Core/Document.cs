@@ -30,17 +30,40 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     }
 }
 
+// Physical lines within a paragraph share one visible separator (space or LF).
+// Preserve their spelling even when another line in the same paragraph changes.
+internal readonly record struct SourceLine(int Start, int Length, string Raw, string Eol);
+
+// Eol includes the original gap up to the next block, including any blank lines.
 public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source = null,
     bool Done = false, int Number = 1, string Language = "")
 {
+    internal ImmutableArray<SourceLine> Lines { get; init; } = [];
     public string Text => Content.Text;
     public int Length => Content.Length;
     public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
-    public Block Edit(Rich value) => this with { Content = value, Source = null };
+    public Block Edit(Rich value)
+    {
+        var next = this with { Content = value, Source = null };
+        if (Lines.IsEmpty) return next;
+        int delta = value.Length - Length;
+        bool Same(int a, int b) => Text[a] == value.Text[b] && Content.Styles[a] == value.Styles[b];
+        int prefix = 0, end = Length;
+        while (prefix < Math.Min(Length, value.Length) && Same(prefix, prefix)) prefix++;
+        while (end > prefix && end + delta > prefix && Same(end - 1, end - 1 + delta)) end--;
+        var kept = ImmutableArray.CreateBuilder<SourceLine>();
+        foreach (var line in Lines)
+        {
+            // Include the boundary character so a merge invalidates both adjoining lines.
+            if (line.Eol.Length > 0 && line.Start + line.Length < prefix) kept.Add(line);
+            else if (line.Start > end) kept.Add(line with { Start = line.Start + delta });
+        }
+        return next with { Lines = kept.ToImmutable() };
+    }
     public Block As(Kind kind) => new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol);
 }
 
-public sealed record Document(ImmutableList<Block> Blocks, string NewLine)
+public sealed record Document(ImmutableList<Block> Blocks, string NewLine, string Preamble = "")
 {
     public string Text { get; } = string.Join('\n', Blocks.Select(b => b.Text));
     public int Start(int index) => Blocks.Take(index).Sum(b => b.Length + 1);
@@ -56,5 +79,5 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine)
     }
 
     public Document Change(int start, int count, params IEnumerable<Block> replacement) =>
-        new(Blocks.RemoveRange(start, count).InsertRange(start, replacement), NewLine);
+        new(Blocks.RemoveRange(start, count).InsertRange(start, replacement), NewLine, Preamble);
 }

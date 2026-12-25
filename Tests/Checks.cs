@@ -23,18 +23,18 @@ static class Checks
         {
             var doc = Markdown.Read(raw);
             Eq(Markdown.Write(doc), raw, "source round trip");
-            Eq(doc.Blocks[^1].Eol, "", "final line");
+            Eq(raw.EndsWith(doc.Blocks[^1].Eol, StringComparison.Ordinal), true, "original trailing separator");
         }
         var editor = new Editor(Markdown.Read("#   Hello\r\n\r\n__기존 강조__\n\n*   첫 번째\r\n*   두 번째"));
-        Eq(editor.Doc.Text, "Hello\n\n기존 강조\n\n첫 번째\n두 번째", "visible text");
-        editor.Select(7, 9);
+        Eq(editor.Doc.Text, "Hello\n기존 강조\n첫 번째\n두 번째", "visible text");
+        editor.Select(6, 8);
         Eq(editor.SelectedText, "기존", "visible selection");
         editor.Insert("수정된");
         Eq(Markdown.Write(editor.Doc), "#   Hello\r\n\r\n**수정된 강조**\n\n*   첫 번째\r\n*   두 번째", "only changed line");
         editor.Undo();
-        Eq(editor.Doc.Blocks[2].Source, "__기존 강조__", "undo source");
+        Eq(editor.Doc.Blocks[1].Source, "__기존 강조__", "undo source");
         editor.Redo();
-        Eq(editor.Doc.Blocks[2].Source, null, "redo source");
+        Eq(editor.Doc.Blocks[1].Source, null, "redo source");
         foreach (var (input, kind) in new[] { ("# ",Kind.H1), ("### ",Kind.H3), ("- ",Kind.Bullet),
             ("1. ",Kind.Number),("[] ",Kind.Task),("- [ ] ",Kind.Task),("> ",Kind.Quote),("```",Kind.Code) })
         {
@@ -101,7 +101,7 @@ static class Checks
         Eq(Markdown.Read(Markdown.Write(literal.Doc)).Text, "# ", "literal prefix");
         var paste = Type("");
         paste.Paste("# 제목\n\n- [x] **끝**");
-        Eq(paste.Doc.Text, "제목\n\n끝", "paste Markdown");
+        Eq(paste.Doc.Text, "제목\n끝", "paste Markdown");
         Eq(paste.Current.Done, true, "paste checked task");
         Eq(paste.Current.Content.Styles[0].Marks, Mark.Bold, "paste format");
         paste.Undo();
@@ -110,7 +110,7 @@ static class Checks
         paste.Move(1);
         paste.Paste("**중간**");
         Eq(Markdown.Write(paste.Doc), "앞**중간**뒤", "paste in context");
-        var blank = new Editor(Markdown.Read("\n#   Head"));
+        var blank = new Editor(Markdown.Read("&nbsp;\n\n#   Head"));
         blank.Delete(false);
         Eq(Markdown.Write(blank.Doc), "#   Head", "delete blank line");
         var multiple = Type("하나");
@@ -119,8 +119,8 @@ static class Checks
         Eq(multiple.Doc.Text, "하abc\ndef", "multi-line replace");
         multiple.Select(0, 8);
         multiple.Toggle(Mark.Bold);
-        Eq(Markdown.Write(multiple.Doc), "**하abc**\n**def**", "multi-line format");
+        Eq(Markdown.Write(multiple.Doc), "**하abc**\n\n**def**", "multi-line format");
         multiple.Undo();
-        Eq(Markdown.Write(multiple.Doc), "하abc\ndef", "undo multi-line format");
+        Eq(Markdown.Write(multiple.Doc), "하abc\n\ndef", "undo multi-line format");
     }
 }

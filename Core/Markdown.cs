@@ -11,19 +11,29 @@ public static class Markdown
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$");
     private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
     private static readonly Regex Link = new(@"\G\[([^\]\n]+)\]\(([^)\n]+)\)");
-    private const string Escapable = @"\`*_~[]#>-+.!()|";
+    private const string Escapable = @"\`*_~[]#>-+.!()|<&";
+
+    private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
 
     public static Document Read(string source)
     {
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
         if (newline == "") newline = "\n";
-        var lines = Regex.Matches(source, @"([^\r\n]*)(\r\n|\n|\r|$)");
-        int count = lines.Count;
-        if (count > 1 && lines[count - 2].Groups[2].Length == 0) count--;
+        var lines = Lines.Matches(source);
+        int count = lines.Count - 1; // The final zero-length match is not an editable paragraph.
+        string Raw(int index) => lines[index].Groups[1].Value;
+        string Eol(int index) => lines[index].Groups[2].Value;
+        bool Blank(int index) => Raw(index).AsSpan().Trim(" \t").IsEmpty;
+        int i = 0;
+        while (i < count && Blank(i)) i++;
+        string preamble = source[..lines[i].Index];
         var blocks = ImmutableList.CreateBuilder<Block>();
-        for (int i = 0; i < count; i++)
+        while (i < count)
         {
-            string raw = lines[i].Groups[1].Value, eol = lines[i].Groups[2].Value;
+            int start = lines[i].Index;
+            string raw = Raw(i);
+            Block block;
             var fence = Fence.Match(raw);
             if (fence.Success)
             {
@@ -31,35 +41,84 @@ public static class Markdown
                 int end = i + 1;
                 for (; end < count; end++)
                 {
-                    var close = lines[end].Groups[1].Value.Trim();
+                    var close = Raw(end).Trim();
                     if (close.Length >= marker.Length && close.All(c => c == marker[0])) break;
                 }
-                if (end < count)
-                {
-                    string body = string.Join('\n', lines.Skip(i + 1).Take(end - i - 1).Select(m => m.Groups[1].Value));
-                    string original = source[lines[i].Index..(lines[end].Index + lines[end].Groups[1].Length)];
-                    blocks.Add(new(Kind.Code, Rich.Plain(body), lines[end].Groups[2].Value, original,
-                        Language: fence.Groups[2].Value.Trim()));
-                    i = end;
-                    continue;
-                }
+                int stop = Math.Min(count, end);
+                string body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1).Select(Raw));
+                block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim());
+                i = Math.Min(end, count - 1);
             }
-            if (Rule.IsMatch(raw))
+            else if (Rule.IsMatch(raw))
+                block = new(Kind.Rule, Rich.Plain(""), "");
+            else
             {
-                blocks.Add(new(Kind.Rule, Rich.Plain(""), eol, raw));
-                continue;
+                var m = Prefix.Match(raw);
+                var g = m.Groups;
+                Kind kind = g["title"].Success ? Kind.H1 + g["title"].Length - 1 :
+                    g["quote"].Success ? Kind.Quote : g["task"].Success ? Kind.Task :
+                    g["bullet"].Success ? Kind.Bullet : g["number"].Success ? Kind.Number : Kind.Body;
+                string text = raw[m.Length..];
+                if (kind is >= Kind.H1 and <= Kind.H6) text = Regex.Replace(text, @"[ \t]+#+[ \t]*$", "");
+                var map = ImmutableArray.CreateBuilder<SourceLine>();
+                var visible = new StringBuilder();
+                var ink = ImmutableArray.CreateBuilder<Ink>();
+                while (true)
+                {
+                    bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1));
+                    string part = text;
+                    bool hard = false;
+                    if (more)
+                    {
+                        hard = part.EndsWith("  ", StringComparison.Ordinal);
+                        part = part.TrimEnd(' ', '\t');
+                        if (!hard && part.EndsWith('\\') && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
+                        {
+                            part = part[..^1];
+                            hard = true;
+                        }
+                    }
+                    var content = kind == Kind.Body && part.Trim() == "&nbsp;" && !more && map.Count == 0
+                        ? Rich.Plain("") : Parse(part);
+                    // A physical newline immediately after an HTML break adds no extra line.
+                    if (more && content.Text.EndsWith('\n'))
+                    {
+                        content = content.Slice(0, content.Length - 1);
+                        hard = true;
+                    }
+                    if (kind == Kind.Body && (more || map.Count > 0))
+                        map.Add(new(visible.Length, content.Length, Raw(i), more ? Eol(i) : ""));
+                    visible.Append(content.Text);
+                    ink.AddRange(content.Styles);
+                    if (!more) break;
+                    visible.Append(hard ? '\n' : ' ');
+                    ink.Add(default);
+                    text = Raw(++i);
+                    if (kind == Kind.Quote) text = text[Prefix.Match(text).Length..];
+                    else text = text.TrimStart(' ', '\t');
+                }
+                block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "",
+                    Done: g["task"].Value is "x" or "X", Number: g["number"].Success ? int.Parse(g["number"].Value) : 1)
+                    { Lines = map.ToImmutable() };
             }
-            var m = Prefix.Match(raw);
-            var g = m.Groups;
-            Kind kind = g["title"].Success ? Kind.H1 + g["title"].Length - 1 :
-                g["quote"].Success ? Kind.Quote : g["task"].Success ? Kind.Task :
-                g["bullet"].Success ? Kind.Bullet : g["number"].Success ? Kind.Number : Kind.Body;
-            string text = raw[m.Length..];
-            if (kind is >= Kind.H1 and <= Kind.H6) text = Regex.Replace(text, @"[ \t]+#+[ \t]*$", "");
-            blocks.Add(new(kind, Parse(text), eol, raw, g["task"].Value is "x" or "X",
-                g["number"].Success ? int.Parse(g["number"].Value) : 1));
+            int contentEnd = lines[i].Index + Raw(i).Length;
+            i++;
+            while (i < count && Blank(i)) i++;
+            blocks.Add(block with { Source = source[start..contentEnd], Eol = source[contentEnd..lines[i].Index] });
         }
-        return new(blocks.ToImmutable(), newline);
+        if (blocks.Count == 0) blocks.Add(new(Kind.Body, Rich.Plain(""), "", ""));
+        return new(blocks.ToImmutable(), newline, preamble);
+    }
+
+    private static bool Continues(Kind kind, string current, string next)
+    {
+        if (kind == Kind.Quote) return Prefix.Match(next).Groups["quote"].Success;
+        if (kind is Kind.Bullet or Kind.Task or Kind.Number)
+            return next.StartsWith("  ", StringComparison.Ordinal) && !Prefix.IsMatch(next.TrimStart());
+        if (kind != Kind.Body || Prefix.IsMatch(next) || Fence.IsMatch(next) || Rule.IsMatch(next)) return false;
+        // Keep unsupported table rows and indented code separate when editing nearby text.
+        return !current.TrimStart().StartsWith('|') && !next.TrimStart().StartsWith('|') &&
+            !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
     }
 
     // An unmatched delimiter stays literal. Code spans are opaque.
@@ -74,6 +133,16 @@ public static class Markdown
             char c = text[i];
             if (c == '\\' && i + 1 < text.Length && Escapable.Contains(text[i + 1]))
                 c = text[++i];
+            else if (c == '<' && BreakTag.Match(text, i) is { Success: true } tag)
+            {
+                c = '\n';
+                i += tag.Length - 1;
+            }
+            else if (c == '&' && text.AsSpan(i).StartsWith("&nbsp;"))
+            {
+                c = '\u00a0';
+                i += 5;
+            }
             else if (c == '[' && (i == 0 || text[i - 1] != '!') && Link.Match(text, i) is { Success: true } link)
             {
                 Add(Parse(link.Groups[1].Value, parent with { Link = link.Groups[2].Value }, depth + 1));
@@ -132,8 +201,28 @@ public static class Markdown
         return -1;
     }
 
-    public static string Write(Document doc) => string.Concat(doc.Blocks.Select(b =>
-        (b.Source ?? Serialize(b, doc.NewLine)) + b.Eol));
+    public static string Write(Document doc)
+    {
+        var output = new StringBuilder(doc.Preamble);
+        for (int i = 0; i < doc.Blocks.Count; i++)
+        {
+            var block = doc.Blocks[i];
+            bool last = i == doc.Blocks.Count - 1;
+            if (!last && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
+                output.Append("&nbsp;");
+            else
+                output.Append(block.Source ?? Serialize(block, doc.NewLine));
+            output.Append(block.Eol);
+            // A single newline that used to follow a heading or list marker may
+            // now sit between two ordinary paragraphs after a split or outdent.
+            if (!last && block.Eol is "\n" or "\r\n" or "\r" &&
+                (block.Kind is Kind.Body or Kind.Quote || block.IsList) &&
+                doc.Blocks[i + 1] is { Kind: Kind.Body } next &&
+                (block.Source == null || next.Source == null))
+                output.Append(block.Eol);
+        }
+        return output.ToString();
+    }
 
     private static string Serialize(Block b, string nl)
     {
@@ -149,16 +238,62 @@ public static class Markdown
             Kind.Quote => "> ",
             Kind.Bullet => "- ",
             Kind.Number => b.Number + ". ",
-            Kind.Task => b.Done ? "- [x] " : "- [ ] ",
-            _ => ""
+            Kind.Task => b.Done ? "- [x] " : "- [ ] ", _ => ""
         };
-        string result = Inline(b.Content);
-        if (b.Kind == Kind.Body && (Prefix.IsMatch(result) || Rule.IsMatch(result)))
+        string continuation = b.Kind switch
         {
-            int at = Regex.Match(result, @"^ *(?:\d+)?").Length;
-            result = result.Insert(at, "\\");
+            Kind.Quote => "> ", Kind.Bullet or Kind.Task => "  ",
+            Kind.Number => new string(' ', prefix.Length), _ => ""
+        };
+        var output = new StringBuilder(prefix);
+        int start = 0;
+        foreach (var line in b.Lines)
+        {
+            // Editing next to a preserved line can leave a leading, trailing
+            // or repeated break. Serialize the affected boundary together.
+            int end = line.Start + line.Length;
+            if (line.Eol.Length > 0 && (end + 1 >= b.Length || char.IsWhiteSpace(b.Text[end + 1]))) continue;
+            if (start < line.Start)
+            {
+                // Restore the physical boundary before an untouched line.
+                int boundary = line.Start - 1;
+                if (boundary == start || char.IsWhiteSpace(b.Text[boundary - 1])) continue;
+                WriteInline(output, b.Content.Slice(start, boundary - start), nl, b.Kind, continuation);
+                if (b.Text[boundary] == '\n') output.Append("  ");
+                output.Append(nl);
+            }
+            output.Append(line.Raw).Append(line.Eol);
+            start = line.Start + line.Length + (line.Eol.Length > 0 ? 1 : 0);
         }
-        return prefix + result;
+        if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b.Kind, continuation);
+        return output.ToString();
+    }
+
+    private static void WriteInline(StringBuilder output, Rich value, string nl, Kind kind, string continuation)
+    {
+        int start = 0;
+        while (start < value.Length)
+        {
+            int end = value.Text.IndexOf('\n', start);
+            if (end < 0) end = value.Length;
+            string part = Inline(value.Slice(start, end - start));
+            if ((kind == Kind.Body || start > 0) && (Prefix.IsMatch(part) || Rule.IsMatch(part)))
+            {
+                int at = Regex.Match(part, @"^ *(?:\d+)?").Length;
+                part = part.Insert(at, "\\");
+            }
+            output.Append(part);
+            if (end == value.Length) break;
+            int next = end + 1;
+            while (next < value.Length && value.Text[next] == '\n') next++;
+            // Two spaces require text on both sides within the same Markdown block.
+            if (end > start && !char.IsWhiteSpace(value.Text[end - 1]) && next == end + 1 && next < value.Length &&
+                kind is not (>= Kind.H1 and <= Kind.H6) && !char.IsWhiteSpace(value.Text[next]))
+                output.Append("  ").Append(nl).Append(continuation);
+            else
+                for (int i = end; i < next; i++) output.Append("<br>");
+            start = next;
+        }
     }
 
     private static int LongestTick(string s) => Regex.Matches(s, @"`+").Select(m => m.Length).DefaultIfEmpty().Max();
@@ -211,8 +346,11 @@ public static class Markdown
             }
             else
             {
-                foreach (char c in s)
+                for (int i = 0; i < s.Length; i++)
                 {
+                    char c = s[i];
+                    if ((c == '<' && BreakTag.IsMatch(s, i)) ||
+                        (c == '&' && s.AsSpan(i).StartsWith("&nbsp;"))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c)) output.Append('\\');
                     output.Append(c);
                 }

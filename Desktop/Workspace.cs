@@ -177,7 +177,7 @@ public sealed partial class Workspace : Component, ITextInputClient
                 break;
             case PhysicalKey.Backspace: Editor.Delete(true); break;
             case PhysicalKey.Delete: Editor.Delete(false); break;
-            case PhysicalKey.NumpadEnter or PhysicalKey.Enter: Editor.Enter(ctrl); break;
+            case PhysicalKey.NumpadEnter or PhysicalKey.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
             case PhysicalKey.Tab when Editor.Current.Kind == Kind.Code: Editor.Insert("    "); break;
             case PhysicalKey.Escape: Editor.Move(Editor.Caret); break;
             case PhysicalKey.ArrowLeft or PhysicalKey.ArrowRight:

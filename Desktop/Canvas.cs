@@ -115,10 +115,9 @@ public sealed partial class Workspace
             var layout = Layout(b, Math.Max(40, w));
             bool panel = b.Kind is Kind.Quote or Kind.Code;
             if (panel) y += 14;
-            if (b.Kind is >= Kind.H1 and <= Kind.H6 && pos > 0) y += 6;
+            if (b.Kind is >= Kind.H1 and <= Kind.H6 && pos > 0) y += 20;
             rows.Add(new(b, layout, pos, x + indent, y, w));
-            y += b.Length == 0 && b.Kind == Kind.Body && b.Source != null ? 22 : MathF.Ceiling(layout.Height) +
-                (panel ? 21 : b.Kind == Kind.Body ? 9 : b.IsList ? 7 : 10);
+            y += MathF.Ceiling(layout.Height) + (panel ? 21 : b.Kind == Kind.Body ? 16 : b.IsList ? 7 : 10);
             pos += b.Length + 1;
         }
         maxScroll = Math.Max(0, y + 80 - viewport.Bottom);
