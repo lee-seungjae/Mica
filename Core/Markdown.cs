@@ -731,8 +731,11 @@ public static partial class Markdown
         if (b.Leaf == Kind.Rule) return b.IsList && b.Marker?.Symbol == '-' ? "***" : "---";
         if (b.Leaf == Kind.Code)
         {
-            string fence = new('`', Math.Max(3, LongestTick(b.Text) + 1));
-            return fence + b.Language + nl + b.Text.Replace("\n", nl) + nl + fence;
+            // 정보 문자열에 백틱이 있으면 물결표 펜스를 쓴다. 첫 물결표가 펜스에 붙지 않게 구분한다.
+            char marker = b.Language.Contains('`') ? '~' : '`';
+            string fence = new(marker, Math.Max(3, LongestRun(b.Text, marker) + 1));
+            string gap = b.Language.StartsWith(marker) ? " " : "";
+            return fence + gap + b.Language + nl + b.Text.Replace("\n", nl) + nl + fence;
         }
         string continuation = "";
         var output = new StringBuilder();
@@ -796,7 +799,16 @@ public static partial class Markdown
         }
     }
 
-    private static int LongestTick(string s) => Regex.Matches(s, @"`+").Select(m => m.Length).DefaultIfEmpty().Max();
+    private static int LongestRun(string text, char marker)
+    {
+        int longest = 0, length = 0;
+        foreach (char c in text)
+        {
+            length = c == marker ? length + 1 : 0;
+            longest = Math.Max(longest, length);
+        }
+        return longest;
+    }
 
     // 굵게와 기울임의 가장자리 공백만 기호 바깥에 둔다. 취소선과 코드의 범위는 유지한다.
     private static Rich TrimMarkEdges(Rich rich)
@@ -929,7 +941,7 @@ public static partial class Markdown
             }
             else if (ink.Has(Mark.Code))
             {
-                string ticks = new('`', LongestTick(s) + 1);
+                string ticks = new('`', LongestRun(s, '`') + 1);
                 bool pad = s.StartsWith('`') || s.EndsWith('`') || HasCodePadding(s);
                 output.Append(ticks).Append(pad ? " " : "").Append(s).Append(pad ? " " : "").Append(ticks);
             }

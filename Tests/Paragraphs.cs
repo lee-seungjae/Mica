@@ -188,6 +188,26 @@ static class Paragraphs
         Eq(opened.Blocks[0].Kind, Kind.Body, "한 줄 안에서 닫힌 백틱은 본문");
         Eq(opened.Blocks[0].Content.Styles.All(s => s.Has(Mark.Code)), true, "인라인 코드 서식 유지");
         Eq(Markdown.Read("~~~a`b\n예시\n~~~").Blocks[0].Language, "a`b", "물결표 펜스의 정보 문자열에는 백틱 허용");
+        foreach (var (info, opening) in new[]
+        {
+            ("cs title=`한글`", "~~~~~cs title=`한글`"),
+            ("`cs`", "~~~~~`cs`"),
+            ("~a`b", "~~~~~ ~a`b")
+        })
+        {
+            string original = $"~~~ {info}\r\n예시\r\n~~~\r\n\r\n## 다음";
+            var fenced = new Editor(Markdown.Read(original));
+            fenced.Move(2);
+            fenced.Insert("\n~~~~\n```", false);
+            string expected = $"{opening}\r\n예시\r\n~~~~\r\n```\r\n~~~~~\r\n\r\n## 다음";
+            RoundTrip(fenced, expected, "정보 문자열과 본문의 기호에 맞춰 펜스 선택");
+            var blocks = Markdown.Read(expected).Blocks;
+            Eq(blocks[0].Leaf, Kind.Code, "편집한 물결표 펜스가 코드 블록으로 유지됨");
+            Eq(blocks[0].Language, info, "정보 문자열의 백틱과 선두 물결표 보존");
+            Eq(blocks[1].Kind, Kind.H2, "코드 블록 다음 제목 보존");
+            fenced.Undo();
+            Eq(Markdown.Write(fenced.Doc), original, "실행 취소 후 원래 펜스 복원");
+        }
         foreach (string prefix in new[]
             { "# ", "## ", "### ", "#### ", "##### ", "###### ", "- ", "5. ", "- [ ] ", "- [x] ", "> " })
         {
