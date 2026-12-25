@@ -561,6 +561,16 @@ RunDesktop((lifetime, window) =>
     window.MouseMove(Center(SpacingButton()));
     Eq(window.Get("StatusLabel").TextContent.Contains("문단") && SpacingButton().AriaLabel!.Contains("문단"),
         true, "필수 간격의 이유를 비활성화된 버튼에서 안내");
+    Open("- 하나\n- > - 둘");
+    Key(PhysicalKey.KeyA, ctrl);
+    ClickAt(Center(window.Get("ParagraphButton")));
+    var bodyStyle = window.Get("Styles").FirstChild!;
+    Eq(bodyStyle.Id, "Body", "문단 스타일의 첫 항목은 본문");
+    ClickAt(Center(bodyStyle));
+    Eq(Markdown.Write(workspace.Editor.Doc), "하나\n\n둘", "전체 선택 후 문단 스타일에서 중첩 목록을 본문으로 변환");
+    Eq(window.Get("ParagraphLabel").TextContent, "본문", "본문 변환 후 문단 스타일 표시");
+    Key(PhysicalKey.KeyZ, ctrl);
+    Eq(Markdown.Write(workspace.Editor.Doc), "- 하나\n- > - 둘", "한 번의 실행 취소로 중첩 목록 복원");
     Open("- 준비\n- [ ] 숙소\n- [ ] 교통");
     Eq(!window.Get("IndentButton").IsDisabled, false, "첫 항목은 들여쓰기 비활성화");
     Key(PhysicalKey.ArrowDown);

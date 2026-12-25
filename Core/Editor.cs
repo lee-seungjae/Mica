@@ -855,6 +855,41 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         Apply(new(Doc.Change(first, replacement.Count, replacement), Anchor, Caret));
     }
 
+    private IEnumerable<Block> UnwrapLists(int first, int last)
+    {
+        // 한 항목은 가장 안쪽 목록만 해제한다. 여러 문단은 선택 밖에서 시작해
+        // 끝까지 이어지는 부모를 남기되 목록과 항목은 항상 한 쌍으로 처리한다.
+        var head = Doc.Blocks[first];
+        int depth = first == last ? head.ItemLevel - 1 : head.Path.Shared();
+        for (int i = first + 1; i <= last; i++) depth = Math.Min(depth, Doc.Blocks[i].Path.Shared());
+        if (depth > 0 && head.Path[depth - 1].Kind == ContainerKind.List) depth--;
+
+        int removedEnd = depth;
+        for (int i = first; i < Doc.Blocks.Count; i++)
+        {
+            var block = Doc.Blocks[i];
+            var path = block.Path;
+            if (i <= last && block.InList && block.Cell == null)
+            {
+                removedEnd = path.Length;
+                yield return block with { Path = path[..depth] };
+                continue;
+            }
+
+            // 표와 선택 밖 자손은 해제한 항목까지만 벗어난다. 남은 인용이나
+            // 형제 목록의 시작이 잘렸다면 원래 경로에서 시작 속성을 되살린다.
+            int shared = Math.Min(removedEnd, path.Shared());
+            removedEnd = shared;
+            while (removedEnd > depth && path[removedEnd - 1].Kind != ContainerKind.Item) removedEnd--;
+            if (i > last && removedEnd <= depth) yield break;
+            if (shared > removedEnd)
+                path = [.. path[..depth], .. Doc.OpenAt(i)[removedEnd..shared], .. path[shared..]];
+            else if (removedEnd > depth)
+                path = path.RemoveRange(depth, removedEnd - depth);
+            yield return block with { Path = path };
+        }
+    }
+
     public void SetKind(Kind kind)
     {
         if (SourceMode) return;
@@ -866,25 +901,14 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         bool Keep(Block block) => block.Cell != null || block.Kind == kind || kind is Kind.Code or Kind.Rule && block.Content.HasImages;
         if (selected.All(Keep)) return;
         var blocks = new List<Block>();
-        int through = last + 1;
-        for (int i = first; i < through; i++)
+        var source = kind == Kind.Body && selected.Any(b => b.IsList && b.Leaf == Kind.Body)
+            ? UnwrapLists(first, last) : selected;
+        int through = first;
+        foreach (var part in source)
         {
-            var block = Doc.Blocks[i];
-            if (blocks.Count > 0) block = Doc.Reconnect(i, block, blocks[^1]);
-            if (kind == Kind.Body && block.IsList && block.Leaf == Kind.Body)
-            {
-                int end = Doc.SubtreeEnd(i);
-                int depth = block.ItemLevel - 1;
-                through = Math.Max(through, end);
-                for (; i < end; i++)
-                {
-                    var part = Doc.Blocks[i];
-                    var changed = part with { Path = part.Path.RemoveRange(depth, 2) };
-                    blocks.Add(changed);
-                }
-                i--;
-            }
-            else if (i > last || Keep(block)) blocks.Add(block);
+            int i = through++;
+            var block = blocks.Count == 0 ? part : Doc.Reconnect(i, part, blocks[^1]);
+            if (i > last || Keep(block)) blocks.Add(block);
             else if (block.Kind == Kind.Code && block.Text.Contains('\n'))
             {
                 var lines = block.Text.Split('\n');

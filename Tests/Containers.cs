@@ -209,8 +209,62 @@ static class Containers
         mixed.Select(0, mixed.Doc.Text.Length);
         mixed.SetKind(Kind.Body);
         RoundTrip(mixed.Doc);
+        ConvertListsToBody();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
+    }
+
+    private static void ConvertListsToBody()
+    {
+        foreach (var (source, expected) in new[]
+        {
+            ("- 하나\n- > - 둘", "하나\n\n둘"),
+            ("- 하나\n\n- 1. 자식\n\n- 셋", "하나\n\n자식\n\n셋"),
+            ("- 부모\n  - **자식**\n  - > 1. 손자\n- 끝", "부모\n\n**자식**\n\n손자\n\n끝")
+        })
+        {
+            var doc = Markdown.Read(source);
+            var editor = new Editor(doc);
+            editor.Select(0, doc.Text.Length);
+            editor.SetKind(Kind.Body);
+            Eq(editor.Doc.Blocks.All(b => b.Kind == Kind.Body && b.Path.IsEmpty), true, "선택한 목록과 인용을 모두 본문으로 변환");
+            Eq(editor.SelectedText, doc.Text, "본문 변환 후 선택 유지");
+            Eq(Markdown.Write(editor.Doc), expected, "본문 문단 경계와 인라인 서식 보존");
+            RoundTrip(editor.Doc);
+            editor.Undo();
+            Eq(editor.Doc, doc, "중첩 목록 본문 변환을 한 번에 취소");
+            editor.Redo();
+            Eq(Markdown.Write(editor.Doc), expected, "중첩 목록 본문 변환 다시 실행");
+        }
+
+        var partial = new Editor(Markdown.Read("- 앞\n- 하나\n- > - 둘\n- [x] 뒤"));
+        int anchor = partial.Doc.Start(3), caret = partial.Doc.Start(1);
+        partial.Select(anchor, caret);
+        partial.SetKind(Kind.Body);
+        Eq((partial.Anchor, partial.Caret), (anchor, caret), "역방향 선택 범위 유지");
+        Eq(partial.Doc.Blocks.Select(Shape).SequenceEqual(["L*/I*", "", "", "L*/I*"]), true, "선택 밖의 앞뒤 목록만 유지");
+        Eq(partial.Doc.Blocks[^1].Done, true, "뒤 항목의 체크 상태 유지");
+        RoundTrip(partial.Doc);
+
+        var quote = new Editor(Markdown.Read("- 앞\n- > - 둘\n  > - 셋\n- 뒤"));
+        quote.Select(0, quote.Doc.Start(2));
+        quote.SetKind(Kind.Body);
+        Eq(Markdown.Write(quote.Doc), "앞\n\n둘\n> - 셋\n- 뒤", "선택 밖 형제에서 인용과 목록 다시 시작");
+        RoundTrip(quote.Doc);
+
+        var table = new Editor(Markdown.Read("- 앞\n- > - 둘\n\n  | 이름 |\n  | --- |\n  | 값 |\n\n- 뒤"));
+        table.Select(0, table.Doc.Start(3));
+        table.SetKind(Kind.Body);
+        Eq(table.Doc.Blocks.Select(Shape).SequenceEqual(["", "", "T*", "T", "L*/I*"]), true,
+            "선택이 표 중간에서 끝나도 표 전체를 함께 목록 밖으로 이동");
+        RoundTrip(table.Doc);
+
+        var nested = new Editor(Markdown.Read("- 부모\n  - 하나\n  - > - 둘\n- 끝"));
+        nested.Select(nested.Doc.Start(1), nested.Doc.Start(3));
+        nested.SetKind(Kind.Body);
+        Eq(nested.Doc.Blocks.Select(Shape).SequenceEqual(["L*/I*", "L/I", "L/I", "L/I*"]), true,
+            "자식들만 본문으로 바꾸면 부모 항목 안에 유지");
+        RoundTrip(nested.Doc);
     }
 
     public static void Legacy()
