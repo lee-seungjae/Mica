@@ -79,7 +79,7 @@ public sealed partial class EditorSurface
             if (next == scroll) return;
             scroll = next;
             arranged = null;
-            Refresh(follow: false, notify: false);
+            Refresh(follow: false);
         }
     }
 
@@ -183,7 +183,7 @@ public sealed partial class EditorSurface
         return row.Boxes(start, start + length).FirstOrDefault(row.Caret(start));
     }
 
-    private int Hit(Point point)
+    private int Hit(Point point, out bool trailing)
     {
         EnsureRows();
         var row = rows.MinBy(r => Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)))!;
@@ -191,7 +191,17 @@ public sealed partial class EditorSurface
         double y = point.Y - row.Y;
         int index = 0;
         while (index + 1 < lines.Count && y >= lines[index].Height) y -= lines[index++].Height;
-        return row.HitLine(index, point.X, out upstream);
+        return row.HitLine(index, point.X, out trailing);
+    }
+
+    private void MoveVisualCaret(int target, bool extend, bool trailing)
+    {
+        // Crossing a soft wrap can move only the visual caret. The document
+        // offset stays the same, so the editor has no change to publish.
+        bool sideOnly = upstream != trailing && target == Editor.Caret && (extend || !Editor.HasSelection);
+        upstream = trailing;
+        Editor.Move(target, extend);
+        if (sideOnly) Refresh();
     }
 
     private void MoveVertical(bool down, bool extend)
@@ -209,7 +219,8 @@ public sealed partial class EditorSurface
             row = rows[index];
             line = down ? 0 : row.Layout.TextLines.Count - 1;
         }
-        Editor.Move(row.HitLine(line, x, out upstream), extend);
+        int target = row.HitLine(line, x, out bool trailing);
+        MoveVisualCaret(target, extend, trailing);
     }
 
     private void MoveToEdge(bool end, bool document, bool extend)
@@ -219,7 +230,7 @@ public sealed partial class EditorSurface
         var line = row.Layout.TextLines[row.LineAt(Editor.Caret, upstream)];
         int target = document ? (end ? Length : 0) :
             row.Start + (end ? row.EndOf(line) : line.FirstTextSourceIndex);
-        upstream = !document && end && line.NewLineLength == 0 && target < row.Start + row.Block.Length;
-        Editor.Move(target, extend);
+        bool trailing = !document && end && line.NewLineLength == 0 && target < row.Start + row.Block.Length;
+        MoveVisualCaret(target, extend, trailing);
     }
 }

@@ -23,7 +23,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         - [ ] 필름 한 롤 더 사기
         """;
 
-    public Editor Editor { get; private set; } = new(Markdown.Read(Sample));
+    public Editor Editor
+    {
+        get;
+        private set
+        {
+            field.Changed -= OnEditorChanged;
+            field = value;
+            field.Changed += OnEditorChanged;
+            OnEditorChanged();
+        }
+    } = new(Markdown.Read(Sample));
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly DataFormat<Document> Fragment = DataFormat.CreateInProcessFormat<Document>("Mica.Selection");
     private Document saved;
@@ -36,6 +46,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     {
         Dialogs = dialogs;
         saved = Editor.Doc;
+        Editor.Changed += OnEditorChanged;
     }
 
     internal IDocumentDialogs Dialogs { get; set; }
@@ -54,6 +65,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     }
     public bool CanUndo => Editor.CanUndo;
     public bool CanRedo => Editor.CanRedo;
+    public bool CanFormatInline => Editor.CanFormatInline;
     public bool Bold => Editor.Style.Has(Mark.Bold);
     public bool Italic => Editor.Style.Has(Mark.Italic);
     public bool Strike => Editor.Style.Has(Mark.Strike);
@@ -78,13 +90,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 
     public event PropertyChangedEventHandler? PropertyChanged;
     internal event Action? BeforeCommand;
-    internal event Action? CommandCompleted;
-    internal void Notify() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
-    internal void ClearStatus() => status = "";
+    internal event Action? EditorChanged;
+
+    private void OnEditorChanged()
+    {
+        status = "";
+        // All editor projections are getters. Invalidate them together, without
+        // keeping a second copy or a list of properties for each command.
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+        EditorChanged?.Invoke();
+    }
+
+    private void Changed(string property) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+
     internal void ShowHint(string? value)
     {
         hint = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Message)));
+        Changed(nameof(Message));
     }
 
     public void Undo() => Edit(Editor.Undo);
@@ -97,27 +120,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     {
         if (Busy) return;
         BeforeCommand?.Invoke();
-        ClearStatus();
         edit();
-        Complete();
-    }
-
-    private void Complete()
-    {
-        Notify();
-        CommandCompleted?.Invoke();
     }
 
     private async void Run(Func<Task> action)
     {
         if (Busy) return;
         BeforeCommand?.Invoke();
-        ClearStatus();
+        status = "";
         Busy = true;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Busy)));
+        Changed(nameof(Busy));
         try { await action(); }
         catch (Exception ex) { status = "오류  " + ex.Message; }
-        finally { Busy = false; Complete(); }
+        finally
+        {
+            Busy = false;
+            Changed(nameof(Busy));
+            Changed(nameof(Message));
+        }
     }
 
     private Task<bool> ConfirmDiscard() => Dirty ? Dialogs.ConfirmDiscard() : Task.FromResult(true);
@@ -138,8 +158,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private void Load(DocumentFile? target, string text)
     {
         bom = text.StartsWith('\uFEFF');
-        Editor = new Editor(Markdown.Read(bom ? text[1..] : text));
-        SetFile(target, Editor.Doc);
+        var document = Markdown.Read(bom ? text[1..] : text);
+        SetFile(target, document);
+        Editor = new Editor(document);
     }
 
     public void New() => Run(async () =>
@@ -175,6 +196,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
             }
             SetFile(target, snapshot);
             status = "저장 완료";
+            Changed(nameof(FileName));
+            Changed(nameof(Dirty));
         }
         finally { if (!ReferenceEquals(target, file)) target.Dispose(); }
     });
@@ -206,5 +229,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         }
     });
 
-    public void Dispose() => file?.Dispose();
+    public void Dispose()
+    {
+        Editor.Changed -= OnEditorChanged;
+        file?.Dispose();
+    }
 }

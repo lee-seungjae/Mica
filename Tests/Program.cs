@@ -15,6 +15,7 @@ using static Checks;
 
 Checks.Run();
 Paragraphs.Run();
+Notifications.Model();
 
 AppBuilder.Configure<App>().UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -333,6 +334,32 @@ files.Discard = false;
 Key(PhysicalKey.N, ctrl);
 Eq(workspace.Editor.Doc.Text, "외부", "discard cancelled");
 files.Discard = true;
+
+Notifications.Window(window, ime);
+Open("```\ncode\n```");
+ClickAt(Center(window.BoldButton));
+Eq(window.BoldButton.IsChecked, false, "unsupported formatting cannot leave a toggle checked");
+Eq(workspace.Editor.CanUndo, false, "unsupported formatting creates no undo step");
+workspace.Editor.Select(0, 4);
+Eq(window.ItalicButton.IsEnabled, false, "selection within a code block cannot be styled");
+workspace.Editor.Toggle(Mark.Italic);
+Eq(workspace.Editor.CanUndo, false, "ignored formatting does not create an undo step");
+workspace.Editor.SetKind(Kind.Body);
+Eq(window.ItalicButton.IsEnabled, true, "formatting available again in a paragraph");
+
+// At a soft wrap the next line can start at the exact same model offset.
+Open(new string('가', 150));
+Key(PhysicalKey.End);
+var wrapOffset = workspace.Editor.Caret;
+var firstEnd = ime.CursorRectangle;
+var nextStart = workspace.GetTextBounds(wrapOffset, 1);
+int moved = 0;
+void CaretMoved(object? sender, EventArgs args) => moved++;
+ime.CursorRectangleChanged += CaretMoved;
+ClickAt(InEditor(new Point(nextStart.X + 1, nextStart.Center.Y)));
+ime.CursorRectangleChanged -= CaretMoved;
+Eq(workspace.Editor.Caret, wrapOffset, "visual move preserves wrap offset");
+Eq(ime.CursorRectangle.Y > firstEnd.Y && moved > 0, true, "new visual caret position reported to IME");
 
 // Replay the same edits with and without retained line layouts.
 var baseline = Replay(false).ToArray();

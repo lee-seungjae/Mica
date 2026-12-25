@@ -20,7 +20,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Model.BeforeCommand += CancelToolPress;
         Model.BeforeCommand += Surface.PrepareCommand;
-        Model.CommandCompleted += Surface.CommandCompleted;
+        Model.EditorChanged += Surface.OnEditorChanged;
 
         Opened += (_, _) =>
         {
@@ -40,6 +40,7 @@ public sealed partial class MainWindow : Window
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            Model.EditorChanged -= Surface.OnEditorChanged;
             Surface.ReleaseResources();
             Model.Dispose();
         };

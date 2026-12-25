@@ -25,8 +25,8 @@ internal sealed class ImeClient(EditorSurface surface) : TextInputMethodClient
         set
         {
             if (Model.Composition != null || value == Selection) return;
+            surface.ResetNavigation();
             Model.Select(value.Start, value.End);
-            surface.InputChanged();
         }
     }
 
@@ -58,12 +58,9 @@ internal sealed class ImeClient(EditorSurface surface) : TextInputMethodClient
         }
         else
         {
-            // Some backends deliver preedit directly without an initial Delete.
-            if (Model.HasSelection && Model.Composition == null) Model.BeginImeReplacement();
             int cursor = cursorPos ?? text.Length;
             Model.Compose(text, cursor, cursor);
         }
-        surface.InputChanged();
     }
 
     public void Finish()
@@ -76,7 +73,6 @@ internal sealed class ImeClient(EditorSurface surface) : TextInputMethodClient
             RequestReset();
         }
         Model.EndImeReplacement();
-        surface.InvalidateVisual();
     }
 
     public void Notify()

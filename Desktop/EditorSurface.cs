@@ -37,13 +37,13 @@ public sealed partial class EditorSurface : Control
         {
             CancelPointer();
             ime.Finish();
-            Refresh(follow: false);
+            InvalidateVisual();
         };
         SizeChanged += (_, _) =>
         {
             arranged = null;
             upstream = false;
-            Refresh(follow: false, notify: false);
+            Refresh(follow: false);
         };
     }
 
@@ -58,24 +58,29 @@ public sealed partial class EditorSurface : Control
     {
         CancelPointer();
         ime.Finish();
+        ResetNavigation();
+    }
+
+    internal void ResetNavigation()
+    {
         upstream = false;
         preferredX = null;
     }
 
-    internal void CommandCompleted()
+    internal void OnEditorChanged()
     {
         if (!ReferenceEquals(displayedEditor, Editor))
         {
             ClearLayoutCache();
             scroll = 0;
         }
-        Refresh(notify: false);
+        if (!ReferenceEquals(arranged, Editor.Doc)) ResetNavigation();
+        Refresh();
     }
 
-    private void Refresh(bool follow = true, bool notify = true)
+    private void Refresh(bool follow = true)
     {
         displayedEditor = Editor;
-        if (notify) Model.Notify();
         reveal |= follow;
         // Publish the extent during input/layout. Updating a bound ScrollBar from
         // Render would change the visual tree while Avalonia is painting it.
@@ -86,19 +91,10 @@ public sealed partial class EditorSurface : Control
         ime.Notify();
     }
 
-    internal void InputChanged()
-    {
-        preferredX = null;
-        upstream = false;
-        Model.ClearStatus();
-        Refresh();
-    }
-
     protected override void OnTextInput(TextInputEventArgs e)
     {
         if (Model.Busy || e.Text is not { Length: > 0 } text) return;
         Editor.Insert(text);
-        InputChanged();
         e.Handled = true;
     }
 
@@ -140,21 +136,21 @@ public sealed partial class EditorSurface : Control
         Focus();
         ime.Finish();
         preferredX = null;
-        upstream = false;
-        Model.ClearStatus();
         var point = e.GetPosition(this);
         pressedPointer = e.Pointer;
         pressedTask = TaskAt(point);
         if (pressedTask == null)
         {
-            int pos = Hit(point);
-            Editor.Move(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            int pos = Hit(point, out bool trailing);
             if (e.ClickCount >= 2) SelectWord(pos);
-            else dragging = true;
+            else
+            {
+                MoveVisualCaret(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift), trailing);
+                dragging = true;
+            }
         }
         e.Pointer.Capture(this);
         e.Handled = true;
-        Refresh(pressedTask == null);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -162,8 +158,8 @@ public sealed partial class EditorSurface : Control
         var point = e.GetPosition(this);
         if (dragging && pressedPointer == e.Pointer && Editor.Composition == null)
         {
-            Editor.Move(Hit(point), true);
-            Refresh();
+            int pos = Hit(point, out bool trailing);
+            MoveVisualCaret(pos, true, trailing);
             return;
         }
         Cursor = TaskAt(point) != null ? handCursor : textCursor;
@@ -176,10 +172,7 @@ public sealed partial class EditorSurface : Control
         CancelPointer();
         e.Handled = true;
         if (!Model.Busy && task is int index && TaskAt(e.GetPosition(this)) == index)
-        {
             Editor.Check(index);
-            Refresh();
-        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -194,7 +187,6 @@ public sealed partial class EditorSurface : Control
             return;
         }
         if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
-        Model.ClearStatus();
         if (e.Key is not (Key.Up or Key.Down)) preferredX = null;
         if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) upstream = false;
         void Command(Action command)
@@ -234,7 +226,6 @@ public sealed partial class EditorSurface : Control
             default: return;
         }
         e.Handled = true;
-        Refresh();
     }
 
     // Walk grapheme boundaries, including combining marks and joined emoji.
@@ -243,9 +234,11 @@ public sealed partial class EditorSurface : Control
 
     private void SelectWord(int position)
     {
-        var block = Editor.Current;
-        if (block.Length == 0) return;
-        var start = Editor.Doc.Start(Editor.Row);
+        upstream = false;
+        var (row, offset) = Editor.Doc.Locate(position);
+        var block = Editor.Doc.Blocks[row];
+        if (block.Length == 0) { Editor.Move(position); return; }
+        var start = position - offset;
         var offsets = StringInfo.ParseCombiningCharacters(block.Text);
         int index = Array.BinarySearch(offsets, position - start);
         if (index < 0) index = Math.Max(0, ~index - 1);

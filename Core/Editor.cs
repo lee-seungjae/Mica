@@ -7,15 +7,55 @@ namespace Mica;
 public sealed class Editor(Document initial)
 {
     private record State(Document Doc, int Anchor, int Caret, Ink? Pending = null);
-    private State state = new(initial, 0, 0);
+    public event Action? Changed;
+
+    // Every observable edit replaces this value. Subscribers read the final state
+    // synchronously, including history, selection and any IME preedit range.
+    private State Snapshot
+    {
+        get;
+        set
+        {
+            var before = field;
+            field = value;
+            PublishChange(before);
+        }
+    } = new(initial, 0, 0);
+
+    // A command can take several steps without changing its undo boundaries.
+    private int batchDepth;
+    private void PublishChange(State before)
+    {
+        if (batchDepth == 0 && before != Snapshot) Changed?.Invoke();
+    }
+
+    private readonly ref struct ChangeBatch
+    {
+        private readonly Editor editor;
+        private readonly State before;
+
+        public ChangeBatch(Editor editor)
+        {
+            this.editor = editor;
+            before = editor.Snapshot;
+            editor.batchDepth++;
+        }
+
+        public void Dispose()
+        {
+            editor.batchDepth--;
+            editor.PublishChange(before);
+        }
+    }
+
     private readonly LinkedList<State> undo = new();
     private readonly Stack<State> redo = new();
     private State? beforeComposition;
     private State? afterImeDelete;
 
-    public Document Doc => state.Doc;
-    public int Anchor => state.Anchor;
-    public int Caret => state.Caret;
+    public Document Doc => Snapshot.Doc;
+    public int Anchor => Snapshot.Anchor;
+    public int Caret => Snapshot.Caret;
     public int Start => Math.Min(Anchor, Caret);
     public int End => Math.Max(Anchor, Caret);
     public bool HasSelection => Anchor != Caret;
@@ -29,7 +69,7 @@ public sealed class Editor(Document initial)
     {
         get
         {
-            var s = beforeComposition ?? state;
+            var s = beforeComposition ?? Snapshot;
             return (s.Doc.Text, s.Anchor, s.Caret);
         }
     }
@@ -37,7 +77,7 @@ public sealed class Editor(Document initial)
     {
         get
         {
-            if (state.Pending is { } pending) return pending;
+            if (Snapshot.Pending is { } pending) return pending;
             var (i, at) = Doc.Locate(Start);
             var line = Doc.Blocks[i];
             if (line.Length == 0) return default;
@@ -46,26 +86,27 @@ public sealed class Editor(Document initial)
         }
     }
 
-    public void Select(int anchor, int caret) => state = new(Doc,
+    public void Select(int anchor, int caret) => Snapshot = new(Doc,
         Math.Clamp(anchor, 0, Doc.Text.Length), Math.Clamp(caret, 0, Doc.Text.Length));
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
-    private void Apply(State next)
+    private void Apply(State next, bool imeReplacement = false)
     {
-        afterImeDelete = null;
-        undo.AddLast(state);
+        if (next == Snapshot) return;
+        afterImeDelete = imeReplacement ? next : null;
+        undo.AddLast(Snapshot);
         if (undo.Count > 256) undo.RemoveFirst();
         redo.Clear();
-        state = next;
+        Snapshot = next;
     }
     public void Undo()
     {
         afterImeDelete = null;
         if (undo.Last is not { } old) return;
-        redo.Push(state);
-        state = old.Value;
+        redo.Push(Snapshot);
         undo.RemoveLast();
+        Snapshot = old.Value;
     }
-    public void Redo() { if (redo.TryPop(out var next)) { undo.AddLast(state); state = next; } }
+    public void Redo() { if (redo.TryPop(out var next)) { undo.AddLast(Snapshot); Snapshot = next; } }
 
     private string ParagraphGap => Doc.NewLine + Doc.NewLine;
 
@@ -96,7 +137,7 @@ public sealed class Editor(Document initial)
             blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? Doc.NewLine : ParagraphGap });
         }
         int pos = Start + text.Length;
-        return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? state.Pending : null);
+        return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? Snapshot.Pending : null);
     }
 
     // Some IMEs delete the selection before sending any preedit text. The deletion
@@ -104,27 +145,30 @@ public sealed class Editor(Document initial)
     public void BeginImeReplacement()
     {
         if (!HasSelection || Composition != null) return;
-        Apply(Replace("") with { Pending = Style });
-        afterImeDelete = state;
+        Apply(Replace("") with { Pending = Style }, imeReplacement: true);
     }
 
     public void EndImeReplacement() => afterImeDelete = null;
 
     public void Compose(string text, int a, int b)
     {
+        using var batch = new ChangeBatch(this);
         CancelComposition();
         if (text.Length == 0) return;
-        beforeComposition = state;
+        // Some backends send preedit without a preceding selection Delete.
+        if (HasSelection) BeginImeReplacement();
+        beforeComposition = Snapshot;
         int from = Start;
-        state = Replace(text);
+        Snapshot = Replace(text);
         Composition = (from, from + text.Length);
         Select(from + Math.Clamp(a, 0, text.Length), from + Math.Clamp(b, 0, text.Length));
     }
     public void CancelComposition()
     {
-        if (beforeComposition != null) state = beforeComposition;
+        if (beforeComposition is not { } original) return;
         beforeComposition = null;
         Composition = null;
+        Snapshot = original;
     }
     public void FinishComposition()
     {
@@ -132,14 +176,15 @@ public sealed class Editor(Document initial)
     }
     public void Insert(string text, bool shortcuts = true)
     {
+        using var batch = new ChangeBatch(this);
         CancelComposition();
         if (text == "" && !HasSelection) return;
         text = text.ReplaceLineEndings("\n");
         var next = Replace(text);
-        if (ReferenceEquals(state, afterImeDelete))
+        if (ReferenceEquals(Snapshot, afterImeDelete))
         {
-            state = next;
             afterImeDelete = null;
+            Snapshot = next;
         }
         else Apply(next);
         if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
@@ -252,29 +297,37 @@ public sealed class Editor(Document initial)
         Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, Style));
     }
 
+    public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code;
+
+    private IEnumerable<(int Index, int From, int To)> FormattableRanges()
+    {
+        int start = 0;
+        for (int i = 0; i < Doc.Blocks.Count && start < End; i++)
+        {
+            var block = Doc.Blocks[i];
+            int from = Math.Max(0, Start - start), to = Math.Min(block.Length, End - start);
+            if (from < to && block.Kind != Kind.Code) yield return (i, from, to);
+            start += block.Length + 1;
+        }
+    }
+
     public void Toggle(Mark mark)
     {
         bool on = !Style.Has(mark);
         if (!HasSelection)
         {
-            if (Current.Kind != Kind.Code) state = state with { Pending = Style.Set(mark, on) };
+            if (CanFormatInline) Snapshot = Snapshot with { Pending = Style.Set(mark, on) };
             return;
         }
         var blocks = Doc.Blocks.ToBuilder();
-        int start = 0;
-        for (int i = 0; i < blocks.Count && start < End; i++)
+        foreach (var (i, from, to) in FormattableRanges())
         {
             var block = blocks[i];
-            int a = Math.Max(0, Start - start), b = Math.Min(block.Length, End - start);
-            if (a < b && block.Kind != Kind.Code)
-            {
-                var ink = block.Content.Styles.ToBuilder();
-                for (int j = a; j < b; j++) ink[j] = ink[j].Set(mark, on);
-                blocks[i] = block.Edit(new(block.Text, ink.ToImmutable()));
-            }
-            start += block.Length + 1;
+            var ink = block.Content.Styles.ToBuilder();
+            for (int j = from; j < to; j++) ink[j] = ink[j].Set(mark, on);
+            blocks[i] = block.Edit(new(block.Text, ink.ToImmutable()));
         }
-        Apply(state with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
+        Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
     }
 
     public void SetKind(Kind kind)
@@ -303,7 +356,7 @@ public sealed class Editor(Document initial)
     {
         var b = Doc.Blocks[index];
         if (b.Kind == Kind.Task)
-            Apply(state with { Doc = Doc.Change(index, 1, b with { Done = !b.Done, Source = null }) });
+            Apply(Snapshot with { Doc = Doc.Change(index, 1, b with { Done = !b.Done, Source = null }) });
     }
 
     public void Enter(bool after = false, bool lineBreak = false)
@@ -357,10 +410,11 @@ public sealed class Editor(Document initial)
         if (HasSelection) { Insert(""); return; }
         int target = Step(!backward);
         if (target == Caret) return;
-        var old = state;
+        using var batch = new ChangeBatch(this);
+        var old = Snapshot;
         Select(Caret, target);
         var next = Replace("");
-        state = old;
+        Snapshot = old;
         Apply(next);
     }
 }
