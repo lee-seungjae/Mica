@@ -14,7 +14,8 @@ public static partial class Markdown
     // 백틱 펜스의 정보 문자열에는 백틱이 올 수 없다. 한 줄에서 닫힌 인라인 코드와 구별한다.
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$");
     private static readonly Regex ClosingHashes = new(@"(?<![^ \t])#+[ \t]*$");
-    private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
+    private static readonly Regex Rule = new(
+        @"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$");
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
     private static readonly Regex ImageSyntax = new(
         """\G!\[(?<alt>(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\([ \t]*""" +
@@ -618,6 +619,10 @@ public static partial class Markdown
         {
             if (line.Length == 0 && i > 0) break;
             output.Append(keep && i < b.Margins.Length ? b.Margins[i] : i == 0 ? first : rest);
+            // 글머리까지 합쳐 세 개가 되는 하이픈은 GFM에서 목록보다 구분선으로 먼저 해석한다.
+            if (!keep && i == 0 && b.Kind == Kind.Bullet && b.Marker?.Symbol == '-' &&
+                line.Groups[1].ValueSpan.TrimEnd().SequenceEqual("--"))
+                output.Append('\\');
             output.Append(line.Value);
             i++;
         }
@@ -711,7 +716,7 @@ public static partial class Markdown
     private static string Serialize(Block b, string nl)
     {
         if (b.Source is { } source) return source;
-        if (b.Leaf == Kind.Rule) return "---";
+        if (b.Leaf == Kind.Rule) return b.IsList && b.Marker?.Symbol == '-' ? "***" : "---";
         if (b.Leaf == Kind.Code)
         {
             string fence = new('`', Math.Max(3, LongestTick(b.Text) + 1));

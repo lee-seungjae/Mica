@@ -15,6 +15,21 @@ static class Paragraphs
             Eq(Markdown.Write(reopened), saved, label + " stable save");
         }
 
+        foreach (string raw in new[] { "- --", "- - -", "* * *", "_\t_ _", "  ---  " })
+        {
+            var rule = Markdown.Read(raw);
+            Eq(rule.Blocks.Single().Kind, Kind.Rule, "띄어 쓴 구분선은 목록보다 우선");
+            Eq(Markdown.Write(rule), raw, "구분선 원문 보존");
+        }
+        var hyphens = Type("- --");
+        RoundTrip(hyphens, @"- \--", "글머리 뒤 하이픈 두 개를 구분선과 구별");
+        hyphens.Enter(lineBreak: true);
+        hyphens.Insert("한글");
+        RoundTrip(hyphens, "- \\--  \n  한글", "첫 줄 하이픈 뒤의 강제 개행 유지");
+        RoundTrip(Type("1. --"), "1. --", "번호 뒤 하이픈은 그대로 유지");
+        RoundTrip(Type("--"), "--", "본문 하이픈 두 개는 그대로 유지");
+        Eq(Markdown.Read("- - 항목").Blocks.Single().Depth, 1, "중첩 목록은 구분선이 아님");
+
         var paragraph = Type("첫째");
         paragraph.Enter();
         Eq(Markdown.Write(paragraph.Doc), "첫째\n\n", "Enter creates a paragraph boundary");
