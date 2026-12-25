@@ -30,10 +30,14 @@ public sealed partial class EditorSurface
         public Rect? TableClip { get; init; }
         public bool StripeRow { get; init; }
         public Rect CellBox => new(X - CellPadding, Y - (CellHeight - Height) / 2, Width + CellPadding * 2, CellHeight);
+        public bool Clipped(Point point) => TableClip is { } clip && !clip.Contains(point);
+        // 표 바깥의 여백을 누르면 잘려서 보이지 않는 셀 대신 보이는 가장자리로 캐럿을 옮긴다.
+        public float PointerX(float x) => TableClip is { } clip ? Math.Clamp(x, clip.Left + 1, clip.Right - 1) : x;
         private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
         private int Source(int offset) => Entry.Code?.Source(offset) ?? offset;
         public int? ImageAt(Point point)
         {
+            if (Clipped(point)) return null;
             foreach (var item in Entry.Images)
                 if (item.Bounds.Contains(point - new Point(X, Y))) return item.Run.Offset;
             return null;
@@ -390,7 +394,8 @@ public sealed partial class EditorSurface
         {
             if (r.Block.Cell == null) return (Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)), 0f);
             var rect = r.CellBox;
-            float dx = Math.Max(0, Math.Max(rect.Left - point.X, point.X - rect.Right));
+            float x = r.PointerX(point.X);
+            float dx = Math.Max(0, Math.Max(rect.Left - x, x - rect.Right));
             float dy = Math.Max(0, Math.Max(rect.Top - point.Y, point.Y - rect.Bottom));
             return (dy, dx);
         })!;
@@ -401,7 +406,7 @@ public sealed partial class EditorSurface
         var row = NearestRow(point);
         int index = 0;
         while (index + 1 < row.Layout.LineCount && point.Y - row.Y >= row.Layout.GetLine(index + 1).Top) index++;
-        return row.HitLine(index, point.X, out trailing);
+        return row.HitLine(index, row.PointerX(point.X), out trailing);
     }
 
     private (int Start, int End) HitRange(Point point, bool paragraph)
@@ -409,7 +414,8 @@ public sealed partial class EditorSurface
         var row = NearestRow(point);
         if (paragraph || row.Figure != null) return (row.Start, row.Start + row.Block.Length);
         // 글자의 오른쪽 절반도 같은 단어에 속한다. 캐럿의 반올림된 위치를 쓰지 않는다.
-        int offset = Math.Clamp(row.CharacterAt(point, out _), 0, row.Block.Length);
+        var visible = new Point(row.PointerX(point.X), point.Y);
+        int offset = Math.Clamp(row.CharacterAt(visible, out _), 0, row.Block.Length);
         return Editor.WordAt(row.Start + offset);
     }
 

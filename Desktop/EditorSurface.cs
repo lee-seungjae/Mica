@@ -161,9 +161,10 @@ public sealed partial class EditorSurface
         // 캐럿은 글자 사이에 놓이지만 링크는 글자의 오른쪽 절반을 눌러도 같은 주소를 가리킨다.
         foreach (var row in rows)
         {
-            if (row.Y > point.Y) break;
+            // 한 행에서 글자 시작 높이는 셀마다 달라도 행 위쪽 경계는 같다.
+            if (row.OuterTop > point.Y) break;
             if (row.Bottom <= point.Y || row.Block.Cell != null && !row.CellBox.Contains(point)) continue;
-            if (row.Figure != null) return null;
+            if (row.Figure != null || row.Clipped(point)) return null;
             if (row.ImageAt(point) is int at) return row.Block.Content.Styles[at].Link;
             int index = row.CharacterAt(point, out bool inside);
             if (!inside || (uint)index >= (uint)row.Block.Length) return null;

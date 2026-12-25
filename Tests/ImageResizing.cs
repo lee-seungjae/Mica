@@ -250,6 +250,17 @@ static class ImageResizing
             Eq(Markdown.Read(Markdown.Write(model.Editor.Doc)).Blocks[2].Content.OnlyImage?.Width,
                 expanded, "표 안 그림의 저장과 재열기");
 
+            window.Resize(560);
+            Open("| A | B |\n| --- | --- |\n| " + new string('m', 60) + " | " + src + " |");
+            cell = model.Editor.Doc.Start(3);
+            var hidden = Position(new Point(Box(cell).Left + 8, Box(cell).Center.Y));
+            Eq(hidden.X is > 528 and < 560, true, "표 바깥 여백 뒤에 그림이 놓이는 조건");
+            window.MouseMove(hidden);
+            window.MouseDown(hidden);
+            window.MouseUp(hidden);
+            Eq(model.Editor.SelectedImage == null && model.Editor.Row == 2, true, "잘려서 보이지 않는 그림은 선택하지 않음");
+            window.Resize(774);
+
             model.LoadRemoteImages = true;
             Open("![배지](https://example.org/badge.svg)");
             Pump(() => Box().Width == 100);

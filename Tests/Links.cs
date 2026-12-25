@@ -173,6 +173,35 @@ static class Links
         Eq(launched.Count, 4, "링크인 인라인 코드의 좌우 여백을 클릭해도 주소 열기");
         Click(At(5, 0.1), ctrl);
         Eq(launched.Count, 4, "인라인 코드 바로 뒤의 글자는 링크에서 제외");
+        float originalWidth = window.Native.ClientSize.Width;
+        window.Resize(560);
+        const string header = "| A | B |\n| --- | --- |\n";
+        open(header + $"| 1 | [연결]({Address})<br>가운데<br>[다음]({Other}) |");
+        int first = surface.Editor.Doc.Start(3);
+        Click(At(first, 0.5), ctrl);
+        Click(At(surface.Length - 1, 0.5), ctrl);
+        Eq(launched.Count, 6, "왼쪽 셀보다 높은 오른쪽 셀의 첫 줄과 끝 줄 링크 열기");
+        Eq((launched[4], launched[5]), (new Uri(Address), new Uri(Other)), "각 줄의 링크 주소 확인");
+
+        open(header + "| " + new string('m', 60) + $" | [연결]({Address}) |");
+        first = surface.Editor.Doc.Start(3);
+        var hidden = At(first, 0.5);
+        Eq(hidden.X is > 528 and < 560, true, "오른쪽 여백 뒤에 가려진 링크 위치");
+        window.MouseMove(hidden, ctrl);
+        Eq(surface.Cursor, "text", "가려진 링크 위치에서 손가락 포인터가 뜨지 않음");
+        Click(hidden, ctrl);
+        Eq(launched.Count, 6, "표 바깥 여백에서 보이지 않는 주소를 열지 않음");
+        Eq(surface.Editor.Row, 2, "오른쪽 여백을 누르면 보이는 셀로 이동");
+        surface.Editor.Move(first);
+        Click(At(first, 0.5), ctrl);
+        Eq(launched.Count, 7, "가로 이동으로 드러난 링크는 열림");
+        open(header + $"| [연결]({Address}) | " + new string('m', 60) + " |");
+        surface.Editor.Move(surface.Editor.Doc.Start(3));
+        hidden = At(surface.Editor.Doc.Start(2) + 1, 0.5);
+        Eq(hidden.X is > 0 and < 32, true, "왼쪽 여백에 가려진 링크 위치");
+        Click(hidden, ctrl);
+        Eq((launched.Count, surface.Editor.Row), (7, 3), "왼쪽 여백을 눌러도 링크를 열거나 숨겨진 열로 이동하지 않음");
+        window.Resize(originalWidth);
         window.Model.LaunchUri = launch;
     }
 }
