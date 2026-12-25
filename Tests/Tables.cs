@@ -81,6 +81,7 @@ static class Tables
         {
             var e = new Editor(doc);
             e.Select(rule, whole ? doc.Text.Length : doc.Start(2) + 1);
+            Eq(e.HasSelection, whole, "표 일부에만 걸치면 구분선 위치에 캐럿만 남음");
             var selection = (e.Anchor, e.Caret);
             switch (input)
             {
@@ -93,10 +94,10 @@ static class Tables
                     e.FinishComposition();
                     break;
             }
-            string expected = "body\n\n" + (input == "굵게" ? "**한**" : "한") +
+            string expected = (whole ? "body\n\n" : "body\n\n---\n\n") + (input == "굵게" ? "**한**" : "한") +
                 (whole ? "" : "\n\n| a |\n|---|\n| 1 |");
-            Eq(Markdown.Write(e.Doc), expected, $"구분선 교체 후 {input} 보존, 표 전체 선택 {whole}");
-            Eq(e.Doc.Blocks[1].Kind, Kind.Body, "구분선 자리에 본문 생성");
+            Eq(Markdown.Write(e.Doc), expected, $"구분선에서 {input} 보존, 표 전체 선택 {whole}");
+            Eq(e.Doc.Blocks[whole ? 1 : 2].Kind, Kind.Body, "선택 영역 또는 구분선 아래에 본문 생성");
             RoundTrip(e.Doc);
             e.Undo();
             Eq((e.Doc, e.Anchor, e.Caret), (doc, selection.Anchor, selection.Caret), "실행 취소 한 번으로 선택까지 복원");

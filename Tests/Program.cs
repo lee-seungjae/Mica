@@ -497,6 +497,18 @@ RunDesktop((lifetime, window) =>
         Eq(Markdown.Write(workspace.Editor.Doc), saved, $"{prefix} 붙여넣은 블록을 다시 저장");
     }
 
+    Open("부제\n\n- - -");
+    Key(PhysicalKey.End, ctrl);
+    Eq(workspace.Editor.Current.Kind, Kind.Rule, "Ctrl+End로 문서 끝 구분선에 이동");
+    Text("X");
+    Eq(Markdown.Write(workspace.Editor.Doc), "부제\n\n- - -\n\nX", "구분선 아래에 새 본문으로 입력");
+    Key(PhysicalKey.KeyZ, ctrl);
+    Eq(workspace.Editor.Current.Kind, Kind.Rule, "한 번에 구분선 위치로 복귀");
+    window.Ime.Compose("ㅎ", 1);
+    window.Ime.Compose("한", 1);
+    Text("한");
+    Eq(Markdown.Write(workspace.Editor.Doc), "부제\n\n- - -\n\n한", "한글 조합 확정 후 구분선 보존");
+
     const string bullets = "- one\n- two\n- three";
     Open(bullets);
     Key(PhysicalKey.KeyA, ctrl);

@@ -356,10 +356,20 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (first.IsMermaid) first = first.As(Kind.Body);
         var prefix = first.Content.Slice(0, a);
         var suffix = last.Content.Tail(b);
-        if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
+        var blocks = new List<Block>();
+        if (first.Kind == Kind.Rule)
+        {
+            // 선택 없이 입력하면 구분선과 새 문단을 한 번의 편집으로 기록한다.
+            if (from == to && text.Length > 0)
+            {
+                blocks.Add(first with { Eol = ParagraphGap });
+                first = first with { Path = first.Path.Continued() };
+                insertion++;
+            }
+            first = first.As(Kind.Body);
+        }
         var ink = text.Length == 0 || lineBreak || first.Kind == Kind.Code ? default : Style;
         string[] lines = lineBreak || first.Kind == Kind.Code ? [text] : text.Split('\n');
-        var blocks = new List<Block>();
         for (int k = 0; k < lines.Length; k++)
         {
             var content = Rich.Plain(lines[k], ink);
@@ -562,13 +572,14 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         bool separateFirst = paste.Blocks[0].IsImageParagraph && !paste.StartsInline;
         bool separateLast = paste.Blocks[^1].IsImageParagraph && !paste.EndsInline;
         bool images = separateFirst && separateLast && paste.Blocks.All(block => block.IsImageParagraph);
-        bool insertAfter = images && first is { Kind: Kind.Code, IsMermaid: false } ||
+        bool afterRule = !HasSelection && first.Kind == Kind.Rule;
+        bool insertAfter = afterRule || images && first is { Kind: Kind.Code, IsMermaid: false } ||
             (images || focusTable) && !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1;
         if (insertAfter)
         {
-            // 블록 뒤에 삽입할 때는 마지막 자식이 빈 셀이어도 그대로 남겨야 한다.
+            // 구분선 바로 뒤에 붙여넣고, 목록 끝에 삽입할 때는 마지막 자식까지 보존한다.
             target = target.Continued();
-            i = j = first.IsList ? Doc.SubtreeEnd(i) - 1 : i;
+            i = j = first.IsList && !afterRule ? Doc.SubtreeEnd(i) - 1 : i;
             first = last = Doc.Blocks[i];
             a = b = first.Length;
         }
@@ -582,7 +593,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var blocks = paste.Blocks.ToBuilder();
         // 이미 서식이 있는 블록을 항목 맨 앞에 삽입할 때는 체크박스를 첫 줄에 남긴다.
         bool keepTask = a == 0 && first.Kind == Kind.Task && !blocks[0].IsList && blocks[0].Kind != Kind.Body;
-        if (first.IsList && blocks[0].IsList)
+        if (!insertAfter && first.IsList && blocks[0].IsList)
         {
             // 붙여넣을 첫 목록은 현재 항목의 깊이에서 시작하고 내부의 상대 깊이는 유지한다.
             var parent = first.Path[..^2];
@@ -613,7 +624,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 };
         }
         int pasteStart = i;
-        if (paste.Blocks[0].Kind == Kind.Body && paste.Blocks[0].Path.IsEmpty && !separateFirst && !first.IsMermaid)
+        if (!insertAfter && paste.Blocks[0].Kind == Kind.Body && paste.Blocks[0].Path.IsEmpty &&
+            !separateFirst && !first.IsMermaid)
         {
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
                 blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };

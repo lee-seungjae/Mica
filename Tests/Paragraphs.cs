@@ -21,6 +21,46 @@ static class Paragraphs
             Eq(rule.Blocks.Single().Kind, Kind.Rule, "띄어 쓴 구분선은 목록보다 우선");
             Eq(Markdown.Write(rule), raw, "구분선 원문 보존");
         }
+        foreach (var (source, expected) in new[]
+        {
+            ("부제\n\n---", "부제\n\n---\n\n한"),
+            ("- - -\r\n", "- - -\r\n\r\n한\r\n"),
+            ("앞\n\n***\n\n뒤", "앞\n\n***\n\n한\n\n뒤")
+        })
+        foreach (string action in new[] { "입력", "한글 조합", "붙여넣기" })
+        {
+            var doc = Markdown.ReadFile(source);
+            var edit = new Editor(doc);
+            int rule = doc.Blocks.FindIndex(b => b.Kind == Kind.Rule);
+            int at = doc.Start(rule);
+            edit.Move(at);
+            switch (action)
+            {
+                case "입력": edit.Insert("한"); break;
+                case "한글 조합":
+                    edit.Compose("ㅎ", 1, 1);
+                    Eq((edit.Composition, edit.Current.Text), ((at + 1, at + 2), "ㅎ"), "구분선 아래에서 조합 시작");
+                    edit.CancelComposition();
+                    Eq((edit.Doc, edit.Caret, edit.CanUndo), (doc, at, false), "조합 취소로 새 문단 제거");
+                    edit.Compose("ㅎ", 1, 1);
+                    edit.Compose("한", 1, 1);
+                    edit.FinishComposition();
+                    break;
+                case "붙여넣기": edit.Paste("한"); break;
+            }
+            Eq((edit.Row, edit.Current.Kind, edit.Caret), (rule + 1, Kind.Body, at + 2), "구분선 아래 입력 끝에 캐럿");
+            RoundTrip(edit, expected, $"구분선에서 {action}");
+            edit.Undo();
+            Eq((edit.Doc, edit.Caret, edit.CanUndo), (doc, at, false), "구분선 아래 입력 한 번에 취소");
+            edit.Redo();
+            Eq(Markdown.Write(edit.Doc), expected, "다시 실행해도 구분선 유지");
+        }
+
+        var selected = new Editor(Markdown.Read("---\n\n뒤"));
+        selected.Select(0, selected.Doc.Text.Length);
+        selected.Insert("교체");
+        RoundTrip(selected, "교체", "선택에 포함한 구분선은 교체");
+
         var hyphens = Type("- --");
         RoundTrip(hyphens, @"- \--", "글머리 뒤 하이픈 두 개를 구분선과 구별");
         hyphens.Enter(lineBreak: true);

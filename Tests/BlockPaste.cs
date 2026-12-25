@@ -20,6 +20,23 @@ static class BlockPaste
         ParagraphBoundaries();
         ListBoundaries();
 
+        foreach (var clip in new[] { "**강조**", "첫째\n\n둘째", "- 항목", "| 열 |\n| --- |\n| 값 |" })
+        {
+            var doc = Markdown.ReadFile("부제\n\n- - -");
+            var edit = new Editor(doc);
+            edit.Move(doc.Text.Length);
+            edit.Paste(clip);
+            Check(edit, "부제\n\n- - -\n\n" + clip);
+            Eq(edit.Caret, edit.Doc.Text.Length, "구분선 뒤에 붙여넣은 내용 끝에 캐럿");
+            edit.Undo();
+            Eq((edit.Doc, edit.Caret), (doc, doc.Text.Length), "구분선 뒤 붙여넣기 한 번에 취소");
+        }
+
+        var nested = new Editor(Markdown.Read("- ***\n- 형제"));
+        nested.Paste("- 자식");
+        Check(nested, "- ***\n  - 자식\n- 형제");
+        Eq(nested.Doc.Blocks[1].Depth, 1, "구분선이 속한 항목 안에 목록 붙여넣기");
+
         foreach (var (source, kind) in new[]
         {
             ("```cs\nvar x = 1;\n```", Kind.Code), ("## 제목", Kind.H2),
