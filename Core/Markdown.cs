@@ -849,10 +849,12 @@ public static partial class Markdown
         char last = parts[close - 1][^1];
         char right = close == parts.Count - 1 ? ' ' : parts[close + 1][0];
 
-        static bool Punctuation(char c) => char.IsPunctuation(c) || char.IsSymbol(c);
-        static bool Word(char c) => !char.IsWhiteSpace(c) && !Punctuation(c);
+        // cmark-gfm은 ∑, ₩, ♥ 같은 비ASCII 기호를 구두점으로 보지 않는다.
+        // 기호를 구두점으로 보는 파서에서도 읽히도록 서식 안쪽은 더 넓게 보호한다.
+        static bool Word(char c) => !char.IsWhiteSpace(c) && !char.IsPunctuation(c) &&
+            !(char.IsAscii(c) && char.IsSymbol(c));
         static bool Invalid(char outside, char inside) =>
-            char.IsWhiteSpace(inside) || (Word(outside) && Punctuation(inside));
+            char.IsWhiteSpace(inside) || (Word(outside) && (char.IsPunctuation(inside) || char.IsSymbol(inside)));
 
         // GFM에서 _나무_~~글~~처럼 서식이 바로 교대하면 강조 기호가 본문에 남을 수 있다.
         // 바깥 서식 안에서 취소선만 켜거나 끈 경우에는 기존 마크다운 기호를 유지한다.

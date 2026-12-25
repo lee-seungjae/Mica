@@ -264,6 +264,22 @@ static class Checks
         Eq(Markdown.Write(hard.Doc), "한  \n\\<b>", "강제 개행 뒤 태그가 별도 블록으로 갈리지 않음");
         Verify(hard);
 
+        foreach (var (text, start, length, mark, expected) in new[]
+        {
+            ("∑뒤", 1, 1, Mark.Italic, "∑*뒤*"),
+            ("앞₩", 0, 1, Mark.Italic, "*앞*₩"),
+            ("→점♥", 1, 1, Mark.Italic, "→*점*♥"),
+            ("★!", 1, 1, Mark.Bold, "★<strong>!</strong>"),
+            ("+값。", 1, 1, Mark.Italic, "+_값_。")
+        })
+        {
+            var editor = Type(text);
+            editor.Select(start, start + length);
+            editor.Toggle(mark);
+            Eq(Markdown.Write(editor.Doc), expected, "기호에 맞닿은 서식이 GFM에서도 적용됨");
+            Verify(editor);
+        }
+
         foreach (var (left, right, expected) in new[]
         {
             (Mark.Italic, Mark.Strike, "_나무_<del>글</del>"),
