@@ -26,6 +26,10 @@ public static partial class Markdown
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");
+    // 글자로 입력한 태그와 문자 참조는 GitHub가 HTML로 소비하지 않도록 시작 문자만 보호한다.
+    // 비교식과 URL의 쿼리 문자열은 그대로 둔다. 편집기가 만드는 태그·엔티티는 이 경로를 지나지 않는다.
+    private static readonly Regex LiteralHtml = new(
+        @"\G(?:<(?:/?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>])|[!?])|&(?:[A-Za-z][A-Za-z0-9]{1,31}|#[0-9]{1,7}|#[xX][A-Fa-f0-9]{1,6});)");
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
     private const string SpaceEntity = "&nbsp;";
 
@@ -930,8 +934,7 @@ public static partial class Markdown
                             continue;
                         }
                     }
-                    if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i) || ReadImageTag(s, i, out _) != null)) ||
-                        (c == '&' && (s.AsSpan(i).StartsWith(SpaceEntity) || s.AsSpan(i).StartsWith(TabEntity)))) output.Append('\\');
+                    if (c is '<' or '&' && LiteralHtml.IsMatch(s, i)) output.Append('\\');
                     if ("\\*`_~[]".Contains(c) ||
                         (c == '!' && i == s.Length - 1 && z < rich.Length && rich.Styles[z].Link != null && ink.Link == null))
                         output.Append('\\');

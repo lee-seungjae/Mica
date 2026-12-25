@@ -243,6 +243,27 @@ static class Checks
         onlySpaces.Toggle(Mark.Strike);
         Verify(onlySpaces);
 
+        foreach (var (input, saved) in new[]
+        {
+            ("<b>한글</b>", @"\<b>한글\</b>"),
+            ("<span title='x'>값</span>", @"\<span title='x'>값\</span>"),
+            ("<!-- 글 -->", @"\<!-- 글 -->"),
+            ("&amp; &lt; &#65; &#x41;", @"\&amp; \&lt; \&#65; \&#x41;"),
+            ("1 < 2 & a=1&b=2", "1 < 2 & a=1&b=2"),
+            ("`<b>&amp;`", "`<b>&amp;`")
+        })
+        {
+            var editor = Type(input);
+            Eq(Markdown.Write(editor.Doc), saved, "평문 HTML과 인라인 코드 구분");
+            Verify(editor);
+            Eq(Markdown.Write(Markdown.Read(input)), input, "수정하지 않은 HTML 원문 유지");
+        }
+        var hard = Type("한");
+        hard.Enter(lineBreak: true);
+        hard.Insert("<b>", false);
+        Eq(Markdown.Write(hard.Doc), "한  \n\\<b>", "강제 개행 뒤 태그가 별도 블록으로 갈리지 않음");
+        Verify(hard);
+
         var slash = Type(@"**\**");
         Eq(slash.Doc.Text, @"\", "역슬래시 하나를 굵게 입력");
         Eq(slash.Current.Content.Styles.Single().Marks, Mark.Bold, "역슬래시의 굵게 서식");
