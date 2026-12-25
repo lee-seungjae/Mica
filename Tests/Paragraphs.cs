@@ -213,6 +213,14 @@ static class Paragraphs
         RoundTrip(Type("가  &nbsp;  나"), @"가 &nbsp;\&nbsp; &nbsp;나", "연속 공백 사이에 문자 그대로 입력한 엔티티");
         RoundTrip(Type("10\u00a0kg  유지"), "10\u00a0kg &nbsp;유지", "실제 줄 바꿈 방지 공백과 연속 공백 구분");
         RoundTrip(Type("`가  나`"), "`가  나`", "인라인 코드 안의 공백은 변환하지 않음");
+        foreach (string space in new[] { "\u00a0", "\u3000", "\t" })
+        {
+            Eq(Markdown.Read($"` {space} `").Text, space, "인라인 코드 양끝의 일반 공백만 제거");
+            var inlineCode = new Editor(Markdown.Read("`내용`"));
+            inlineCode.ReplaceMatches(new(inlineCode.Doc, "내용"), $" {space}  ");
+            RoundTrip(inlineCode, $"`  {space}   `", "서로 다른 공백이 섞인 인라인 코드의 길이 유지");
+        }
+        Eq(Markdown.Read("`   `").Text, "   ", "일반 공백으로만 된 인라인 코드는 전부 유지");
 
         var blank = Type("앞");
         blank.Enter();

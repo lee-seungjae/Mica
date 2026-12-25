@@ -419,7 +419,7 @@ public static partial class Markdown
                     var flag = c == '`' ? Mark.Code : c == '~' ? Mark.Strike :
                         width == 3 ? Mark.Bold | Mark.Italic : width == 2 ? Mark.Bold : Mark.Italic;
                     string body = text[start..end];
-                    if (flag == Mark.Code && body.StartsWith(' ') && body.EndsWith(' ') && body.Trim().Length > 0)
+                    if (flag == Mark.Code && HasCodePadding(body))
                         body = body[1..^1];
                     Nested(body, parent.Set(flag, true));
                     i = end + width;
@@ -434,6 +434,11 @@ public static partial class Markdown
         }
         return new(value.ToString(), styles.ToImmutable());
     }
+
+    // GFM은 일반 공백(U+0020)만으로 된 코드가 아니면 양끝의 일반 공백을 한 칸씩 걷어 낸다.
+    // 탭이나 줄 바꿈 방지 공백도 코드 내용이므로 읽기와 쓰기에 같은 기준을 적용한다.
+    private static bool HasCodePadding(string text) =>
+        text.StartsWith(' ') && text.EndsWith(' ') && !text.AsSpan().Trim(' ').IsEmpty;
 
     // 인라인 코드 안에서는 역슬래시도 문자 그대로 읽고, 길이가 같은 백틱 묶음만 짝으로 인정한다.
     private static int FindCodeClose(string text, int start, int width)
@@ -923,7 +928,7 @@ public static partial class Markdown
             else if (ink.Has(Mark.Code))
             {
                 string ticks = new('`', LongestTick(s) + 1);
-                bool pad = s.StartsWith('`') || s.EndsWith('`') || s.StartsWith(' ') && s.EndsWith(' ') && s.Trim().Length > 0;
+                bool pad = s.StartsWith('`') || s.EndsWith('`') || HasCodePadding(s);
                 output.Append(ticks).Append(pad ? " " : "").Append(s).Append(pad ? " " : "").Append(ticks);
             }
             else
