@@ -141,7 +141,7 @@ static class Search
         var first = ToWindow(surface, surface.GetTextBounds(surface.Editor.Start).TopLeft);
         Eq(first.Y >= window.Get("FindBar").GetBoundingClientRect().Bottom, true, "검색창 아래에 첫 결과 표시");
         Click(window.Get("CaseButton"));
-        window.Model.New();
+        window.Model.Blank();
         Eq(window.Visible("FindBar"), false, "다른 문서로 전환하면 검색 결과 닫기");
         surface.Editor.Compose("한", 1, 1);
         Press(PhysicalKey.KeyF, ctrl);

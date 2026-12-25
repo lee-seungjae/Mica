@@ -4,6 +4,8 @@ internal sealed partial class MainWindow : WindowView
 {
     internal MainWindowViewModel Model { get; }
     internal EditorSurface Surface { get; }
+    internal bool CheckRecovery { get; init; } = true;
+    internal Task Startup { get; private set; } = Task.CompletedTask;
     private bool discard;
     private string? panel;
     private readonly PointerTrace? tracePointer;
@@ -11,13 +13,26 @@ internal sealed partial class MainWindow : WindowView
 
     internal MainWindow() : this(RemoteImageSource.ForUser()) { }
 
-    internal MainWindow(RemoteImageSource remote, string? recoveryFolder = null, bool trace = false)
+    internal MainWindow(RemoteImageSource remote, string? recoveryFolder = null, bool trace = false,
+        DocumentWindows? windows = null)
         : base("Mica", 1040, 820, 560, 380, main: true)
     {
         if (trace) tracePointer = new(Window);
-        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Host.Platform.Launcher?.LaunchUriAsync(uri) ?? Task.FromResult(false), remote, recoveryFolder);
+        windows ??= new DocumentWindows(RemoteImageSource.ForUser, recoveryFolder, trace);
+        Model = new MainWindowViewModel(new DocumentDialogs(this),
+            uri => Host.Platform.Launcher?.LaunchUriAsync(uri) ?? Task.FromResult(false), remote, recoveryFolder, windows);
+        windows.Register(this);
         Surface = new(Model);
-        Model.PropertyChanged += (_, _) => Refresh();
+        Window.Title = $"{Model.FileName} — Mica";
+        Model.PropertyChanged += (_, e) =>
+        {
+            if (tracePointer == null && e.PropertyName is null or nameof(Model.FileName))
+            {
+                string title = $"{Model.FileName} — Mica";
+                if (Window.Title != title) Window.Title = title;
+            }
+            Refresh();
+        };
         Model.Search.PropertyChanged += (_, _) => Refresh();
         Model.BeforeCommand += Surface.PrepareCommand;
         Model.EditorChanged += Surface.OnEditorChanged;
@@ -63,7 +78,7 @@ internal sealed partial class MainWindow : WindowView
         };
         Surface.OnLayout();
         Surface.Focus();
-        Model.OfferRecovery(items => Dialog<RecoveryItem?>(new RecoveryDialog(items)));
+        if (CheckRecovery) Startup = Model.OfferRecovery(items => Dialog<RecoveryItem?>(new RecoveryDialog(items)));
         if (tracePointer != null) _ = tracePointer.Run(lifetime.Token);
     }
 
@@ -132,6 +147,14 @@ internal sealed partial class MainWindow : WindowView
             Handled(e);
         }
         else if (panel != null) PanelKey(e);
+        else if (e.HasPrimaryModifier && e.PhysicalKey is PhysicalKey.KeyN or PhysicalKey.KeyO or PhysicalKey.KeyW &&
+            !e.Modifiers.HasFlag(KeyModifiers.Shift) && !e.Modifiers.HasFlag(KeyModifiers.AltGraph))
+        {
+            Handled(e);
+            if (e.PhysicalKey == PhysicalKey.KeyN) Model.New();
+            else if (e.PhysicalKey == PhysicalKey.KeyO) Model.Open();
+            else Window.Close();
+        }
         else if (e.HasPrimaryModifier && e.PhysicalKey == PhysicalKey.Slash && !e.Modifiers.HasFlag(KeyModifiers.Shift))
         {
             Handled(e);

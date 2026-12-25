@@ -41,13 +41,18 @@ internal sealed class RemoteImageSource : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    internal bool SetEnabled(bool value)
+    internal void ApplyEnabled(bool value)
     {
         lock (gate)
         {
             Enabled = value;
             if (!value) Clear();
         }
+    }
+
+    internal bool SetEnabled(bool value)
+    {
+        ApplyEnabled(value);
         if (preference == null) return false;
         try
         {

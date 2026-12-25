@@ -177,7 +177,7 @@ internal static class Diagrams
         var files = new TestDialogs { NextOpen = new MemoryFile("도표.md", "# 한글 문서\n\n" + Fenced + "\n\n아래 문단") };
         window.Model.Dialogs = files;
         window.Show();
-        window.Model.Open();
+        window.Model.LoadFixture();
         void Pump()
         {
             PumpUi();

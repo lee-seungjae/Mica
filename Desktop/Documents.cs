@@ -4,6 +4,10 @@ internal sealed record DocumentFile(string Name, Func<Task<Stream>> OpenReadAsyn
     Func<Task<Stream>> OpenWriteAsync, IDisposable? Handle = null, string? LocalPath = null,
     string? ImageDirectory = null) : IDisposable
 {
+    internal static DocumentFile Local(string path) =>
+        new(Path.GetFileName(path), () => Task.FromResult<Stream>(File.OpenRead(path)),
+            () => Task.FromResult<Stream>(File.OpenWrite(path)), LocalPath: path);
+
     public static DocumentFile? From(StorageFile? file) =>
         file == null ? null : new(file.Name, file.OpenReadAsync, file.OpenWriteAsync, LocalPath: string.IsNullOrEmpty(file.Path) ? null : file.Path);
     public string? Directory => ImageDirectory ?? Path.GetDirectoryName(LocalPath);

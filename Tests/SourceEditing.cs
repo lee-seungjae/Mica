@@ -118,7 +118,7 @@ internal static class SourceEditing
         const string raw = "# 제주, 느린 여행의 기록\r\n\r\n첫날은 **비자림**에 갔습니다. `산책`을 마치고 [여행 기록](https://example.org)을 남겼습니다.\r\n\r\n" +
             "## 내일 할 일\r\n\r\n- [x] 오름에서 일출 보기\r\n- [ ] _해변_ 걷기\r\n\r\n```cs\r\nvar place = \"제주\";\r\n```\r\n";
         dialogs.NextOpen = new MemoryFile("제주 여행.md", "\uFEFF" + raw);
-        key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         var model = window.Model;
         var editor = model.Editor;
         var surface = window.Surface;
@@ -159,7 +159,7 @@ internal static class SourceEditing
 
         var longText = string.Join("\n\n", Enumerable.Range(0, 100).Select(i => $"문단 {i} **내용**"));
         dialogs.NextOpen = new MemoryFile("긴 문서.md", longText);
-        key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         editor = surface.Editor;
         surface.ScrollOffset = surface.GetBlockBounds(42).Top - 5;
         key(PhysicalKey.Slash, ctrl);
@@ -173,7 +173,7 @@ internal static class SourceEditing
         var folder = Directory.CreateTempSubdirectory("Mica-Source-");
         try
         {
-            model.New();
+            model.Blank();
             using var bitmap = Bitmap.FromRgbaUnpremultiplied([0, 128, 0, 255], new(1, 1));
             model.Editor.InsertImages([ImageStore.Screenshot(bitmap) with { Target = "leaf.png" }]);
             model.SetSourceMode(true);

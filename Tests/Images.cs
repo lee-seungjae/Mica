@@ -216,7 +216,7 @@ static class Images
         try
         {
             Wait();
-            model.New();
+            model.Blank();
             Wait();
             var imagePath = Path.Combine(root.FullName, "제주 바다.png");
             using var bitmap = SampleImage(surface, 180, 90);
@@ -269,7 +269,7 @@ static class Images
             Wait();
             Eq(editor.Doc.Blocks.Count(b => b.Content.HasImages), 2, "내부 클립보드에서 이미지 복원");
             dialogs.NextOpen = save;
-            model.Open();
+            model.LoadFixture();
             Wait();
             Eq(model.Editor.Doc.Blocks[1].Content.OnlyImage?.Alt, "제주 해변", "저장 후 파일 재열기");
             const string stem = "여행.봄 #1 (50%)";
@@ -283,7 +283,7 @@ static class Images
             var copyText = Encoding.UTF8.GetString(localCopy.ReadAllBytes());
             Eq(copyText.Contains(Uri.EscapeDataString(stem) + ".assets/" + photo), true, "폴더명과 파일명은 각각 인코딩");
             dialogs.NextOpen = localCopy;
-            model.Open();
+            model.LoadFixture();
             Wait();
             Eq(ImageStore.Resolve(model.Editor.Doc.Blocks[1].Content.OnlyImage!, null), localPath, "특수 문자 경로 재열기");
             model.Save();
@@ -297,7 +297,7 @@ static class Images
             Eq(File.ReadAllBytes(Directory.GetFiles(Path.Combine(other.FullName, "사본.assets")).Single()).SequenceEqual(bytes),
                 true, "다른 폴더에 저장할 때 사본에서도 이미지 표시");
 
-            model.New();
+            model.Blank();
             Wait();
             model.Paste(false);
             Wait();
@@ -310,7 +310,7 @@ static class Images
             Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Alt, "제주 해변", "복사한 그림의 대체 텍스트 유지");
             Eq(Directory.Exists(Path.Combine(root.FullName, "assets")), false, "새 이미지는 공용 폴더를 만들지 않음");
 
-            model.New();
+            model.Blank();
             Wait();
             var transfer = new DataTransfer { Files = [selected] };
             var target = ToWindow(surface, surface.GetTextBounds(0).Center);
@@ -377,7 +377,7 @@ static class Images
             using var screenshot = ImageStore.Decode(File.ReadAllBytes(imagePath));
             window.Clipboard!.ClearAsync().GetAwaiter().GetResult();
             window.Clipboard!.SetImageAsync(screenshot).GetAwaiter().GetResult();
-            model.New();
+            model.Blank();
             Wait();
             window.KeyDown(PhysicalKey.KeyV, ctrl);
             Wait();
@@ -399,7 +399,7 @@ static class Images
             Eq(Directory.GetFiles(assets).Length, 2, "스크린샷과 동일한 내용의 기존 파일 재사용");
             const string missing = "![사라진 그림](assets/missing.png)\n\n![외부](https://example.com/image.png)";
             dialogs.NextOpen = new MemoryFile("누락.md", missing, Path.Combine(root.FullName, "누락.md"));
-            model.Open();
+            model.LoadFixture();
             Wait();
             using (window.Capture()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 62);
@@ -410,7 +410,7 @@ static class Images
             const string legacyText = "![원본](assets/beach.png \"보존\")\n\n본문";
             var legacy = new MemoryFile("A.md", legacyText, Path.Combine(root.FullName, "A.md"));
             dialogs.NextOpen = legacy;
-            model.Open();
+            model.LoadFixture();
             Wait();
             model.Save();
             Wait();
@@ -423,13 +423,13 @@ static class Images
             var mixed = Encoding.UTF8.GetString(legacy.ReadAllBytes());
             Eq(mixed.StartsWith(legacyText) && mixed.Contains("](A.assets/"), true, "새 그림만 문서 전용 폴더에 기록");
             Eq(File.ReadAllBytes(oldFile).SequenceEqual(bytes) && oldFolder.GetFiles().Length == 1, true, "기존 폴더에 변경 없음");
-            model.Open();
+            model.LoadFixture();
             Wait();
             var pictures = model.Editor.Doc.Blocks.SelectMany(b => b.Content.Images()).ToArray();
             Eq(pictures.Length == 2 && pictures.All(p => File.Exists(ImageStore.Resolve(p.Image, null))), true,
                 "공유 폴더와 문서별 폴더가 섞인 문서 재열기");
             InlineWindow(window, root, dialogs, replacementFile.Result!, selected, ctrl);
-            model.New();
+            model.Blank();
             Wait();
         }
         finally
@@ -456,7 +456,7 @@ static class Images
             window.MouseUp(point, mods);
             Wait();
         }
-        model.New();
+        model.Blank();
         Wait();
         var editor = model.Editor;
         editor.Paste("`코드`앞뒤");
@@ -539,7 +539,7 @@ static class Images
         Eq(written.Contains('\uFFFC'), false, "저장 파일에 개체 대체 문자 없음");
         Eq(written.StartsWith("`코드`앞!["), true, "이미지 앞 인라인 코드 유지");
         dialogs.NextOpen = save;
-        model.Open();
+        model.LoadFixture();
         Wait();
         var content = model.Editor.Current.Content;
         Eq(content.Images().Count(), 3, "다른 경로로 저장한 후 그림 세 개 복원");

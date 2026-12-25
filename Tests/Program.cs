@@ -2,6 +2,14 @@ using System.Text;
 using Mica;
 using static Checks;
 
+if (args is ["--send-window-request", var name, .. var request])
+{
+    using var client = new SingleInstance(name);
+    if (client.TryAcquire()) throw new Exception("실행 중인 앱의 잠금을 찾지 못했습니다.");
+    client.Send(StartupOptions.Parse(request).Paths).GetAwaiter().GetResult();
+    return;
+}
+
 if (args is ["--roundtrip", .. var options])
 {
     Environment.ExitCode = MarkdownProperties.Run(options);
@@ -45,9 +53,14 @@ RunDesktop((lifetime, window) =>
     var workspace = window.Surface;
     var files = new TestDialogs();
     window.Model.Dialogs = files;
+    Eq((workspace.Editor.Doc.Text, window.Model.FileName, window.Model.Dirty), ("", "제목 없음.md", false), "빈 문서로 시작");
+    using var sample = new StreamReader(typeof(Checks).Assembly.GetManifestResourceStream("jeju.md")!);
+    files.NextOpen = new MemoryFile("제주 여행.md", sample.ReadToEnd());
+    window.Model.LoadFixture();
+    PumpUi();
     var ime = window.Ime.Client ?? throw new Exception("Missing IME client");
     var ctrl = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-    if (args.Length > 0 && !args.Contains("--diagrams-only"))
+    if (args.Length > 0 && !args.Contains("--diagrams-only") && !args.Contains("--windows-only"))
     {
         using var frame = window.Capture() ?? throw new Exception("Missing frame");
         PngCodec.Save(frame, args[0]);
@@ -63,10 +76,18 @@ RunDesktop((lifetime, window) =>
     void Open(string source)
     {
         files.NextOpen = new MemoryFile("test.md", source);
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
     }
 
     Eq(workspace.IsFocused, true, "surface focus");
+    if (!args.Contains("--diagrams-only"))
+        WindowManagement.Run(lifetime, ctrl, args.Contains("--windows-only") || Environment.GetEnvironmentVariable("MICA_TEST_IPC") == "1");
+    if (args.Contains("--windows-only"))
+    {
+        window.Close();
+        Console.WriteLine($"{Checks.Count} checks passed");
+        return;
+    }
     Diagrams.Dialog(lifetime);
     if (args.Contains("--diagrams-only"))
     {
@@ -216,10 +237,9 @@ RunDesktop((lifetime, window) =>
     Eq(window.Get("ItalicButton").HasClass("linked"), true, "selected state is displayed");
     Key(PhysicalKey.KeyZ, ctrl);
     Eq(window.Get("ItalicButton").HasClass("linked"), false, "keyboard undo updates the toolbar");
-    ClickAt(Center(window.Get("NewButton")));
-    Eq(workspace.IsFocused, true, "new document keeps editor focus");
-    Eq(workspace.Length, 0, "new file");
+    window.MouseMove(Center(window.Get("NewButton")));
     Eq(window.Get("StatusLabel").TextContent, "새 문서   Ctrl+N", "new button hint");
+    window.Model.Blank();
     Text("#"); Text(" ");
     Eq(workspace.Editor.Current.Kind, Kind.H1, "live heading");
     window.Ime.Compose("ㅎ", 1);
@@ -244,7 +264,7 @@ RunDesktop((lifetime, window) =>
 
     foreach (int firstNumber in new[] { 1, 5 })
     {
-        Key(PhysicalKey.KeyN, ctrl);
+        window.Model.Blank();
         Text($"{firstNumber}. "); Text("one");
         Key(PhysicalKey.Enter); Text("two");
         Key(PhysicalKey.Enter); Text("three");
@@ -259,7 +279,7 @@ RunDesktop((lifetime, window) =>
         Eq(Encoding.UTF8.GetString(listFile.ReadAllBytes()),
             $"{firstNumber}. one\n{firstNumber + 1}. inserted\n{firstNumber + 2}. two\n{firstNumber + 3}. three", "중간 삽입 후 저장");
         files.NextOpen = listFile;
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         ime.Selection = new TextInputRange(workspace.Editor.Doc.Start(1), workspace.Editor.Doc.Start(2));
         Key(PhysicalKey.Delete);
         Eq(Markers(), $"{firstNumber}. {firstNumber + 1}. {firstNumber + 2}.", "선택 항목 삭제 직후 화면 번호");
@@ -274,7 +294,7 @@ RunDesktop((lifetime, window) =>
         (PhysicalKey.KeyB, "a**b**c", Mark.Bold)
     })
     {
-        Key(PhysicalKey.KeyN, ctrl);
+        window.Model.Blank();
         Text("abc");
         ime.Selection = new TextInputRange(1, 2);
         Key(key, ctrl);
@@ -283,7 +303,7 @@ RunDesktop((lifetime, window) =>
         Key(PhysicalKey.KeyS, ctrl);
         Eq(Encoding.UTF8.GetString(file.ReadAllBytes()), expected, "단어 안의 서식은 별표로 저장");
         files.NextOpen = file;
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         Eq(workspace.Editor.Doc.Text, "abc", "단어 일부에 적용한 서식 재열기");
         Eq(workspace.Editor.Current.Content.Styles.Select(s => s.Marks).SequenceEqual([Mark.Plain, mark, Mark.Plain]),
             true, "가운데 글자에만 서식 유지");
@@ -295,7 +315,7 @@ RunDesktop((lifetime, window) =>
         (PhysicalKey.KeyX, ctrl | KeyModifiers.Shift, Mark.Strike)
     })
     {
-        Key(PhysicalKey.KeyN, ctrl);
+        window.Model.Blank();
         foreach (char ch in "**bold** plain") Text(ch.ToString());
         ime.Selection = new TextInputRange(2, 7);
         Eq(workspace.Editor.SelectedText, "ld pl", "굵게와 일반 텍스트에 걸친 선택");
@@ -307,7 +327,7 @@ RunDesktop((lifetime, window) =>
         Eq(markdown, mark == Mark.Italic ? "**bo<em>ld</em>**<em> pl</em>ain" : "**bo~~ld~~**<del> pl</del>ain",
             "공백을 포함한 서식 경계 저장");
         files.NextOpen = saved;
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         Eq(workspace.Editor.Doc.Text, "bold plain", "다시 열면 서식 기호 없이 표시");
         for (int i = 0; i < 10; i++)
         {
@@ -316,7 +336,7 @@ RunDesktop((lifetime, window) =>
         }
     }
 
-    Key(PhysicalKey.KeyN, ctrl);
+    window.Model.Blank();
     Text("첫 줄");
     var firstLine = workspace.GetCaretRect();
     Key(PhysicalKey.Enter, KeyModifiers.Shift);
@@ -330,7 +350,7 @@ RunDesktop((lifetime, window) =>
     Key(PhysicalKey.KeyS, ctrl | KeyModifiers.Shift);
     Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "첫 줄  \n다음 줄\n\n&nbsp;\n\n끝", "save paragraph and hard breaks");
     files.NextOpen = output;
-    ClickAt(Center(window.Get("OpenButton")));
+    window.Model.LoadFixture();
     Eq(workspace.Editor.Doc.Text, "첫 줄\n다음 줄\n\n끝", "reopen without markup");
     Key(PhysicalKey.ArrowDown);
     Eq(workspace.Editor.Row, 0, "down stays inside paragraph");
@@ -417,7 +437,7 @@ RunDesktop((lifetime, window) =>
     Key(PhysicalKey.ArrowDown);
     Eq(workspace.Editor.Caret, workspace.Length, "down at document end stays in place");
 
-    Key(PhysicalKey.KeyN, ctrl);
+    window.Model.Blank();
     Text("abcd");
     Key(PhysicalKey.ArrowLeft);
     Key(PhysicalKey.ArrowLeft);
@@ -439,7 +459,7 @@ RunDesktop((lifetime, window) =>
     {
         var pastedFile = new MemoryFile("paste.md", source);
         files.NextOpen = pastedFile;
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         ime.Selection = new TextInputRange(at, at);
         window.Clipboard!.ClearAsync().GetAwaiter().GetResult();
         window.Clipboard!.SetTextAsync(fragment).GetAwaiter().GetResult();
@@ -447,7 +467,7 @@ RunDesktop((lifetime, window) =>
         var pasted = workspace.Editor.Doc;
         Key(PhysicalKey.KeyS, ctrl);
         Eq(Encoding.UTF8.GetString(pastedFile.ReadAllBytes()), expected, "붙여넣기 후 파일에 블록 경계 저장");
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         Eq(workspace.Editor.Doc.Text, pasted.Text, "저장 전후에 각 문단의 글자 유지");
         Eq(workspace.Editor.Doc.Blocks.Select(b => (b.Kind, b.Language)).SequenceEqual(
             pasted.Blocks.Select(b => (b.Kind, b.Language))), true, "저장 전후에 블록 종류와 언어 유지");
@@ -457,16 +477,16 @@ RunDesktop((lifetime, window) =>
     {
         var spacedFile = new MemoryFile("spaces.md", prefix + "한글");
         files.NextOpen = spacedFile;
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         Text("  ");
         Key(PhysicalKey.KeyS, ctrl);
         string saved = prefix + "&nbsp; 한글";
         Eq(Encoding.UTF8.GetString(spacedFile.ReadAllBytes()), saved, $"{prefix} 선두 공백 저장");
-        Key(PhysicalKey.KeyO, ctrl);
+        window.Model.LoadFixture();
         Key(PhysicalKey.KeyA, ctrl);
         Key(PhysicalKey.KeyC, ctrl);
         Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), "  한글", $"{prefix} 클립보드에 일반 공백 두 칸 전달");
-        Key(PhysicalKey.KeyN, ctrl);
+        window.Model.Blank();
         Key(PhysicalKey.KeyV, ctrl);
         Eq(workspace.Editor.Doc.Text, "  한글", $"{prefix} 내부 붙여넣기에서 일반 공백 유지");
         Eq(Markdown.Write(workspace.Editor.Doc), saved, $"{prefix} 붙여넣은 블록을 다시 저장");
@@ -476,7 +496,7 @@ RunDesktop((lifetime, window) =>
     Open(bullets);
     Key(PhysicalKey.KeyA, ctrl);
     Key(PhysicalKey.KeyC, ctrl);
-    Key(PhysicalKey.KeyN, ctrl);
+    window.Model.Blank();
     Text("para");
     Key(PhysicalKey.ArrowLeft);
     Key(PhysicalKey.ArrowLeft);
@@ -490,7 +510,7 @@ RunDesktop((lifetime, window) =>
     Key(PhysicalKey.KeyX, ctrl);
     Eq(workspace.Editor.Doc.Text, "", "cut across paragraphs");
     Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), "서울\n제주", "external clipboard text");
-    Key(PhysicalKey.KeyN, ctrl);
+    window.Model.Blank();
     Key(PhysicalKey.KeyV, ctrl);
     Eq(Markdown.Write(workspace.Editor.Doc), "**서울**\n\n[제주](https://example.com)", "rich paste preserves links");
     Key(PhysicalKey.KeyZ, ctrl);
@@ -504,7 +524,7 @@ RunDesktop((lifetime, window) =>
     Eq(workspace.Editor.Doc.Text, "외부", "external Markdown replaces the selection");
     Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Bold, "external Markdown parsed");
     files.Discard = false;
-    Key(PhysicalKey.KeyN, ctrl);
+    Key(PhysicalKey.KeyW, ctrl);
     Eq(workspace.Editor.Doc.Text, "외부", "discard cancelled");
     files.Discard = true;
 
@@ -625,13 +645,11 @@ RunDesktop((lifetime, window) =>
 
     Composition.Run(window, workspace, ime, Open, Key, ctrl);
     // 앞선 검사가 실행 취소로 끝나더라도 저장 확인 창을 검사할 수 있게 변경을 만든다.
-    Key(PhysicalKey.KeyN, ctrl);
+    window.Model.Blank();
     Text("저장하지 않은 문서");
     window.Model.Dialogs = new DocumentDialogs(window);
     var original = workspace.Editor.Doc;
-    window.MouseDown(newButton);
-    Eq(lifetime.Windows.Count, 1, "wait for mouse-up before showing the discard prompt");
-    window.MouseUp(newButton);
+    Key(PhysicalKey.KeyW, ctrl);
     Eq(!workspace.Element!.HasPointerCapture(1), true, "the editor released the pointer for the dialog");
     var dialog = (WindowView)lifetime.Windows.Single(w => w != window.Window).Content!;
     Eq(dialog is DiscardDialog, true, "AwAUI discard dialog");

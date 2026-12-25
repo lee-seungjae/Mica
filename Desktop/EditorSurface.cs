@@ -399,8 +399,6 @@ public sealed partial class EditorSurface
             case PhysicalKey.KeyK when ctrl && !shift: Command(Model.EditLink); return;
             case PhysicalKey.KeyX when ctrl && shift: Command(() => Model.Toggle(Mark.Strike)); return;
             case PhysicalKey.KeyS when ctrl: Command(() => Model.SaveDocument(shift)); return;
-            case PhysicalKey.KeyO when ctrl: Command(Model.Open); return;
-            case PhysicalKey.KeyN when ctrl: Command(Model.New); return;
             case PhysicalKey.KeyC or PhysicalKey.KeyX when ctrl: Command(() => Model.Copy(e.PhysicalKey == PhysicalKey.KeyX)); return;
             case PhysicalKey.KeyV when ctrl: Command(() => Model.Paste(shift)); return;
             case PhysicalKey.Backspace: Editor.Delete(true, byWord: ctrl); break;

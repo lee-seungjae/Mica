@@ -202,7 +202,7 @@ static class FileSafety
         string Draft() => Directory.EnumerateFiles(folder, "*.draft").Single();
         bool HasDraft() => Directory.EnumerateFiles(folder, "*.draft").Any();
         void Wait() => Pump(() => !model.Busy);
-        model.New();
+        model.Blank();
         Wait();
         model.Editor.Insert("복원할 글");
         model.Editor.Enter();
@@ -231,21 +231,21 @@ static class FileSafety
         File.WriteAllText(broken, "손상된 파일");
         model.Editor.CancelComposition();
         files.Discard = false;
-        model.New();
+        win.Close();
         Wait();
         Eq(HasDraft(), true, "버리기를 취소하면 복구본 유지");
         files.Discard = true;
         files.Source = Path.Combine(root, "잘못된 인코딩.md");
         File.WriteAllBytes(files.Source, [0xff]);
-        model.Open();
+        model.LoadFixture();
         Wait();
         Eq((model.Editor.Doc, HasDraft()), (before, true), "열기 실패 시 기존 문서와 복구본 보존");
         files.Source = null;
         model.Open();
         Wait();
         Eq(HasDraft(), true, "열기 대화상자 취소 시에도 복구본 유지");
-        model.New();
-        Wait();
+        win.Close();
+        Pump(() => win.Window.IsClosed);
         Eq(HasDraft(), false, "명시적으로 버리면 복구본 제거");
 
         var later = new MainWindow(new RemoteImageSource(), restart);
@@ -297,7 +297,6 @@ static class FileSafety
         {
             window.Close();
             PumpUi();
-            win.Window.Activate();
         }
     }
 }

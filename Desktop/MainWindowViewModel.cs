@@ -6,21 +6,6 @@ namespace Mica;
 // 화면에 표시할 편집 상태는 본문 입력을 처리하는 동일한 Editor에서 읽는다.
 public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 {
-    public const string Sample = """
-        # 제주, 느린 여행의 기록
-        익숙한 길을 벗어나, 바람이 부는 쪽으로 걸었던 사흘.
-
-        ## 첫날의 산책
-        아침 일찍 **비자림**에 도착했다. 밤새 비가 내린 숲은 조용했고, 붉은 흙길 위로 나무 사이를 비집고 들어온 빛이 길게 늘어졌다.
-        > 먼 곳에 가는 것보다 한곳에 오래 머무는 게 더 어려울 때가 있다.
-        돌아오는 길에 작은 책방에 들러 엽서 두 장을 골랐다. 한 장은 친구에게, 나머지 하나는 미래의 나에게 보낼 생각이다.
-
-        ## 내일 할 일
-        - [x] 오름에서 일출을 볼 수 있는 시간 확인하기
-        - [ ] 세화 해변까지 자전거로 달리기
-        - [ ] 필름 한 롤 더 사기
-        """;
-
     public Editor Editor
     {
         get;
@@ -32,18 +17,21 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
             field.Changed += OnEditorChanged;
             OnEditorChanged();
         }
-    } = new(Markdown.Read(Sample));
+    } = new(Markdown.Read(""));
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private readonly SelectionClipboard selection = new();
+    private readonly SelectionClipboard selection;
+    private readonly DocumentWindows windows;
     private Document? saved;
     private DocumentFile? file;
-    private string name = "제주 여행.md", status = "";
+    private string name = "제목 없음.md", status = "";
     private string? hint;
     private bool bom;
 
     internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri, RemoteImageSource remote,
-        string? recoveryFolder = null)
+        string? recoveryFolder, DocumentWindows windows)
     {
+        this.windows = windows;
+        selection = windows.Clipboard;
         if (recoveryFolder != null) recovery = new(recoveryFolder, RecoveryWarning);
         RemoteImages = remote;
         Search = new(this);
@@ -64,13 +52,28 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         set
         {
             if (value == LoadRemoteImages) return;
-            status = RemoteImages.SetEnabled(value) ? "" : "설정을 저장하지 못해 이번 창에만 적용합니다.";
-            Changed(nameof(LoadRemoteImages));
-            Changed(nameof(RemoteImagesLabel));
-            Changed(nameof(Message));
-            RemoteImagesChanged?.Invoke();
+            bool savedSetting = RemoteImages.SetEnabled(value);
+            status = savedSetting ? "" : "설정을 저장하지 못해 이번 창에만 적용합니다.";
+            if (savedSetting) windows.SyncRemoteImages(value);
+            NotifyRemoteImages();
         }
     }
+
+    internal void ApplyRemoteImages(bool enabled)
+    {
+        if (LoadRemoteImages == enabled) return;
+        RemoteImages.ApplyEnabled(enabled);
+        NotifyRemoteImages();
+    }
+
+    private void NotifyRemoteImages()
+    {
+        Changed(nameof(LoadRemoteImages));
+        Changed(nameof(RemoteImagesLabel));
+        Changed(nameof(Message));
+        RemoteImagesChanged?.Invoke();
+    }
+
     public SearchViewModel Search { get; }
     internal nint ClipboardOwner { get; set; }
     internal Clipboard? Clipboard { get; set; }
@@ -89,7 +92,8 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         });
     }
     public string FileName => name + (Dirty ? "  •" : "");
-    public string Message => hint ?? (status != "" ? status : recoveryWarning ??
+    internal string? StartupWarning { get; set; }
+    public string Message => hint ?? (status != "" ? status : recoveryWarning ?? StartupWarning ??
         (Dirty ? "변경 사항 있음" : HasFileWarning ? "원본 확인 필요" : file == null ? "새 문서" : "저장됨"));
     public string Count
     {
@@ -254,7 +258,9 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         Changed(nameof(Message));
     }
 
-    private async void Run(Func<Task> action)
+    private async void Run(Func<Task> action) => await RunAsync(action);
+
+    private async Task RunAsync(Func<Task> action)
     {
         if (Busy) return;
         BeforeCommand?.Invoke();

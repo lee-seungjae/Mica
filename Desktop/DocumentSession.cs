@@ -7,6 +7,14 @@ public sealed partial class MainWindowViewModel
     private string? recoveryWarning;
     private string? recoveredFrom;
     private string? diskVersion;
+    private string? pendingPath;
+
+    internal bool UntitledAndEmpty => file == null && !Dirty && !Editor.CanUndo && !Editor.CanRedo &&
+        Editor.Composition == null && Editor.Doc.Text.Length == 0;
+
+    internal bool OwnsPath(string path) =>
+        LocalDocument.SamePath(path, file?.LocalPath) || LocalDocument.SamePath(path, pendingPath);
+
     public string FileWarning { get; private set; } = "";
     public bool FileMissing { get; private set; }
     public bool HasFileWarning => FileWarning.Length > 0;
@@ -19,10 +27,10 @@ public sealed partial class MainWindowViewModel
         Changed(nameof(Message));
     }
 
-    internal void OfferRecovery(Func<IReadOnlyList<RecoveryItem>, Task<RecoveryItem?>> choose)
+    internal Task OfferRecovery(Func<IReadOnlyList<RecoveryItem>, Task<RecoveryItem?>> choose)
     {
-        if (recovery == null) return;
-        Run(async () =>
+        if (recovery == null) return Task.CompletedTask;
+        return RunAsync(async () =>
         {
             var items = await recovery.Find();
             if (items.Count == 0 || await choose(items) is not { } item) return;
@@ -68,19 +76,22 @@ public sealed partial class MainWindowViewModel
         monitor = target?.LocalPath is { } path ? new DocumentMonitor(path, ReportDisk) : null;
     }
 
-    public void New() => Run(async () =>
-    {
-        if (!await ConfirmDiscard()) return;
-        var empty = Markdown.Read("");
-        bom = false;
-        SetFile(null, empty, null);
-        Editor = new Editor(empty);
-    });
+    public void New() => Edit(() => windows.New());
 
     public void Open() => Run(async () =>
     {
-        if (await ConfirmDiscard() && await Dialogs.Open() is { } target) await Load(target);
+        if (await Dialogs.Open() is not { } target || windows.Route(target, this)) return;
+        await Load(target);
     });
+
+    internal void OpenFile(DocumentFile target) => Run(() => Load(target));
+
+    internal void SetDocument(DocumentFile? target, Document document, bool hasBom = false, string? version = null)
+    {
+        bom = hasBom;
+        SetFile(target, document, version);
+        Editor = new Editor(document);
+    }
 
     public void Reload() => Run(async () =>
     {
@@ -91,6 +102,7 @@ public sealed partial class MainWindowViewModel
     {
         try
         {
+            pendingPath = target.LocalPath;
             string text;
             string? version = null;
             if (target.LocalPath is { } path)
@@ -108,11 +120,13 @@ public sealed partial class MainWindowViewModel
             bool hasBom = text.StartsWith('\uFEFF');
             var document = ImageStore.Bind(Markdown.ReadFile(hasBom ? text[1..] : text), target);
             // 읽기와 파싱이 끝나기 전까지 현재 문서와 복구본을 유지한다.
-            bom = hasBom;
-            SetFile(target, document, version);
-            Editor = new Editor(document);
+            SetDocument(target, document, hasBom, version);
         }
-        finally { if (!ReferenceEquals(target, file)) target.Dispose(); }
+        finally
+        {
+            pendingPath = null;
+            if (!ReferenceEquals(target, file)) target.Dispose();
+        }
     }
 
     public void Save() => SaveDocument(false);
@@ -133,6 +147,9 @@ public sealed partial class MainWindowViewModel
             string? version = null;
             if (target.LocalPath is { } local)
             {
+                if (windows.Find(local) is { } owner && owner.Model != this)
+                    throw new IOException("다른 창에서 열어 둔 파일입니다. 다른 이름으로 저장해 주세요.");
+                pendingPath = local;
                 // 같은 파일을 '다른 이름으로 저장'에서 다시 골라도 변경 검사를 건너뛰지 않는다.
                 version = await Task.Run(() => LocalDocument.VersionAt(local));
                 if (same && version != (recreate ? null : diskVersion))
@@ -165,6 +182,10 @@ public sealed partial class MainWindowViewModel
             if (same) ReportDisk(ex.Version);
             status = "파일이 변경되어 저장을 중단했습니다.";
         }
-        finally { if (!ReferenceEquals(target, file)) target.Dispose(); }
+        finally
+        {
+            pendingPath = null;
+            if (!ReferenceEquals(target, file)) target.Dispose();
+        }
     });
 }

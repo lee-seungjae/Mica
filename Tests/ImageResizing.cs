@@ -150,7 +150,7 @@ static class ImageResizing
         void Open(string source)
         {
             dialogs.NextOpen = new("그림.md", source, Path.Combine(root.FullName, "그림.md"));
-            model.Open();
+            model.LoadFixture();
             Wait();
             Draw();
         }
@@ -221,7 +221,7 @@ static class ImageResizing
             Eq(Encoding.UTF8.GetString(dialogs.NextOpen!.ReadAllBytes()),
                 "<img src=\"photo.png\" alt=\"사진\" width=\"320\">\n\n뒤 문단", "크기 변경 저장");
             Eq(bytes.SequenceEqual(File.ReadAllBytes(path)), true, "원본 파일 유지");
-            model.Open();
+            model.LoadFixture();
             Wait();
             Draw();
             Pump(() => Box().Size == new Size(320, 160));

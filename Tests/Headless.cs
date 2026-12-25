@@ -89,6 +89,22 @@ internal static class Headless
         return image;
     }
 
+    // 하나의 편집 영역을 재사용하는 검사는 창 명령과 분리해 입력 문서를 준비한다.
+    extension(MainWindowViewModel model)
+    {
+        internal void Blank()
+        {
+            model.Edit(() => model.SetDocument(null, Markdown.Read("")));
+            PumpUi();
+        }
+
+        internal void LoadFixture()
+        {
+            if (model.Dialogs.Open().GetAwaiter().GetResult() is { } target) model.OpenFile(target);
+            PumpUi();
+        }
+    }
+
     extension(WindowView view)
     {
         public HeadlessWindow Native => (HeadlessWindow)view.Host.Window;

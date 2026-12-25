@@ -178,7 +178,7 @@ static class RemoteImages
         void Draw() { PumpUi(); using (window.Capture()) { } }
         try
         {
-            model.Open();
+            model.LoadFixture();
             Wait();
             Draw();
             var editor = model.Editor;
@@ -227,7 +227,7 @@ static class RemoteImages
             string longText = "![위](" + url + ")\n\n" + string.Concat(Enumerable.Repeat("문단\n\n", 60)) +
                 "| 배지 |\n| --- |\n| ![아래](https://img.example.org/second) |";
             dialogs.NextOpen = new("긴 문서.md", longText);
-            model.Open();
+            model.LoadFixture();
             Wait();
             Draw();
             Pump(() => surface.GetTextBounds(0, 1).Width == 101);
@@ -242,7 +242,7 @@ static class RemoteImages
             Draw();
             Eq(surface.GetTextBounds(0, 1).Width != 101, true, "끄면 본문에서 그림 해제");
             dialogs.NextOpen = new("대기.md", "![대기](https://img.example.org/slow)");
-            model.Open();
+            model.LoadFixture();
             Wait();
             model.LoadRemoteImages = true;
             Draw();

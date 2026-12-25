@@ -211,7 +211,7 @@ static class Tables
         try
         {
             Pump();
-            model.New();
+            model.Blank();
             Pump();
             Click(window.Get("TableButton"));
             Eq(window.Visible("Table"), true, "표 크기 선택창");
@@ -276,7 +276,7 @@ static class Tables
 
             var files = (TestDialogs)model.Dialogs;
             files.NextOpen = new MemoryFile("인용 안 표.md", Containers.Sample);
-            model.Open();
+            model.LoadFixture();
             Pump();
             e = model.Editor;
             e.Move(e.Doc.Start(3));
@@ -295,7 +295,7 @@ static class Tables
             e.Undo();
             Eq(Markdown.Write(e.Doc), Containers.Sample, "표 아래 문단 삽입 취소");
             files.NextOpen = new MemoryFile("표.md", "앞\n\n" + Sample + "\n\n뒤");
-            model.Open();
+            model.LoadFixture();
             Pump();
             e = model.Editor;
             var first = surface.GetTextBounds(0, 1);

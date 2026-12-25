@@ -48,7 +48,7 @@ static class Notifications
     {
         var model = window.Model;
         var previous = model.Editor;
-        model.New();
+        model.Blank();
         var editor = model.Editor;
         int changes = 0;
         void CountChange() => changes++;
