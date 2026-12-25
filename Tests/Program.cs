@@ -25,6 +25,7 @@ Images.Model();
 ImageResizing.Model();
 RemoteImages.Model();
 Tables.Model();
+Containers.Legacy();
 if (Environment.GetEnvironmentVariable("MICA_TEST_WEBVIEW") == "1")
     Diagrams.Native().GetAwaiter().GetResult();
 
@@ -40,6 +41,11 @@ Formatting.Model();
 Deletion.Run();
 TypingHistory.Model();
 Notifications.Model();
+if (args is ["--model-only"])
+{
+    Console.WriteLine($"{Checks.Count} checks passed");
+    return;
+}
 
 AppBuilder.Configure<App>().UseSkia()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })

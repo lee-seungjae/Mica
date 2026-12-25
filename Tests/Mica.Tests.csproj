@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Fixtures/recovery-v1.json" LogicalName="recovery-v1.json" />
     <ProjectReference Include="../Desktop/Mica.csproj" />
     <PackageReference Include="Avalonia.Headless" Version="[12.2.2]" />
   </ItemGroup>

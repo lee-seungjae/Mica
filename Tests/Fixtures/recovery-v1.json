@@ -1,0 +1,230 @@
+{
+  "NewLine": "\n",
+  "Preamble": "",
+  "Blocks": [
+    {
+      "Kind": 8,
+      "Text": "부모",
+      "Runs": [
+        {
+          "Length": 2,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "\n",
+      "Source": "5. 부모",
+      "Done": false,
+      "Number": 5,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": null,
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 5,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 9,
+      "Text": "자식",
+      "Runs": [
+        {
+          "Length": 2,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "\n",
+      "Source": "   - [x] 자식",
+      "Done": true,
+      "Number": 1,
+      "Language": "",
+      "Depth": 1,
+      "Lines": [],
+      "Cell": null,
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 1,
+      "OriginalParentColumn": 3,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 8,
+      "Text": "형제",
+      "Runs": [
+        {
+          "Length": 2,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "\n\n",
+      "Source": "1. 형제",
+      "Done": false,
+      "Number": 6,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": null,
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 6,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 10,
+      "Text": "인용",
+      "Runs": [
+        {
+          "Length": 2,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "\n\n",
+      "Source": "> 인용",
+      "Done": false,
+      "Number": 1,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": null,
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 1,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 13,
+      "Text": "A",
+      "Runs": [
+        {
+          "Length": 1,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "",
+      "Source": "A|B",
+      "Done": false,
+      "Number": 1,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": {
+        "Column": 0,
+        "Header": true,
+        "Alignment": 1,
+        "Divider": "\n:-|-:",
+        "Extra": null
+      },
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 1,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 13,
+      "Text": "B",
+      "Runs": [
+        {
+          "Length": 1,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "\n",
+      "Source": "",
+      "Done": false,
+      "Number": 1,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": {
+        "Column": 1,
+        "Header": true,
+        "Alignment": 3,
+        "Divider": null,
+        "Extra": null
+      },
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 1,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 13,
+      "Text": "1",
+      "Runs": [
+        {
+          "Length": 1,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "",
+      "Source": "1|2",
+      "Done": false,
+      "Number": 1,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": {
+        "Column": 0,
+        "Header": false,
+        "Alignment": 0,
+        "Divider": null,
+        "Extra": null
+      },
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 1,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    },
+    {
+      "Kind": 13,
+      "Text": "2",
+      "Runs": [
+        {
+          "Length": 1,
+          "Marks": 0,
+          "Link": null,
+          "Image": null
+        }
+      ],
+      "Eol": "",
+      "Source": "",
+      "Done": false,
+      "Number": 1,
+      "Language": "",
+      "Depth": 0,
+      "Lines": [],
+      "Cell": {
+        "Column": 1,
+        "Header": false,
+        "Alignment": 0,
+        "Divider": null,
+        "Extra": null
+      },
+      "UnclosedFence": null,
+      "NumberDelimiter": ".",
+      "OriginalNumber": 1,
+      "OriginalParentColumn": 0,
+      "OriginalTightStart": false
+    }
+  ]
+}

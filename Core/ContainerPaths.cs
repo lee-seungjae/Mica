@@ -1,0 +1,124 @@
+using System.Collections.Immutable;
+
+namespace Mica;
+
+public enum ContainerKind { Quote, List, Item, Table }
+
+public sealed record ListInfo(char Marker, int First = 1)
+{
+    public bool Ordered => Marker is '.' or ')';
+}
+
+// 시작 단계만 속성을 갖는다. Done이 null인 항목은 체크박스가 없다.
+public readonly record struct PathStep(ContainerKind Kind, bool IsStart = false,
+    ListInfo? List = null, bool? Done = null, ImmutableArray<ColumnAlignment>? Columns = null)
+{
+    public static PathStep Quote => new(ContainerKind.Quote, true);
+    public static PathStep ListStart(ListInfo info) => new(ContainerKind.List, true, List: info);
+    public static PathStep Item(bool? done = null) => new(ContainerKind.Item, true, Done: done);
+    public static PathStep Table(ImmutableArray<ColumnAlignment> columns) => new(ContainerKind.Table, true, Columns: columns);
+    public PathStep Continue() => new(Kind);
+
+    internal void Validate()
+    {
+        if (!Enum.IsDefined(Kind) || (List != null) != (IsStart && Kind == ContainerKind.List) ||
+            List is { Marker: not ('-' or '+' or '*' or '.' or ')') } or { First: < 0 or > 999999999 } ||
+            Done != null && !(IsStart && Kind == ContainerKind.Item) ||
+            (Columns != null) != (IsStart && Kind == ContainerKind.Table) ||
+            Columns is { } cols && (cols.IsDefaultOrEmpty || cols.Any(c => !Enum.IsDefined(c))))
+            throw new InvalidDataException("컨테이너 시작 속성이 올바르지 않습니다.");
+    }
+}
+
+internal static class ContainerPaths
+{
+    public static int Shared(this ImmutableArray<PathStep> path)
+    {
+        int i = 0;
+        while (i < path.Length && !path[i].IsStart) i++;
+        return i;
+    }
+
+    public static ImmutableArray<PathStep> Continued(this ImmutableArray<PathStep> path) =>
+        [.. path.Select(step => step.Continue())];
+
+    // v1 편집 상태를 변환할 때만 깊이와 머리글의 열 정보를 사용한다.
+    public static ImmutableArray<ImmutableArray<PathStep>> FromLegacy(IReadOnlyList<Block> blocks)
+    {
+        var result = ImmutableArray.CreateBuilder<ImmutableArray<PathStep>>(blocks.Count);
+        var lists = new List<ListInfo>();
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var b = blocks[i];
+            if (b.IsList)
+            {
+                if (b.Depth < 0 || b.Depth > lists.Count) throw new InvalidDataException("잘못된 목록 깊이입니다.");
+                char marker = b.Kind == Kind.Number ? b.NumberDelimiter :
+                    b.Source?.TrimStart() is [('*' or '+' or '-'), ..] raw ? raw[0] : '-';
+                bool same = b.Depth < lists.Count && lists[b.Depth].Marker == marker;
+                lists.RemoveRange(b.Depth, lists.Count - b.Depth);
+                var info = new ListInfo(marker, b.Number);
+                lists.Add(info);
+                var outer = b.Depth == 0 ? [] : result[i - 1][..(2 * b.Depth)].Continued();
+                result.Add([.. outer, same ? new(ContainerKind.List) : PathStep.ListStart(info),
+                    PathStep.Item(b.Kind == Kind.Task ? b.Done : null)]);
+                continue;
+            }
+            lists.Clear();
+            if (b.Cell is { First: true })
+            {
+                var columns = ImmutableArray.CreateBuilder<ColumnAlignment>();
+                while (i + columns.Count < blocks.Count && blocks[i + columns.Count].Cell is { Header: true } c &&
+                    c.Column == columns.Count) columns.Add(c.Alignment);
+                result.Add([PathStep.Table(columns.ToImmutable())]);
+            }
+            else if (b.Cell != null) result.Add([new(ContainerKind.Table)]);
+            else result.Add(b.Kind == Kind.Quote ? [PathStep.Quote] : []);
+        }
+        return result.MoveToImmutable();
+    }
+}
+
+// 문서 순회 중인 구간만 유지한다. 같은 깊이에서 다시 시작하면 이전 구간을 먼저 닫는다.
+internal sealed class PathReader
+{
+    private sealed class Open(PathStep step, int start)
+    {
+        public readonly PathStep Step = step;
+        public readonly int Start = start;
+        public int Number = (step.List?.First ?? 1) - 1;
+    }
+    private readonly List<Open> stack = [];
+    public PathStep this[int depth] => stack[depth].Step;
+    public int Start(int depth) => stack[depth].Start;
+    public int Number(int depth) => stack[depth].Number;
+
+    public void Visit(int index, ImmutableArray<PathStep> path, bool cell)
+    {
+        if (path.IsDefault) throw new InvalidDataException("경로가 없습니다.");
+        int k = path.Shared();
+        if (k > stack.Count) throw new InvalidDataException("이어받을 경로가 없습니다.");
+        while (stack.Count > k)
+        {
+            var closed = stack[^1];
+            if (closed.Step.Columns is { } columns && (index - closed.Start) % columns.Length != 0)
+                throw new InvalidDataException("표의 마지막 행이 불완전합니다.");
+            stack.RemoveAt(stack.Count - 1);
+        }
+        for (int d = 0; d < path.Length; d++)
+        {
+            var step = path[d];
+            step.Validate();
+            if (d < k && step.Kind != this[d].Kind || d >= k && !step.IsStart ||
+                (step.Kind == ContainerKind.Item) != (d > 0 && path[d - 1].Kind == ContainerKind.List) ||
+                step.Kind == ContainerKind.Table && d != path.Length - 1)
+                throw new InvalidDataException("컨테이너의 부모나 시작 경계가 올바르지 않습니다.");
+            if (d < k) continue;
+            if (step.Kind == ContainerKind.Item) stack[^1].Number++;
+            stack.Add(new(step, index));
+        }
+        if (path is [.., { Kind: ContainerKind.List }] ||
+            cell != (path is [.., { Kind: ContainerKind.Table }]))
+            throw new InvalidDataException("블록 종류와 경로가 일치하지 않습니다.");
+    }
+}
