@@ -59,6 +59,17 @@ public static partial class Markdown
         return Parse(Regex.Replace(field, @"^(?:&nbsp;|&#9;)+|(?<!\\)(?:\\\\)*(?:&nbsp;|&#9;)+$", Decode));
     }
 
+    // GFM 표는 HTML 블록이나 각주 정의 앞에서 끝난다. 인라인 태그를 포함한 일반 행은 유지한다.
+    private static readonly Regex TableBoundary = new(
+        @"^ {0,3}(?:\[\^(?:\\.|[^\[\]\\])+\]:|<(?:" +
+        @"!--|\?|![A-Z]|!\[CDATA\[|(?:script|style|pre|textarea)(?=[ \t>]|$)|" +
+        @"/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|" +
+        @"dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|" +
+        @"hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|" +
+        @"search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t]|/?>|$)|" +
+        """/?[A-Za-z][\w-]*(?:[ \t]+[\w:.-]+(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*/?>[ \t]*$))""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static bool ReadTable(MatchCollection lines, ref int index, ImmutableList<Block>.Builder blocks)
     {
         string Raw(int i) => lines[i].Groups[1].Value;
@@ -89,7 +100,7 @@ public static partial class Markdown
         {
             string raw = Raw(index + 1);
             if (Prefix.IsMatch(raw) || Fence.IsMatch(raw) || Rule.IsMatch(raw) ||
-                raw.TrimStart().StartsWith("<!--", StringComparison.Ordinal) || TableFields(raw) is not { } fields) break;
+                TableBoundary.IsMatch(raw) || TableFields(raw) is not { } fields) break;
             // 긴 머리글과 한 칸짜리 행이 반복되는 입력에서 빈 셀이 무제한으로 늘지 않게 한다.
             padding += Math.Max(0, alignments.Length - fields.Length);
             if (padding > 65536) break;

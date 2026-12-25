@@ -43,6 +43,23 @@ static class Tables
             "```\n| a |\n| --- |\n```", "    | a |\n    |---|" })
             Eq(Markdown.Read(plain).Blocks.Any(b => b.Cell != null), false, "본문과 코드 오인식 방지");
 
+        foreach (string next in new[] { "<div>본문</div>", "[^x]: 각주", "<!-- 설명 -->", "<script>text</script>" })
+        {
+            string raw = Sample + "\n" + next;
+            var boundary = Markdown.Read(raw);
+            Eq(TableRange.At(boundary, 0).End, 9, $"표 뒤의 별도 블록 {next}");
+            Eq(Markdown.Write(boundary), raw, "표 밖 원문 보존");
+        }
+        foreach (string next in new[] { "<span>본문</span>", "본문", "a | b" })
+            Eq(TableRange.At(Markdown.Read(Sample + "\n" + next), 0).End, 12, "표에 이어지는 일반 행");
+
+        var exit = new Editor(Markdown.Read(Sample));
+        exit.Move(exit.Doc.Start(4));
+        exit.Enter(after: true, lineBreak: true);
+        Eq(exit.Row, 9, "Ctrl+Shift+Enter는 표 전체를 벗어남");
+        exit.Insert("본문");
+        RoundTrip(exit.Doc);
+
         var spaces = new Editor(Markdown.Read("| a | b |\n| --- | --- |\n| x | y |"));
         spaces.Move(spaces.Doc.Start(2));
         spaces.Insert("\t \t", false);
@@ -210,6 +227,10 @@ static class Tables
             var e = model.Editor;
             Eq(e.Doc.Blocks.Count, 9, "크기 선택으로 3행 3열 삽입");
             Eq(surface.IsFocused, true, "삽입 후 본문으로 포커스 복귀");
+            Key(PhysicalKey.Enter, RawInputModifiers.Control | RawInputModifiers.Shift);
+            Eq(e.Row, 9, "실제 키 입력으로 표 아래 이동");
+            Eq(TableRange.At(e.Doc, 0).Rows, 3, "표의 모든 행 유지");
+            e.Undo();
             window.KeyTextInput("제목");
             Key(PhysicalKey.Tab);
             window.KeyTextInput("분류");

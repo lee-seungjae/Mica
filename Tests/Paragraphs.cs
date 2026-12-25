@@ -154,6 +154,15 @@ static class Paragraphs
         Eq(Markdown.Read("# 제목 ##  ").Text, "제목", "기존 제목의 닫는 기호 해석");
         Eq(Markdown.Read("# ###").Text, "", "닫는 기호만 있는 기존 제목");
 
+        var replacedCode = new Editor(Markdown.Read("`원문`\n\n다음"));
+        replacedCode.Select(0, 2);
+        replacedCode.Insert("``");
+        RoundTrip(replacedCode, "``` `` ```\n\n다음", "인라인 코드를 연속 백틱으로 교체");
+        replacedCode.Select(0, 2);
+        replacedCode.Insert("```");
+        Eq(replacedCode.Current.Kind, Kind.Body, "인라인 코드 입력을 펜스 단축키로 해석하지 않음");
+        RoundTrip(replacedCode, "```` ``` ````\n\n다음", "백틱 세 개를 입력해도 다음 문단 보존");
+
         var ticks = Type("``");
         ticks.Enter();
         ticks.Insert("다음 문단");

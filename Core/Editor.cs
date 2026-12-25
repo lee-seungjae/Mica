@@ -603,6 +603,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var row = Doc.Blocks[i];
         if (row.Kind == Kind.Code || at == 0) return;
         var value = row.Content;
+        // 코드로 서식이 지정된 문자는 블록과 인라인 단축키에 쓰지 않는다.
+        if (value.Styles[at - 1].Has(Mark.Code)) return;
         string left = row.Text[..at];
         Kind? kind = left switch
         {
@@ -620,7 +622,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             _ when Regex.IsMatch(left, @"^\d{1,9}\. $") => Kind.Number,
             _ => null
         };
-        if (kind.HasValue && (row.Kind == Kind.Body || row.Kind == Kind.Bullet && kind == Kind.Task))
+        if (kind.HasValue && !value.Styles.Take(at).Any(s => s.Has(Mark.Code)) && (row.Kind == Kind.Body || row.Kind == Kind.Bullet && kind == Kind.Task))
         {
             var block = row.Edit(value.Tail(at)).As(kind.Value) with
             {
@@ -639,7 +641,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (left[^1] is not ('*' or '_' or '~' or '`')) return;
         if (InlineShortcut(row.Text, at) is not { } shortcut) return;
         var (open, token) = shortcut;
-        if (open > 0 && left[open - 1] == '\\') return;
+        if (value.Styles[open].Has(Mark.Code) || open > 0 && left[open - 1] == '\\') return;
         var flag = token switch { "**" or "__" => Mark.Bold, "~~" => Mark.Strike, "`" => Mark.Code, _ => Mark.Italic };
         var middle = value.Slice(open + token.Length, at - open - token.Length * 2);
         if (flag == Mark.Code && middle.HasImages) return;
@@ -840,7 +842,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     public void Enter(bool after = false, bool lineBreak = false)
     {
         var row = Current;
-        if (row.Cell != null && !lineBreak)
+        if (row.Cell != null && (after || !lineBreak))
         {
             EnterCell(after);
             return;
