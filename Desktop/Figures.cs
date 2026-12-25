@@ -1,8 +1,3 @@
-using Avalonia;
-using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Threading;
-
 namespace Mica;
 
 public sealed partial class EditorSurface
@@ -14,8 +9,8 @@ public sealed partial class EditorSurface
         public byte[]? Svg;
         public int RenderWidth;
         public string? Error;
-        public double Ratio;
-        public double NaturalWidth = double.PositiveInfinity;
+        public float Ratio;
+        public float NaturalWidth = float.PositiveInfinity;
         public void Dispose()
         {
             Pending?.Cancel();
@@ -108,7 +103,6 @@ public sealed partial class EditorSurface
         foreach (var (block, entry) in cache.Where(pair => pair.Value.Images.Any(item => item.Run.Slot == slot)).ToArray())
         {
             cache.Remove(block);
-            entry.Layout.Dispose();
         }
         arranged = null;
     }
@@ -120,7 +114,7 @@ public sealed partial class EditorSurface
         try
         {
             // 빈 블록이나 캐시 적중 시에도 그리는 중에 레이아웃을 바꾸지 않는다.
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            await Task.Yield();
             if (pending.IsCancellationRequested) return;
             if (image != null)
             {
@@ -128,9 +122,9 @@ public sealed partial class EditorSurface
                 if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
                 slot.Image = bitmap;
                 slot.Svg = svg;
-                slot.RenderWidth = bitmap.PixelSize.Width;
-                slot.NaturalWidth = bitmap.PixelSize.Width;
-                slot.Ratio = (double)bitmap.PixelSize.Height / bitmap.PixelSize.Width;
+                slot.RenderWidth = bitmap.Size.Width;
+                slot.NaturalWidth = bitmap.Size.Width;
+                slot.Ratio = (float)bitmap.Size.Height / bitmap.Size.Width;
             }
             else
             {
@@ -138,9 +132,8 @@ public sealed partial class EditorSurface
                 if (pending.IsCancellationRequested) return;
                 if (result.Png is { } bytes)
                 {
-                    using var stream = new MemoryStream(bytes, false);
-                    slot.Image = new Bitmap(stream);
-                    slot.Ratio = slot.Image.Size.Height / slot.Image.Size.Width;
+                    slot.Image = AwAUI.Imaging.PngCodec.Decode(bytes);
+                    slot.Ratio = (float)slot.Image.Height / slot.Image.Width;
                 }
                 else slot.Error = result.Error;
             }
@@ -150,7 +143,7 @@ public sealed partial class EditorSurface
         {
             if (pending.IsCancellationRequested) return;
             slot.Error = image != null ? ImageStore.FailureMessage(image, Model.RemoteImages) : "이미지를 표시하지 못했습니다.";
-            slot.NaturalWidth = double.PositiveInfinity;
+            slot.NaturalWidth = float.PositiveInfinity;
             slot.Ratio = 0;
         }
         finally
@@ -160,7 +153,7 @@ public sealed partial class EditorSurface
         if (pending.IsCancellationRequested) return;
         bool follow = image != null && rows.Count > Editor.Row && viewport.Contains(rows[Editor.Row].Caret(Editor.Caret).Center);
         if (image != null) InvalidateImage(slot);
-        else if (cache.Remove(block, out var old)) old.Layout.Dispose();
+        else cache.Remove(block);
         arranged = null;
         Refresh(follow);
     }
@@ -172,7 +165,7 @@ public sealed partial class EditorSurface
         slot.Pending = pending;
         try
         {
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            await Task.Yield();
             var bitmap = await Task.Run(() => ImageStore.Decode(StaticSvg.Render(svg, width)), pending.Token);
             if (pending.IsCancellationRequested) { bitmap.Dispose(); return; }
             slot.Image?.Dispose();
@@ -206,7 +199,7 @@ public sealed partial class EditorSurface
         var rect = row.Box;
         var empty = string.IsNullOrWhiteSpace(b.Text);
         if (!empty && slot.Pending == null && slot.Image == null && slot.Error == null) LoadFigure(b, slot);
-        using (dc.PushClip(rect))
+        using (Clip(rect))
         {
             if (slot.Image is { } img) dc.DrawImage(img, rect);
             else
@@ -215,13 +208,13 @@ public sealed partial class EditorSurface
                 if (slot.Error is { } error)
                 {
                     Label("Mermaid  ·  " + error.Split('\n')[0], rect.X + 12, rect.Y + 18, 13, CodeInk, true);
-                    row.Layout.Draw(dc, new Point(rect.X + 12, rect.Y + 38));
+                    row.Layout.Paint(dc, new Point(rect.X + 12, rect.Y + 38));
                 }
                 else Label(empty ? "빈 Mermaid 블록  ·  더블클릭하여 편집" : "Mermaid 도표를 그리는 중…",
                     rect.X + 16, rect.Center.Y, 14, Accent);
             }
         }
         bool selected = Editor.HasSelection && Editor.Start <= row.Start && Editor.End >= row.Start + b.Length;
-        dc.DrawRectangle(null, new Pen(selected ? Accent : Border, selected ? 2 : 1), rect, 5, 5);
+        dc.StrokeRoundRect(new(rect, 5), selected ? Accent : Border, new(selected ? 2 : 1));
     }
 }

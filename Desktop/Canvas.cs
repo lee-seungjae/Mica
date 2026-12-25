@@ -1,25 +1,22 @@
-using Avalonia;
-using Avalonia.Media;
-using Avalonia.Media.Immutable;
-using Avalonia.Media.TextFormatting;
+using AwAUI.Graphics.Text;
 
 namespace Mica;
 
 public sealed partial class EditorSurface
 {
-    private static IBrush C(string hex) => new ImmutableSolidColorBrush(Color.Parse("#" + hex));
-    private static readonly IBrush InkColor = C("202D31"), Accent = C("127669"),
+    private static Color C(string hex) => Color.Parse("#" + hex);
+    private static readonly Color InkColor = C("202D31"), Accent = C("127669"),
         Border = C("E1E7E5"), Paper = C("FFFFFD"), MatchColor = C("FFE6A1");
     private DrawingContext dc = null!;
-    private void Fill(Rect rect, IBrush color) => dc.FillRectangle(color, rect);
-    private void Circle(Point p, double radius, IBrush color) => dc.DrawEllipse(color, null, p, radius, radius);
+    private void Fill(Rect rect, Color color) => dc.FillRect(rect, color);
+    private void Circle(Point p, float radius, Color color) => dc.FillCircle(p, radius, color);
 
-    private void Round(Rect box, double radius, IBrush color) => dc.DrawRectangle(color, null, box, radius, radius);
-    private void Line(double x1, double y1, double x2, double y2, IBrush color, double width = 1) =>
-        dc.DrawLine(new Pen(color, width), new Point(x1, y1), new Point(x2, y2));
+    private void Round(Rect box, float radius, Color color) => dc.FillRoundRect(new(box, radius), color);
+    private void Line(float x1, float y1, float x2, float y2, Color color, float width = 1) =>
+        dc.DrawLine(new(x1, y1), new(x2, y2), color, new(width));
     private void CheckBox(Rect rect, bool done)
     {
-        if (!done) dc.DrawRectangle(null, new Pen(C("91A29F"), 1.5), rect, 4, 4);
+        if (!done) dc.StrokeRoundRect(new(rect, 4), C("91A29F"), new(1.5f));
         else
         {
             Round(rect, 4, Accent);
@@ -27,29 +24,49 @@ public sealed partial class EditorSurface
             Line(rect.X + 7, rect.Y + 13, rect.X + 14, rect.Y + 5, Paper, 2);
         }
     }
-    private void Label(string text, double x, double y, double size, IBrush color, bool bold = false,
-        double rightLimit = double.PositiveInfinity)
+    private void Label(string text, float x, float y, float size, Color color, bool bold = false,
+        float rightLimit = float.PositiveInfinity)
     {
-        var face = new Typeface(Fonts, weight: bold ? FontWeight.Bold : FontWeight.Normal);
-        using var label = new TextLayout(text, face, size, color);
+        var label = Engine.CreateLayout(text, new ParagraphStyle
+        {
+            TextStyle = new() { FontFamilies = Fonts, FontSize = size, Color = color,
+                FontWeight = bold ? FontWeight.Bold : FontWeight.Normal },
+            WhiteSpace = WhiteSpace.Pre
+        }, 16384);
         x = Math.Min(x, rightLimit - label.Width);
-        label.Draw(dc, new Point(Math.Round(x), Math.Round(y - label.Height / 2)));
+        label.Paint(dc, new Point(MathF.Round(x), MathF.Round(y - label.Height / 2)));
     }
 
-    public override void Render(DrawingContext context)
+    private readonly struct SavedClip(DrawingContext context) : IDisposable
     {
-        dc = context;
+        public void Dispose() => context.Restore();
+    }
+
+    private SavedClip Clip(Rect bounds)
+    {
+        dc.Save();
+        dc.ClipRect(bounds);
+        return new(dc);
+    }
+
+    private float scale;
+    private void Render(DrawingSurfacePaintContext context)
+    {
+        scale = context.Scale;
+        dc = context.DrawingContext;
+        dc.Save();
+        dc.Translate(context.ContentBox.X, context.ContentBox.Y);
         try
         {
-            var box = new Rect(Bounds.Size);
+            var box = new Rect(default, Bounds.Size);
             Fill(box, Paper);
             EnsureRows();
-            using (dc.PushClip(viewport))
+            using (Clip(viewport))
             {
                 foreach (var (start, end, panel) in quotes)
                 {
-                    double top = rows[start].Y - 10;
-                    double height = rows[end - 1].Bottom + 10 - top;
+                    float top = rows[start].Y - 10;
+                    float height = rows[end - 1].Bottom + 10 - top;
                     if (top + height < viewport.Top || top > viewport.Bottom) continue;
                     Round(new(panel.X, top, panel.Width, height), 6, C("EFF7F4"));
                     Round(new(panel.X, top, 3, height), 1.5f, Accent);
@@ -67,18 +84,18 @@ public sealed partial class EditorSurface
                 foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
                 svgWidths.Clear();
                 if (Editor.Current.Cell != null && IsFocused)
-                    dc.DrawRectangle(null, new Pen(Accent, 1.5), rows[Editor.Row].CellBox);
+                    dc.StrokeRect(rows[Editor.Row].CellBox, Accent, new(1.5f));
                 DrawResizeHandle();
                 if (Editor.Doc.Text == "" && Editor.Current.Kind == Kind.Body)
                     Label("여기에 글을 써 보세요", rows[0].X + 3, rows[0].Y + 15, 17, C("A1ABA8"));
                 if (IsFocused && !Editor.HasSelection)
                 {
                     var caret = GetCaretRect();
-                    Fill(new(caret.X, caret.Top + 2, 1.8, Math.Max(14, caret.Height - 4)), Accent);
+                    Fill(new(caret.X, caret.Top + 2, 1.8f, Math.Max(14, caret.Height - 4)), Accent);
                 }
             }
         }
-        finally { dc = null!; }
+        finally { dc.Restore(); dc = null!; }
     }
 
     private void DrawRow(Row r)
@@ -89,7 +106,7 @@ public sealed partial class EditorSurface
             return;
         }
         var b = r.Block;
-        double x = r.X, y = r.Y;
+        float x = r.X, y = r.Y;
         switch (b.Kind)
         {
             case Kind.Cell:
@@ -100,7 +117,7 @@ public sealed partial class EditorSurface
                 break;
             case Kind.Rule: Line(x, y + 14, x + r.Width, y + 14, Border); break;
         }
-        r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Vector(x, y));
+        r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Point(x, y));
         if (Model.Search.Results is { } results)
         {
             var matches = results.Matches;
@@ -116,7 +133,7 @@ public sealed partial class EditorSurface
                 Fill(new(last.X, last.Y, 6, last.Height), C("BCE6DA"));
             }
         }
-        r.Layout.Draw(dc, new Point(x, y));
+        r.Layout.Paint(dc, new Point(x, y));
         DrawImages(r);
         if (Editor.Composition is { } c)
             foreach (var box in r.Boxes(c.Start, c.End)) Line(box.Left, box.Bottom - 2, box.Right, box.Bottom - 2, Accent);

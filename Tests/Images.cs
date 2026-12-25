@@ -1,14 +1,4 @@
 using System.Text;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
-using Avalonia.Input;
-using Avalonia.Input.Platform;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform.Storage;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Mica;
 using static Checks;
 
@@ -16,6 +6,13 @@ static class Images
 {
     public static void Model()
     {
+        using (var sample = Bitmap.FromRgbaUnpremultiplied([255, 0, 0, 255, 0, 0, 255, 255], new(1, 2)))
+        {
+            var dib = WindowsClipboard.EncodeDib(sample);
+            Eq((BitConverter.ToInt32(dib, 4), BitConverter.ToInt32(dib, 8)), (1, 2), "클립보드 그림의 가로와 세로");
+            Eq(dib.AsSpan(40).SequenceEqual(new byte[] { 255, 0, 0, 255, 0, 0, 255, 255 }), true,
+                "Windows 클립보드의 BGRA 채널과 상하 방향");
+        }
         const string source = "앞\r\n![첫 \\[사진\\]](<assets/a b.png> \"원본\")\r\n뒤";
         var doc = Markdown.Read(source);
         Eq(doc.Blocks.Count, 1, "이미지만 있는 줄도 단일 개행은 같은 문단");
@@ -190,14 +187,14 @@ static class Images
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             if (ready()) return;
             Thread.Sleep(10);
         } while (timer.Elapsed < TimeSpan.FromSeconds(8));
         throw new TimeoutException("이미지 작업이 끝나지 않았습니다.");
     }
 
-    public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
+    public static void Window(DesktopApplicationLifetime lifetime)
     {
         var root = Directory.CreateTempSubdirectory("Mica-Images-");
         var window = new MainWindow(new RemoteImageSource());
@@ -206,14 +203,14 @@ static class Images
         var dialogs = new TestDialogs();
         model.Dialogs = dialogs;
         window.Show();
-        var ctrl = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        var ctrl = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         void Wait() => Pump(() => !model.Busy);
-        void Click(Control control, Point local)
+        void Click(Element control, Point local)
         {
-            var point = control.TranslatePoint(local, window)!.Value;
+            var point = control.GetBoundingClientRect().TopLeft + local;
             window.MouseMove(point);
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
+            window.MouseDown(point);
+            window.MouseUp(point);
             Wait();
         }
         try
@@ -222,11 +219,10 @@ static class Images
             model.New();
             Wait();
             var imagePath = Path.Combine(root.FullName, "제주 바다.png");
-            using var bitmap = new RenderTargetBitmap(new PixelSize(180, 90));
-            bitmap.Render(surface);
-            bitmap.Save(imagePath, PngBitmapEncoderOptions.Default);
+            using var bitmap = SampleImage(surface, 180, 90);
+            PngCodec.Save(bitmap, imagePath);
             var bytes = File.ReadAllBytes(imagePath);
-            var picker = window.StorageProvider.TryGetFileFromPathAsync(new Uri(imagePath));
+            var picker = window.Native.StorageProvider!.TryGetFileFromPathAsync(imagePath);
             Pump(() => picker.IsCompleted);
             var selected = picker.Result ?? throw new Exception("테스트용 이미지 파일을 열 수 없습니다.");
             dialogs.Images = [selected];
@@ -235,23 +231,23 @@ static class Images
             dialogs.NextSave = save;
             model.Editor.Insert("앞뒤");
             model.Editor.Move(1);
-            Click(window.ImageButton, new Rect(window.ImageButton.Bounds.Size).Center);
+            Click(window.Get("ImageButton"), new Rect(default, window.Get("ImageButton").GetBoundingClientRect().Size).Center);
             var editor = model.Editor;
             Eq(editor.Doc.Blocks[1].Content.OnlyImage!.Data.Length, bytes.Length, "삽입한 원본을 메모리에 보관");
             Eq(root.GetDirectories().Length, 0, "첫 저장 전에는 폴더를 만들지 않음");
-            using (window.CaptureRenderedFrame()) { }
+            using (window.Capture()) { }
             int start = editor.Doc.Start(1);
             Pump(() => surface.GetTextBounds(start, 1).Height == 90);
             var box = surface.GetTextBounds(start, 1);
             Eq(box.Width, 180d, "작은 그림을 강제로 키우지 않음");
-            Click(surface, box.Center);
+            Click(surface.Element!, box.Center);
             Eq(editor.SelectedText, "제주 바다", "한 번 클릭하면 이미지 선택");
             Eq(model.Count, "이미지 선택", "그림을 선택할 때 대체 텍스트를 글자 수에 포함하지 않음");
-            window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
-            Pump(() => lifetime.Windows.OfType<ImageDialog>().Any());
-            var modal = lifetime.Windows.OfType<ImageDialog>().Single();
-            modal.Alt.Text = "제주 해변";
-            modal.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            window.KeyDown(PhysicalKey.F2, KeyModifiers.None);
+            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
+            var modal = lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
+            modal.Fill("Alt", "제주 해변");
+            modal.KeyDown(PhysicalKey.Enter, KeyModifiers.None);
             Wait();
             Eq(editor.Current.Content.OnlyImage?.Alt, "제주 해변", "대체 텍스트 편집 적용");
             model.Save();
@@ -267,7 +263,7 @@ static class Images
             Eq(model.Dirty, false, "다시 실행으로 저장 지점 복귀");
             model.Copy(false);
             Wait();
-            Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "제주 해변", "일반 클립보드 복사");
+            Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), "제주 해변", "일반 클립보드 복사");
             editor.Move(editor.Doc.Text.Length);
             model.Paste(false);
             Wait();
@@ -316,12 +312,12 @@ static class Images
 
             model.New();
             Wait();
-            var transfer = new DataTransfer();
-            transfer.Add(DataTransferItem.CreateFile(selected));
-            var drop = new DragEventArgs(DragDrop.DropEvent, transfer, surface, surface.GetTextBounds(0).Center, KeyModifiers.None);
-            surface.RaiseEvent(drop);
+            var transfer = new DataTransfer { Files = [selected] };
+            var target = ToWindow(surface, surface.GetTextBounds(0).Center);
+            window.Native.SendDragEnter(transfer, target, DragDropEffects.Copy);
+            var drop = window.Native.SendDrop(transfer, target, DragDropEffects.Copy);
             Wait();
-            Eq(drop.DragEffects, DragDropEffects.Copy, "드롭한 파일을 복사");
+            Eq(drop, DragDropEffects.Copy, "드롭한 파일을 복사");
             var second = new MemoryFile("두번째.md", "", Path.Combine(root.FullName, "두번째.md"));
             dialogs.NextSave = second;
             model.Save();
@@ -330,9 +326,8 @@ static class Images
             Eq(File.ReadAllBytes(Directory.GetFiles(assets).Single()).SequenceEqual(bytes), true, "같은 사진도 문서별로 저장");
             Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Target, Uri.EscapeDataString("두번째") + ".assets/" + photo,
                 "두 번째 문서는 자체 폴더를 참조");
-            using var different = new RenderTargetBitmap(new PixelSize(1200, 600));
-            different.Render(surface);
-            different.Save(imagePath, PngBitmapEncoderOptions.Default);
+            using var different = SampleImage(surface, 1200, 600);
+            PngCodec.Save(different, imagePath);
             model.ImageCommand();
             Wait();
             model.Save();
@@ -347,44 +342,42 @@ static class Images
             Eq(Directory.GetFiles(assets).Length, 2, "참조 삭제가 실제 파일을 지우지 않음");
             model.Editor.Select(0, 1);
             var previous = model.Editor.Doc;
-            window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
-            Pump(() => lifetime.Windows.OfType<ImageDialog>().Any());
-            modal = lifetime.Windows.OfType<ImageDialog>().Single();
-            modal.Alt.Text = "취소할 변경";
-            modal.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyDown(PhysicalKey.F2, KeyModifiers.None);
+            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
+            modal = lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
+            modal.Fill("Alt", "취소할 변경");
+            modal.KeyDown(PhysicalKey.Escape, KeyModifiers.None);
             Wait();
             Eq(model.Editor.Doc, previous, "이미지 편집 취소 시 문서 그대로");
-            var replacementFile = window.StorageProvider.TryGetFileFromPathAsync(new Uri(Path.Combine(assets, "제주 바다.png")));
+            var replacementFile = window.Native.StorageProvider!.TryGetFileFromPathAsync(Path.Combine(assets, "제주 바다.png"));
             Pump(() => replacementFile.IsCompleted);
             dialogs.Images = [replacementFile.Result!];
             model.ImageCommand();
-            Pump(() => lifetime.Windows.OfType<ImageDialog>().Any());
-            modal = lifetime.Windows.OfType<ImageDialog>().Single();
-            Pump(() => modal.Preview.Source != null);
-            var point = modal.ReplaceImage.TranslatePoint(new Rect(modal.ReplaceImage.Bounds.Size).Center, modal)!.Value;
+            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
+            modal = lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
+            Pump(() => modal.Preview != null);
+            var point = Center(modal.Get("ReplaceImage"));
             modal.MouseMove(point);
-            modal.MouseDown(point, MouseButton.Left);
-            modal.MouseUp(point, MouseButton.Left);
-            Pump(() => modal.ApplyButton.IsEnabled && modal.Preview.Source?.Size.Width == 180);
-            modal.Alt.Text = "교체한 그림";
-            modal.Alt.Focus();
-            modal.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            modal.MouseDown(point);
+            modal.MouseUp(point);
+            Pump(() => !modal.Get("ApplyButton").IsDisabled && modal.Preview?.Size.Width == 180);
+            modal.Fill("Alt", "교체한 그림");
+            modal.Input("Alt").Focus();
+            modal.KeyDown(PhysicalKey.Enter, KeyModifiers.None);
             Wait();
             Eq(model.Editor.Current.Content.OnlyImage?.Alt, "교체한 그림", "교체와 대체 텍스트 적용");
             Eq(model.Editor.Current.Content.OnlyImage?.Data.Length, bytes.Length, "교체한 파일 적용");
             model.Editor.Undo();
             Eq(model.Editor.Doc, previous, "한 번에 교체와 설명 편집 실행 취소");
-            var clipboard = new DataTransfer();
-            var item = new DataTransferItem();
-            item.SetBitmap(new Bitmap(imagePath));
-            clipboard.Add(item);
-            window.Clipboard!.SetDataAsync(clipboard).GetAwaiter().GetResult();
+            using var screenshot = ImageStore.Decode(File.ReadAllBytes(imagePath));
+            window.Clipboard!.ClearAsync().GetAwaiter().GetResult();
+            window.Clipboard!.SetImageAsync(screenshot).GetAwaiter().GetResult();
             model.New();
             Wait();
-            window.KeyPressQwerty(PhysicalKey.V, ctrl);
+            window.KeyDown(PhysicalKey.KeyV, ctrl);
             Wait();
             Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Alt, "스크린샷", "클립보드 비트맵 Ctrl+V");
-            using (window.CaptureRenderedFrame()) { }
+            using (window.Capture()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 100);
             var large = surface.GetTextBounds(0, 1);
             Eq(large.Width <= 710 && large.Height == Math.Ceiling(large.Width / 2), true, "본문 너비 안에서 비율 유지");
@@ -403,7 +396,7 @@ static class Images
             dialogs.NextOpen = new MemoryFile("누락.md", missing, Path.Combine(root.FullName, "누락.md"));
             model.Open();
             Wait();
-            using (window.CaptureRenderedFrame()) { }
+            using (window.Capture()) { }
             Pump(() => surface.GetTextBounds(0, 1).Height > 62);
             Eq(Markdown.Write(model.Editor.Doc), missing, "읽을 수 없는 이미지의 설명과 원래 주소 보존");
             var oldFolder = root.CreateSubdirectory("assets");
@@ -437,25 +430,25 @@ static class Images
         finally
         {
             window.Close();
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             lifetime.MainWindow!.Activate();
-            ((MainWindow)lifetime.MainWindow).Surface.Focus();
+            ((MainWindow)lifetime.MainWindow.Content!).Surface.Focus();
             root.Delete(true);
         }
     }
 
     private static void InlineWindow(MainWindow window, DirectoryInfo root, TestDialogs dialogs,
-        IStorageFile small, IStorageFile large, RawInputModifiers ctrl)
+        StorageFile small, StorageFile large, KeyModifiers ctrl)
     {
         var model = window.Model;
         var surface = window.Surface;
         void Wait() => Pump(() => !model.Busy);
-        Point InWindow(Point point) => surface.TranslatePoint(point, window)!.Value;
-        void Click(Point point, RawInputModifiers mods = RawInputModifiers.None)
+        Point InWindow(Point point) => ToWindow(surface, point);
+        void Click(Point point, KeyModifiers mods = KeyModifiers.None)
         {
             window.MouseMove(point, mods);
-            window.MouseDown(point, MouseButton.Left, mods);
-            window.MouseUp(point, MouseButton.Left, mods);
+            window.MouseDown(point, mods);
+            window.MouseUp(point, mods);
             Wait();
         }
         model.New();
@@ -463,28 +456,28 @@ static class Images
         var editor = model.Editor;
         editor.Paste("`코드`앞뒤");
         editor.Move(3);
-        void InsertAndJoin(params IStorageFile[] files)
+        void InsertAndJoin(params StorageFile[] files)
         {
             dialogs.Images = files;
-            var button = window.ImageButton;
-            Click(button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value);
+            var button = window.Get("ImageButton");
+            Click(Center(button));
             Eq(editor.Doc.Blocks.Count, files.Length + 2, "본문 중간에 그림마다 문단 하나씩 생성");
-            window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+            window.KeyDown(PhysicalKey.Backspace, KeyModifiers.None);
             foreach (var _ in files)
             {
-                window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
-                window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+                window.KeyDown(PhysicalKey.ArrowLeft, KeyModifiers.None);
+                window.KeyDown(PhysicalKey.Backspace, KeyModifiers.None);
             }
             Eq(editor.Doc.Blocks.Count, 1, "Backspace로 그림과 앞뒤 문단 합치기");
         }
         InsertAndJoin(small, small);
         Eq(editor.Doc.Text, "코드앞\uFFFC\uFFFC뒤", "두 그림을 코드 옆에 나란히 배치");
         Eq(editor.Caret, 3, "문단을 합친 뒤 첫 그림 앞에 캐럿");
-        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
-        window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+        window.KeyDown(PhysicalKey.ArrowRight, KeyModifiers.None);
+        window.KeyDown(PhysicalKey.ArrowRight, KeyModifiers.None);
         Eq(editor.Caret, 5, "마지막 이미지와 뒤 글자 사이에 캐럿");
         Eq(editor.Step(false, true), 4, "그림 사이로 단어 단위 이동");
-        using (window.CaptureRenderedFrame()) { }
+        using (window.Capture()) { }
         Pump(() => surface.GetTextBounds(3, 1).Width == 180 && surface.GetTextBounds(4, 1).Width == 180);
         var first = surface.GetTextBounds(3, 1);
         var second = surface.GetTextBounds(4, 1);
@@ -494,9 +487,9 @@ static class Images
         var left = InWindow(new(first.Left - 1, first.Bottom - 4));
         var right = InWindow(new(second.Right + 1, second.Bottom - 4));
         window.MouseMove(left);
-        window.MouseDown(left, MouseButton.Left);
-        window.MouseMove(right, RawInputModifiers.LeftMouseButton);
-        window.MouseUp(right, MouseButton.Left);
+        window.MouseDown(left);
+        window.MouseMove(right);
+        window.MouseUp(right);
         Wait();
         Eq((editor.Start, editor.End), (3, 5), "글자 사이에서 두 이미지를 가로질러 드래그");
         Click(InWindow(second.Center));
@@ -517,10 +510,10 @@ static class Images
         editor.Select(0, editor.Doc.Text.Length);
         model.Copy(false);
         Wait();
-        Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "코드앞제주 바다제주 바다뒤", "혼합 선택의 평문 복사");
+        Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), "코드앞제주 바다제주 바다뒤", "혼합 선택의 평문 복사");
         editor.Move(4);
         InsertAndJoin(large);
-        using (window.CaptureRenderedFrame()) { }
+        using (window.Capture()) { }
         Pump(() => surface.GetTextBounds(4, 1).Width > 400);
         var wide = surface.GetTextBounds(4, 1);
         Eq(wide.Top >= surface.GetTextBounds(3, 1).Bottom, true, "넓은 이미지는 다음 줄로 이동");

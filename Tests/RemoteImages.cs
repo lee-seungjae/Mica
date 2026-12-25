@@ -1,13 +1,5 @@
 using System.Net;
 using System.Text;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
-using Avalonia.Input;
-using Avalonia.Input.Platform;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Mica;
 using SkiaSharp;
 using static Checks;
@@ -129,24 +121,24 @@ static class RemoteImages
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             if (ready()) return;
             Thread.Sleep(10);
         } while (timer.Elapsed < TimeSpan.FromSeconds(8));
         throw new TimeoutException("외부 이미지 표시 대기 시간 초과");
     }
 
-    private static void Click(Control control)
+    private static void Click(Element control)
     {
-        var root = TopLevel.GetTopLevel(control)!;
-        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, root)!.Value;
+        var root = Owner(control);
+        var point = Center(control);
         root.MouseMove(point);
-        root.MouseDown(point, MouseButton.Left);
-        root.MouseUp(point, MouseButton.Left);
-        Dispatcher.UIThread.RunJobs();
+        root.MouseDown(point);
+        root.MouseUp(point);
+        PumpUi();
     }
 
-    public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
+    public static void Window(DesktopApplicationLifetime lifetime)
     {
         const string url = "https://img.example.org/status?name=mica&color=green#badge";
         const string raw = $"[![상태]({url} \"제목\")](https://example.org/) ![같은 그림]({url})\n\n![오류](https://img.example.org/error)";
@@ -176,7 +168,7 @@ static class RemoteImages
         model.Dialogs = dialogs;
         window.Show();
         void Wait() => Pump(() => !model.Busy);
-        void Draw() { Dispatcher.UIThread.RunJobs(); using (window.CaptureRenderedFrame()) { } }
+        void Draw() { PumpUi(); using (window.Capture()) { } }
         try
         {
             model.Open();
@@ -190,13 +182,13 @@ static class RemoteImages
             editor.Select(0, 1);
             model.Copy(false);
             Wait();
-            Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "상태", "꺼진 상태에서 대체 텍스트 복사");
+            Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), "상태", "꺼진 상태에서 대체 텍스트 복사");
             Eq(server.Count, 0, "복사해도 외부 요청 없음");
-            Click(window.RemoteButton);
-            Pump(() => window.RemoteButton.Flyout!.IsOpen);
-            Click(window.RemoteCheck);
+            Click(window.Get("RemoteButton"));
+            Pump(() => window.Visible("Remote"));
+            Click(window.Get("RemoteCheck"));
             Eq(model.LoadRemoteImages, true, "상태 표시줄에서 자동 로딩 켜기");
-            window.RemoteButton.Flyout!.Hide();
+            window.KeyDown(PhysicalKey.Escape);
             Draw();
             Eq(surface.IsFocused, true, "팝업을 닫으면 본문으로 포커스 복귀");
             Pump(() => surface.GetTextBounds(0, 1).Width == 101 && surface.GetTextBounds(2, 1).Width == 101 &&
@@ -207,19 +199,19 @@ static class RemoteImages
             using (var reopened = new RemoteImageSource(setting)) Eq(reopened.Enabled, true, "자동 로딩 설정 복원");
             model.Copy(false);
             Wait();
-            using (var bitmap = window.Clipboard!.TryGetBitmapAsync().GetAwaiter().GetResult())
-                Eq(bitmap?.PixelSize.Width, 101, "받아 둔 배지의 비트맵 복사");
+            using (var bitmap = window.Clipboard!.GetImageAsync().GetAwaiter().GetResult())
+                Eq(bitmap?.Size.Width, 101, "받아 둔 배지의 비트맵 복사");
             model.ImageCommand();
-            Pump(() => lifetime.Windows.OfType<ImageDialog>().Any());
-            var dialog = lifetime.Windows.OfType<ImageDialog>().Single();
-            Pump(() => dialog.Preview.Source != null);
+            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
+            var dialog = lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
+            Pump(() => dialog.Preview != null);
             dialog.Close();
             Wait();
             Eq(server.Count, 2, "미리보기와 복사에서 캐시 재사용");
             editor.Select(error, error + 1);
             model.Copy(false);
             Wait();
-            Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "오류", "실패한 이미지의 대체 텍스트 복사");
+            Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), "오류", "실패한 이미지의 대체 텍스트 복사");
             model.SaveDocument(true);
             Wait();
             Eq(Encoding.UTF8.GetString(dialogs.NextSave!.ReadAllBytes()), raw, "저장 시 링크와 제목, 쿼리와 원본 URL 보존");
@@ -258,9 +250,9 @@ static class RemoteImages
         finally
         {
             window.Close();
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             lifetime.MainWindow!.Activate();
-            ((MainWindow)lifetime.MainWindow).Surface.Focus();
+            ((MainWindow)lifetime.MainWindow.Content!).Surface.Focus();
             root.Delete(true);
         }
     }

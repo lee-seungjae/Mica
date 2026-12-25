@@ -1,4 +1,3 @@
-using Avalonia.Input.TextInput;
 using Mica;
 using static Checks;
 
@@ -45,7 +44,7 @@ static class Notifications
 
     // 입력 처리기와 뷰 모델 명령을 거치지 않고 편집기를 직접 변경한다.
     // 모델의 변경만으로 바인딩과 본문 레이아웃이 모두 갱신되어야 한다.
-    public static void Window(MainWindow window, TextInputMethodClient ime)
+    public static void Window(MainWindow window, ITextInputClient ime)
     {
         var model = window.Model;
         var previous = model.Editor;
@@ -58,40 +57,41 @@ static class Notifications
         Eq(changes, 0, "previous editor detached");
 
         editor.Toggle(Mark.Bold);
-        Eq(window.BoldButton.IsChecked, true, "pending format binding");
-        Eq(window.DocumentName.Text, "제목 없음.md", "pending format does not edit the document");
+        Eq(window.Get("BoldButton").HasClass("linked"), true, "pending format binding");
+        Eq(window.Get("DocumentName").TextContent, "제목 없음.md", "pending format does not edit the document");
         editor.Insert("한글");
-        Eq(window.DocumentName.Text, "제목 없음.md  •", "model edit marks the document dirty");
-        Eq(window.CharacterCount.Text, "2자", "model edit refreshes count");
-        Eq(window.UndoButton.IsEnabled, true, "history binding");
+        Eq(window.Get("DocumentName").TextContent, "제목 없음.md  •", "model edit marks the document dirty");
+        Eq(window.Get("CharacterCount").TextContent, "2자", "model edit refreshes count");
+        Eq(!window.Get("UndoButton").IsDisabled, true, "history binding");
         editor.Undo();
-        Eq(window.UndoButton.IsEnabled, false, "last undo sees an empty undo stack");
-        Eq(window.RedoButton.IsEnabled, true, "redo is already available");
-        Eq(window.DocumentName.Text, "제목 없음.md", "undo to saved document clears dirty flag");
+        Eq(!window.Get("UndoButton").IsDisabled, false, "last undo sees an empty undo stack");
+        Eq(!window.Get("RedoButton").IsDisabled, true, "redo is already available");
+        Eq(window.Get("DocumentName").TextContent, "제목 없음.md", "undo to saved document clears dirty flag");
         editor.Redo();
-        Eq(window.RedoButton.IsEnabled, false, "last redo sees an empty redo stack");
+        Eq(!window.Get("RedoButton").IsDisabled, false, "last redo sees an empty redo stack");
         editor.Select(0, 1);
-        Eq(window.CharacterCount.Text, "1자 선택", "selection binding");
+        Eq(window.Get("CharacterCount").TextContent, "1자 선택", "selection binding");
         editor.SetKind(Kind.H2);
-        Eq(window.ParagraphLabel.Text, "제목 2", "paragraph style binding");
+        Eq(window.Get("ParagraphLabel").TextContent, "제목 2", "paragraph style binding");
         editor.Move(2);
         editor.Insert(string.Concat(Enumerable.Repeat("\n한글", 40)));
-        Eq(window.DocumentScroll.Maximum > 0, true, "edit recomputes layout before next paint");
-        Eq(window.DocumentScroll.Value > 0, true, "caret revealed after direct edit");
+        Eq(window.Surface.ScrollMaximum > 0, true, "edit recomputes layout before next paint");
+        Eq(window.Surface.ScrollOffset > 0, true, "caret revealed after direct edit");
         editor.Undo();
-        Eq(window.DocumentScroll.Maximum, 0d, "undo shrinks the scroll extent");
+        Eq(window.Surface.ScrollMaximum, 0d, "undo shrinks the scroll extent");
         Eq(changes, 9, "one surface update per edit");
         model.EditorChanged -= CountChange;
 
-        var committed = new List<string>();
-        void OnTextChanged(object? sender, EventArgs args) => committed.Add(ime.SurroundingText);
-        ime.SurroundingTextChanged += OnTextChanged;
+        int before = window.Ime.StateChangedCount;
         editor.Compose("ㅎ", 1, 1);
         editor.Compose("한", 1, 1);
-        Eq(window.CharacterCount.Text, "3자", "preedit updates visible count");
-        Eq(committed.Count, 0, "preedit does not change committed IME text");
+        Eq(window.Get("CharacterCount").TextContent, "3자", "preedit updates visible count");
+        Eq(editor.CommittedInput.Text, "한글", "preedit does not change committed IME text");
+        Eq(ime.GetText(new(0, ime.Length)), "한글한", "입력기에는 조합 중인 글자도 포함");
+        Eq(window.Ime.StateChangedCount > before, true, "조합 중 캐럿 위치 알림");
+        int composing = window.Ime.StateChangedCount;
         editor.FinishComposition();
-        Eq(committed.Single(), "한글한", "model commit notifies IME once");
-        ime.SurroundingTextChanged -= OnTextChanged;
+        PumpUi();
+        Eq((editor.CommittedInput.Text, window.Ime.StateChangedCount - composing), ("한글한", 1), "model commit notifies IME once");
     }
 }

@@ -1,14 +1,5 @@
 using System.IO.Compression;
 using System.Text;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
-using Avalonia.Input;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform.Storage;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Mica;
 using static Checks;
 
@@ -92,7 +83,7 @@ static class FileSafety
         public Task<DocumentFile?> Open() => Task.FromResult(At(Source));
         public Task<DocumentFile?> SaveAs(string name) => Task.FromResult(At(Target));
         public Task<bool> ConfirmDiscard() => Task.FromResult(Discard);
-        public Task<IReadOnlyList<IStorageFile>> PickImages(bool multiple) => Task.FromResult<IReadOnlyList<IStorageFile>>([]);
+        public Task<IReadOnlyList<StorageFile>> PickImages(bool multiple) => Task.FromResult<IReadOnlyList<StorageFile>>([]);
     }
 
     private static void Pump(Func<bool> ready)
@@ -100,24 +91,24 @@ static class FileSafety
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             if (ready()) return;
             Thread.Sleep(10);
         } while (timer.Elapsed < TimeSpan.FromSeconds(12));
         throw new TimeoutException("파일 안전성 검사 대기 시간 초과");
     }
 
-    private static void Click(Control control)
+    private static void Click(Element control)
     {
-        var top = TopLevel.GetTopLevel(control)!;
-        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, top)!.Value;
+        var top = Owner(control);
+        var point = Center(control);
         top.MouseMove(point);
-        top.MouseDown(point, MouseButton.Left);
-        top.MouseUp(point, MouseButton.Left);
-        Dispatcher.UIThread.RunJobs();
+        top.MouseDown(point);
+        top.MouseUp(point);
+        PumpUi();
     }
 
-    public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
+    public static void Window(DesktopApplicationLifetime lifetime)
     {
         var root = Directory.CreateTempSubdirectory("Mica-FileUI-");
         var folder = root.CreateSubdirectory("복구").FullName;
@@ -155,7 +146,7 @@ static class FileSafety
             finally { File.SetAttributes(path, attributes); }
             File.WriteAllText(path, "외부에서 고침");
             Pump(() => model.HasFileWarning);
-            Eq(win.ReloadButton.IsVisible && !model.FileMissing, true, "외부 변경 안내 표시");
+            Eq(win.Visible("ReloadButton") && !model.FileMissing, true, "외부 변경 안내 표시");
             model.Save();
             Wait();
             Eq(File.ReadAllText(path), "외부에서 고침", "외부에서 변경한 문서 보호");
@@ -165,11 +156,11 @@ static class FileSafety
             Wait();
             Eq(File.ReadAllText(path), "외부에서 고침", "같은 경로로 다른 이름 저장 시 충돌 확인");
             files.Discard = false;
-            Click(win.ReloadButton);
+            Click(win.Get("ReloadButton"));
             Wait();
             Eq(model.Editor.Doc, before, "다시 열기 취소 시 편집 유지");
             files.Target = copy;
-            Click(win.CopyButton);
+            Click(win.Get("CopyButton"));
             Wait();
             Eq(File.ReadAllText(copy), Markdown.Write(before), "편집한 내용을 별도 파일에 저장");
             Eq(File.ReadAllText(path), "외부에서 고침", "사본 저장 후에도 원본 보호");
@@ -189,7 +180,7 @@ static class FileSafety
             File.Delete(copy);
             Pump(() => model.FileMissing);
             Eq(model.Message, "원본 확인 필요", "원본이 없으면 저장 완료 상태도 해제");
-            Click(win.RecreateButton);
+            Click(win.Get("RecreateButton"));
             Wait();
             Eq(File.ReadAllText(copy), "새 파일", "삭제된 경로에 명시적으로 다시 만들기");
             CheckRecovery(win, lifetime, files, folder, root.FullName);
@@ -197,14 +188,14 @@ static class FileSafety
         finally
         {
             win.Close();
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             lifetime.MainWindow!.Activate();
-            ((MainWindow)lifetime.MainWindow).Surface.Focus();
+            ((MainWindow)lifetime.MainWindow.Content!).Surface.Focus();
             root.Delete(true);
         }
     }
 
-    private static void CheckRecovery(MainWindow win, IClassicDesktopStyleApplicationLifetime lifetime,
+    private static void CheckRecovery(MainWindow win, DesktopApplicationLifetime lifetime,
         Files files, string folder, string root)
     {
         var model = win.Model;
@@ -215,8 +206,7 @@ static class FileSafety
         Wait();
         model.Editor.Insert("복원할 글");
         model.Editor.Enter();
-        using var bitmap = new RenderTargetBitmap(new PixelSize(128, 64));
-        bitmap.Render(win.Surface);
+        using var bitmap = SampleImage(win.Surface, 128, 64);
         var picture = ImageStore.Screenshot(bitmap) with { Width = 80 };
         model.Editor.InsertImages([picture, picture]);
         model.Editor.Move(model.Editor.Doc.Text.Length);
@@ -260,16 +250,16 @@ static class FileSafety
 
         var later = new MainWindow(new RemoteImageSource(), restart);
         later.Show();
-        Pump(() => lifetime.Windows.OfType<RecoveryDialog>().Any());
-        var prompt = lifetime.Windows.OfType<RecoveryDialog>().Single();
-        Click(prompt.RemoveButton);
+        Pump(() => lifetime.Windows.Select(w => w.Content).OfType<RecoveryDialog>().Any());
+        var prompt = lifetime.Windows.Select(w => w.Content).OfType<RecoveryDialog>().Single();
+        Click(prompt.Get("RemoveButton"));
         Eq(File.Exists(recovered), true, "삭제 확인 전에는 복구본 보존");
-        Click(prompt.LaterButton);
+        Click(prompt.Get("LaterButton"));
         Pump(() => !later.Model.Busy);
         Eq(later.Model.Message.Contains("읽을 수 없는 복구"), true, "손상된 복구본은 알리고 정상 복구본만 제시");
         Eq(File.Exists(broken) && File.Exists(recovered), true, "나중에 복구를 선택하면 두 파일 모두 보존");
         later.Close();
-        Dispatcher.UIThread.RunJobs();
+        PumpUi();
 
         var window = new MainWindow(new RemoteImageSource(), restart);
         var next = window.Model;
@@ -278,10 +268,10 @@ static class FileSafety
         window.Show();
         try
         {
-            Pump(() => lifetime.Windows.OfType<RecoveryDialog>().Any());
-            var dialog = lifetime.Windows.OfType<RecoveryDialog>().Single();
-            Eq(dialog.Drafts.Items.Count, 1, "이전 실행의 복구본 제시");
-            Click(dialog.OpenButton);
+            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<RecoveryDialog>().Any());
+            var dialog = lifetime.Windows.Select(w => w.Content).OfType<RecoveryDialog>().Single();
+            Eq(dialog.Get("Drafts").ElementChildren.Count, 1, "이전 실행의 복구본 제시");
+            Click(dialog.Get("OpenButton"));
             Pump(() => !next.Busy);
             Eq(next.Dirty, true, "복구 문서는 미저장 상태");
             Eq(next.Editor.Doc.Text, before.Text, "마지막 빈 문단까지 복구하고 임시 조합 글자는 제외");
@@ -306,8 +296,8 @@ static class FileSafety
         finally
         {
             window.Close();
-            Dispatcher.UIThread.RunJobs();
-            win.Activate();
+            PumpUi();
+            win.Window.Activate();
         }
     }
 }

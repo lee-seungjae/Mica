@@ -14,8 +14,8 @@ internal sealed class TestDialogs : IDocumentDialogs
     public MemoryFile? NextOpen { get; set; }
     public MemoryFile? NextSave { get; set; }
     public bool Discard { get; set; } = true;
-    public IReadOnlyList<Avalonia.Platform.Storage.IStorageFile> Images { get; set; } = [];
-    public Task<IReadOnlyList<Avalonia.Platform.Storage.IStorageFile>> PickImages(bool multiple) => Task.FromResult(Images);
+    public IReadOnlyList<StorageFile> Images { get; set; } = [];
+    public Task<IReadOnlyList<StorageFile>> PickImages(bool multiple) => Task.FromResult(Images);
     public Task<DocumentFile?> Open() => Task.FromResult(NextOpen?.Target);
     public Task<DocumentFile?> SaveAs(string name) => Task.FromResult(NextSave?.Target);
     public Task<bool> ConfirmDiscard() => Task.FromResult(Discard);

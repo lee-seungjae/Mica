@@ -1,13 +1,5 @@
 using System.Net;
 using System.Text;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
-using Avalonia.Input;
-using Avalonia.Media.Imaging;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Mica;
 using SkiaSharp;
 using static Checks;
@@ -99,24 +91,24 @@ static class ImageResizing
         var timer = System.Diagnostics.Stopwatch.StartNew();
         do
         {
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             if (ready()) return;
             Thread.Sleep(10);
         } while (timer.Elapsed < TimeSpan.FromSeconds(8));
         throw new TimeoutException("이미지 크기 조절 검사 시간 초과");
     }
 
-    private static void Click(Control control)
+    private static void Click(Element control)
     {
-        var top = TopLevel.GetTopLevel(control)!;
-        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, top)!.Value;
+        var top = Owner(control);
+        var point = Center(control);
         top.MouseMove(point);
-        top.MouseDown(point, MouseButton.Left);
-        top.MouseUp(point, MouseButton.Left);
-        Dispatcher.UIThread.RunJobs();
+        top.MouseDown(point);
+        top.MouseUp(point);
+        PumpUi();
     }
 
-    public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
+    public static void Window(DesktopApplicationLifetime lifetime)
     {
         var root = Directory.CreateTempSubdirectory("Mica-Resize-");
         var server = new BadgeServer();
@@ -126,10 +118,10 @@ static class ImageResizing
         var dialogs = new TestDialogs();
         model.Dialogs = dialogs;
         window.Show();
-        void Draw() { Dispatcher.UIThread.RunJobs(); using (window.CaptureRenderedFrame()) { } }
+        void Draw() { PumpUi(); using (window.Capture()) { } }
         void Wait() => Pump(() => !model.Busy);
         Rect Box(int at = 0) => surface.GetTextBounds(at, 1);
-        Point Position(Point point) => surface.TranslatePoint(point, window)!.Value;
+        Point Position(Point point) => ToWindow(surface, point);
         void Open(string source)
         {
             dialogs.NextOpen = new("그림.md", source, Path.Combine(root.FullName, "그림.md"));
@@ -143,30 +135,29 @@ static class ImageResizing
             Draw();
             var grip = Position(Box(at).BottomRight);
             window.MouseMove(grip);
-            window.MouseDown(grip, MouseButton.Left);
+            window.MouseDown(grip);
             return grip;
         }
         void Drag(int at, double delta)
         {
-            var end = Begin(at) + new Vector(delta, 0);
-            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
-            window.MouseUp(end, MouseButton.Left);
+            var end = Begin(at) + new Point((float)delta, 0);
+            window.MouseMove(end);
+            window.MouseUp(end);
             Draw();
         }
         ImageDialog Dialog()
         {
-            window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
-            Pump(() => lifetime.Windows.OfType<ImageDialog>().Any());
-            return lifetime.Windows.OfType<ImageDialog>().Single();
+            window.KeyDown(PhysicalKey.F2, KeyModifiers.None);
+            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
+            return lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
         }
         try
         {
             const string src = "![사진](photo.png)";
             string path = Path.Combine(root.FullName, "photo.png");
-            using (var image = new RenderTargetBitmap(new PixelSize(180, 90)))
+            using (var image = SampleImage(surface, 180, 90))
             {
-                image.Render(surface);
-                image.Save(path, PngBitmapEncoderOptions.Default);
+                PngCodec.Save(image, path);
             }
             var bytes = File.ReadAllBytes(path);
             Open(src + "\n\n뒤 문단");
@@ -174,26 +165,26 @@ static class ImageResizing
             var editor = model.Editor;
             double nextY = Box(2).Y;
             var point = Begin();
-            window.MouseMove(point + new Vector(140, 70), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(point + new Point(140, 70));
             Draw();
             Eq(Box().Size, new Size(320, 160), "드래그 중 가로세로 비율");
             Eq(Box(2).Y, nextY + 70, "뒤 문단 실시간 배치");
             Eq((model.Dirty, editor.CanUndo), (false, false), "미리보기 동안 문서 변경 없음");
-            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-            window.MouseUp(point, MouseButton.Left);
+            window.KeyDown(PhysicalKey.Escape, KeyModifiers.None);
+            window.MouseUp(point);
             Eq(Box().Size, new Size(180, 90), "Esc로 화면 복원");
             Eq((editor.Start, editor.End), (0, 1), "취소 후 그림 선택 유지");
             point = Begin();
-            window.MouseMove(point + new Vector(0, 30), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(point + new Point(0, 30));
             Eq(Box().Size, new Size(240, 120), "세로로 드래그해도 비율 유지");
-            window.FocusManager!.Focus(null);
-            window.MouseUp(point, MouseButton.Left);
+            window.Host.Root.FocusManager.ClearFocus();
+            window.MouseUp(point);
             surface.Focus();
             Eq((model.Dirty, Box().Width), (false, 180d), "포커스를 잃으면 드래그 취소");
             point = Begin();
             for (int i = 1; i <= 14; i++)
-                window.MouseMove(point + new Vector(i * 10, i * 5), RawInputModifiers.LeftMouseButton);
-            window.MouseUp(point + new Vector(140, 70), MouseButton.Left);
+                window.MouseMove(point + new Point(i * 10, i * 5));
+            window.MouseUp(point + new Point(140, 70));
             Eq(editor.SelectedImage?.Width, 320, "놓을 때 너비 확정");
             Eq(model.Dirty, true, "크기 변경을 저장 대상으로 표시");
             editor.Undo();
@@ -213,27 +204,27 @@ static class ImageResizing
             Eq(model.Editor.SelectedImage?.Width, 16, "드래그 최소 너비");
             Drag(0, 950);
             Eq(model.Editor.SelectedImage?.Width, 710, "본문 가용 너비 제한");
-            window.Width = 560;
+            window.Resize(560);
             Draw();
             Eq(Box().Width < 560 && model.Editor.SelectedImage?.Width == 710, true, "좁은 창에서는 표시만 축소");
             Drag(0, 100);
             Eq(model.Editor.SelectedImage?.Width, 710, "이미 화면을 채운 그림을 더 늘려도 원래 너비 유지");
-            window.Width = 1040;
+            window.Resize(1040);
             Draw();
             Eq(Box().Width, 710d, "넓은 창에서 크기 복원");
             var dialog = Dialog();
-            Eq(dialog.ImageWidth.Text, "710", "대화상자에 지정 너비 표시");
-            dialog.ImageWidth.Text = "15";
-            Click(dialog.ApplyButton);
-            Eq(dialog.IsVisible && dialog.WidthError.IsVisible, true, "16 미만은 적용하지 않음");
-            dialog.ImageWidth.Text = "256";
-            dialog.ImageWidth.Focus();
-            dialog.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Eq(dialog.Input("ImageWidth").Value, "710", "대화상자에 지정 너비 표시");
+            dialog.Fill("ImageWidth", "15");
+            Click(dialog.Get("ApplyButton"));
+            Eq(dialog.Window.IsVisible && dialog.Visible("WidthError"), true, "16 미만은 적용하지 않음");
+            dialog.Fill("ImageWidth", "256");
+            dialog.Input("ImageWidth").Focus();
+            dialog.KeyDown(PhysicalKey.Enter, KeyModifiers.None);
             Wait();
             Eq(Box().Size, new Size(256, 128), "숫자로 너비 지정");
             dialog = Dialog();
-            Click(dialog.ResetWidth);
-            Click(dialog.ApplyButton);
+            Click(dialog.Get("ResetWidth"));
+            Click(dialog.Get("ApplyButton"));
             Wait();
             Eq(Box().Width, 180d, "대화상자에서 원본 크기 복귀");
             Eq(Markdown.Write(model.Editor.Doc), src + "\n\n뒤 문단", "원본 크기는 일반 마크다운으로 저장");
@@ -262,29 +253,27 @@ static class ImageResizing
             // 원본에서 1픽셀보다 가는 선이 4배 확대 후 선명한 검은색 한 픽셀로 보이는지 확인한다.
             bool Sharp()
             {
-                using var frame = window.CaptureRenderedFrame()!;
-                using var stream = new MemoryStream();
-                frame.Save(stream, PngBitmapEncoderOptions.Default);
-                using var bitmap = SKBitmap.Decode(stream.ToArray());
+                using var frame = window.Capture()!;
+                using var bitmap = SKBitmap.Decode(PngCodec.Encode(frame));
                 var center = Position(Box().Center);
-                double scale = window.RenderScaling;
+                double scale = window.Native.RenderScale;
                 double x = center.X - (scale == 2 ? Box().Width / 4 : 0);
                 return bitmap.GetPixel((int)(x * scale), (int)(center.Y * scale)).Red < 40;
             }
             Pump(Sharp);
-            window.SetRenderScaling(2);
-            Eq(window.RenderScaling, 2d, "고해상도 화면 배율 적용");
+            window.SetScale(2);
+            Eq(window.Native.RenderScale, 2d, "고해상도 화면 배율 적용");
             Pump(Sharp);
             Eq(Box().Width, 400d, "화면 배율은 표시 너비에 영향을 주지 않음");
-            window.SetRenderScaling(1);
+            window.SetScale(1);
             Eq(server.Count, 1, "캐시 금지 SVG도 크기 변경 시 재요청하지 않음");
         }
         finally
         {
             window.Close();
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             lifetime.MainWindow!.Activate();
-            ((MainWindow)lifetime.MainWindow).Surface.Focus();
+            ((MainWindow)lifetime.MainWindow.Content!).Surface.Focus();
             root.Delete(true);
         }
     }

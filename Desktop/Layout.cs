@@ -1,30 +1,28 @@
-using Avalonia;
-using Avalonia.Media;
-using Avalonia.Media.TextFormatting;
+using AwAUI.Graphics.Text;
 
 namespace Mica;
 
 public sealed partial class EditorSurface
 {
-    internal static readonly FontFamily Fonts = new(
-        "Pretendard, Malgun Gothic, Apple SD Gothic Neo, Noto Sans CJK KR, Segoe UI, DejaVu Sans");
-    private static readonly FontFamily Mono = new(
-        "Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, " + Fonts.Name);
-    private static readonly IBrush BodyInk = C("354244"), CodeInk = C("975336"), DoneInk = C("86918E");
+    internal static readonly string[] Fonts =
+        ["Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Segoe UI", "DejaVu Sans"];
+    private static readonly string[] Mono = ["Cascadia Mono", "Consolas", "Menlo", "DejaVu Sans Mono", .. Fonts];
+    private TextEngine Engine => Element!.Root!.TextEngine!;
+    private static readonly Color BodyInk = C("354244"), CodeInk = C("975336"), DoneInk = C("86918E");
 
     // 자동 줄바꿈 경계에서는 문서의 한 위치가 화면의 두 지점에 대응한다.
     // 캐럿을 어느 쪽에 표시할지는 문서와 실행 취소 기록에 저장하지 않는다.
     private bool upstream;
-    private double? preferredX;
-    private sealed record LayoutEntry(double Width, TextLayout Layout, InlineCode? Code)
+    private float? preferredX;
+    private sealed record LayoutEntry(float Width, TextLayout Layout, InlineCode? Code)
     {
-        public TextAlignment Alignment { get; init; }
+        public TextAlign Alignment { get; init; }
         public PlacedImage[] Images { get; init; } = [];
     }
-    private sealed record Row(Block Block, LayoutEntry Entry, int Start, double X, double Y, double Width, FigureSlot? Figure)
+    private sealed record Row(Block Block, LayoutEntry Entry, int Start, float X, float Y, float Width, FigureSlot? Figure)
     {
         public TextLayout Layout => Entry.Layout;
-        public double CellHeight { get; init; }
+        public float CellHeight { get; init; }
         public bool StripeRow { get; init; }
         public Rect CellBox => new(X - CellPadding, Y - 6, Width + CellPadding * 2, CellHeight);
         private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
@@ -32,43 +30,49 @@ public sealed partial class EditorSurface
         public int? ImageAt(Point point)
         {
             foreach (var item in Entry.Images)
-                if (item.Bounds.Contains(point - new Vector(X, Y))) return item.Run.Offset;
+                if (item.Bounds.Contains(point - new Point(X, Y))) return item.Run.Offset;
             return null;
         }
 
         public int CharacterAt(Point point, out bool inside)
         {
-            var hit = Layout.HitTestPoint(new Point(point.X - X, point.Y - Y));
-            inside = hit.IsInside;
-            int index = hit.CharacterHit.FirstCharacterIndex;
+            var local = point - new Point(X, Y);
+            var hit = Layout.HitTest(local);
+            int index = hit.Offset;
+            inside = false;
+            // 캐럿 양옆의 실제 글자 영역을 검사하면 오른쪽 절반이나 양방향 텍스트에서도 링크를 찾을 수 있다.
+            foreach (int at in new[] { index, index - 1 })
+            {
+                if ((uint)at >= (uint)Layout.Text.Length) continue;
+                var range = Layout.GetGraphemeAt(at);
+                if (!Rects(Layout, range.Start, range.End).Any(r => r.Contains(local))) continue;
+                index = range.Start;
+                inside = true;
+                break;
+            }
             return Entry.Code?.Source(index, character: true) ?? index;
         }
 
-        public double Height => Figure == null ? Layout.Height :
-            Figure.Error != null ? Layout.Height + 50 : Figure.Ratio > 0 ? Math.Ceiling(Width * Figure.Ratio) : 62;
-        public double Bottom => CellHeight == 0 ? Y + Height : CellBox.Bottom;
-        public double MarkerY => Entry.Images.Length == 0 ? Y + 15 : Y + Layout.TextLines[0].Baseline - 6;
+        public float Height => Figure == null ? Layout.Height :
+            Figure.Error != null ? Layout.Height + 50 : Figure.Ratio > 0 ? MathF.Ceiling(Width * Figure.Ratio) : 62;
+        public float Bottom => CellHeight == 0 ? Y + Height : CellBox.Bottom;
+        public float MarkerY => Entry.Images.Length == 0 ? Y + 15 : Y + Layout.GetLine(0).Baseline - 6;
         public Rect Box => new(X, Y, Width, Height);
         public int LineAt(int offset, bool trailing) => Figure != null ? 0 :
-            Layout.GetLineIndexFromCharacterIndex(Display(Math.Clamp(offset - Start, 0, Block.Length)), trailing);
+            LineIndex(Layout, Display(Math.Clamp(offset - Start, 0, Block.Length)), trailing);
 
         public Rect Caret(int offset, bool trailing = false)
         {
-            if (Figure != null) return new Rect(offset <= Start ? X : X + Width, Y, 1.8, Math.Min(Height, 28));
-            var index = LineAt(offset, trailing);
-            var lines = Layout.TextLines;
-            var line = lines[index];
-            double top = Y;
-            for (int i = 0; i < index; i++) top += lines[i].Height;
-            var x = line.GetDistanceFromCharacterHit(new CharacterHit(Display(offset - Start)));
-            if (Entry.Images.Length > 0)
-            {
-                // 큰 그림이 있는 줄에서도 캐럿은 글자 기준선에 맞춘다.
-                double em = StyleFor(Block, default).FontRenderingEmSize;
-                double above = Math.Min(line.Baseline, 1.2 * em);
-                return new Rect(X + x, top + line.Baseline - above, 1.8, above + Math.Min(line.Height - line.Baseline, em * 0.45));
-            }
-            return new Rect(X + x, top, 1.8, line.Height);
+            if (Figure != null) return new Rect(offset <= Start ? X : X + Width, Y, 1.8f, Math.Min(Height, 28));
+            var caret = Layout.GetCaretRect(new(Display(Math.Clamp(offset - Start, 0, Block.Length)),
+                trailing ? TextAffinity.Upstream : TextAffinity.Downstream));
+            if (Entry.Images.Length == 0) return new Rect(X + caret.X, Y + caret.Y, 1.8f, caret.Height);
+            var line = Layout.GetLine(LineAt(offset, trailing));
+            // 큰 그림이 있는 줄에서도 캐럿은 글자 기준선에 맞춘다.
+            float em = SizeFor(Block);
+            float above = Math.Min(line.Baseline, 1.2f * em);
+            return new Rect(X + caret.X, Y + line.Top + line.Baseline - above, 1.8f,
+                above + Math.Min(line.Height - line.Baseline, em * 0.45f));
         }
 
         public IEnumerable<Rect> Boxes(int a, int b)
@@ -79,31 +83,51 @@ public sealed partial class EditorSurface
             if (to == from + 1 && Block.Content.Styles[from].Image != null)
             {
                 foreach (var item in Entry.Images)
-                    if (item.Run.Offset == from) yield return item.Bounds.Translate(new Vector(X, Y));
+                    if (item.Run.Offset == from) yield return item.Bounds.Offset(X, Y);
                 yield break;
             }
             int first = Display(from);
-            foreach (var rect in Layout.HitTestTextRange(first, Display(to) - first))
-                yield return rect.Translate(new Vector(X, Y));
+            foreach (var rect in Rects(Layout, first, Display(to)))
+                yield return rect.Offset(X, Y);
         }
 
-        public int StartOf(TextLine line) => Source(line.FirstTextSourceIndex);
-        public int EndOf(TextLine line) =>
-            Math.Min(Block.Length, Source(line.FirstTextSourceIndex + line.Length - line.NewLineLength));
+        public int StartOf(LineMetrics line) => Source(line.StartOffset);
+        public int EndOf(LineMetrics line) => Math.Min(Block.Length, Source(line.EndExcludingBreak));
 
-        public int HitLine(int index, double x, out bool trailing)
+        public int HitLine(int index, float x, out bool trailing)
         {
             if (Figure != null)
             {
                 trailing = false;
                 return x < Box.Center.X ? Start : Start + Block.Length;
             }
-            var line = Layout.TextLines[index];
-            var hit = line.GetCharacterHitFromDistance(x - X);
-            int pos = Math.Min(Source(hit.FirstCharacterIndex + hit.TrailingLength), EndOf(line));
-            trailing = index + 1 < Layout.TextLines.Count && pos == StartOf(Layout.TextLines[index + 1]);
+            var line = Layout.GetLine(index);
+            var hit = Layout.HitTestLine(index, x - X);
+            int pos = Math.Min(Source(hit.Offset), EndOf(line));
+            trailing = index + 1 < Layout.LineCount && pos == StartOf(Layout.GetLine(index + 1));
             return Start + pos;
         }
+    }
+
+    private static int LineIndex(TextLayout layout, int offset, bool trailing = false)
+    {
+        int lo = 0, hi = layout.LineCount;
+        while (lo + 1 < hi)
+        {
+            int mid = (lo + hi) / 2;
+            var line = layout.GetLine(mid);
+            if (offset < line.StartOffset || trailing && offset == line.StartOffset && !layout.GetLine(mid - 1).HardBreak)
+                hi = mid;
+            else lo = mid;
+        }
+        return lo;
+    }
+
+    private static List<Rect> Rects(TextLayout layout, int start, int end)
+    {
+        List<Rect> rects = [];
+        layout.GetSelectionRects(new(start, end), rects);
+        return rects;
     }
 
     private readonly List<Row> rows = [];
@@ -111,15 +135,15 @@ public sealed partial class EditorSurface
     private Document? arranged;
     private Size arrangedSize;
     private Rect viewport;
-    private double searchInset;
+    private float searchInset;
     private readonly List<(int Start, int End, Rect Box)> quotes = [];
-    private readonly List<(int Index, ItemMarker Marker, double X)> markers = [];
+    private readonly List<(int Index, ItemMarker Marker, float X)> markers = [];
 
     // 경로 순서대로 여백을 배정하고 시작 블록에서만 장식을 배치한다.
-    private (double Left, double Width) ContainerBounds(int index, double x, double width)
+    private (float Left, float Width) ContainerBounds(int index, float x, float width)
     {
         var block = Editor.Doc.Blocks[index];
-        double end = x + width;
+        float end = x + width;
         int item = 0;
         for (int d = 0; d < block.Path.Length; d++)
         {
@@ -141,22 +165,16 @@ public sealed partial class EditorSurface
         return (x, Math.Max(40, end - x));
     }
 
-    private double scroll, maxScroll, publishedOffset, publishedMaximum;
+    private float scroll, maxScroll;
     private bool reveal = true;
 
-    public static readonly DirectProperty<EditorSurface, double> ScrollMaximumProperty =
-        AvaloniaProperty.RegisterDirect<EditorSurface, double>(nameof(ScrollMaximum), s => s.ScrollMaximum);
-    public static readonly DirectProperty<EditorSurface, double> ScrollOffsetProperty =
-        AvaloniaProperty.RegisterDirect<EditorSurface, double>(nameof(ScrollOffset),
-            s => s.ScrollOffset, (s, v) => s.ScrollOffset = v);
-
-    public double ScrollMaximum => publishedMaximum;
-    public double ScrollOffset
+    public float ScrollMaximum => maxScroll;
+    public float ScrollOffset
     {
-        get => publishedOffset;
+        get => scroll;
         set
         {
-            double next = Math.Clamp(value, 0, maxScroll);
+            float next = Math.Clamp(value, 0, maxScroll);
             if (next == scroll) return;
             scroll = next;
             arranged = null;
@@ -165,51 +183,85 @@ public sealed partial class EditorSurface
     }
 
     private static bool IsHeading(Block b) => b.Kind is >= Kind.H1 and <= Kind.H6;
-    private static GenericTextRunProperties StyleFor(Block b, Ink ink)
+    private static float SizeFor(Block b) => b.Kind switch
+    {
+        Kind.H1 => 34, Kind.H2 => 23, Kind.H3 => 20,
+        Kind.H4 => 18, Kind.H5 => 16, Kind.H6 => 15,
+        _ => b.Kind == Kind.Code ? 15 : 17
+    };
+
+    private TextStyle StyleFor(Block b, Ink ink)
     {
         bool inline = b.Kind != Kind.Code && ink.Has(Mark.Code);
-        double size = b.Kind switch
+        float size = SizeFor(b);
+        return new TextStyle
         {
-            Kind.H1 => 34, Kind.H2 => 23, Kind.H3 => 20,
-            Kind.H4 => 18, Kind.H5 => 16, Kind.H6 => 15,
-            _ => b.Kind == Kind.Code ? 15 : 17
+            FontFamilies = inline ? InlineCode.Font : b.Kind == Kind.Code ? Mono : Fonts,
+            FontSize = inline ? size * InlineCode.Scale * 0.52f / CellWidth : size,
+            FontStyle = ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
+            FontWeight = IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal,
+            Color = ink.Link != null ? Accent : b.Done ? DoneInk : inline ? InlineCode.Foreground :
+                b.Kind == Kind.Quote ? Accent : b.Kind == Kind.Code ? CodeInk : IsHeading(b) ? InkColor : BodyInk,
+            Decoration = b.Done || ink.Has(Mark.Strike) ? TextDecorationLine.LineThrough :
+                ink.Link != null ? TextDecorationLine.Underline : TextDecorationLine.None
         };
-        if (inline) size = InlineCode.FontSize(size * InlineCode.Scale);
-        var family = inline ? InlineCode.Font : b.Kind == Kind.Code ? Mono : Fonts;
-        var face = new Typeface(family, ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
-            IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal);
-        var brush = ink.Link != null ? Accent : b.Done ? DoneInk : inline ? InlineCode.Foreground :
-            b.Kind == Kind.Quote ? Accent : b.Kind == Kind.Code ? CodeInk : IsHeading(b) ? InkColor : BodyInk;
-        return new GenericTextRunProperties(face, size, foregroundBrush: brush,
-            textDecorations: b.Done || ink.Has(Mark.Strike) ? TextDecorations.Strikethrough :
-                ink.Link != null ? TextDecorations.Underline : null);
     }
 
-    private LayoutEntry Layout(Block block, double width, TextAlignment alignment = TextAlignment.Left)
+    private LayoutEntry Layout(Block block, float width, TextAlign alignment = TextAlign.Left)
     {
-        if (cache.TryGetValue(block, out var entry))
-        {
-            if (entry.Width == width && entry.Alignment == alignment) return entry;
-            entry.Layout.Dispose();
-        }
+        if (cache.TryGetValue(block, out var entry) && entry.Width == width && entry.Alignment == alignment)
+            return entry;
         var style = StyleFor(block, default);
-        var (display, overrides, code) = PrepareText(block, style.FontRenderingEmSize);
-        if (block.Content.HasImages)
-            return cache[block] = LayoutImages(block, width, style, display, overrides, code, alignment);
+        var builder = Engine.CreateParagraphBuilder(new ParagraphStyle
+        {
+            TextStyle = style,
+            TextAlign = alignment,
+            LineHeight = LineHeight.Pixels(style.FontSize * (IsHeading(block) ? 1.4f : 1.72f)),
+            WhiteSpace = WhiteSpace.BreakSpaces,
+            OverflowWrap = OverflowWrap.BreakWord
+        });
+        InlineCode? code = null;
+        List<ImageRun>? runs = null;
         if (block.IsMermaid)
         {
-            if (figures[block].Error == null) display = "";
-            else if (display.Length > 50000) display = display[..1000] + "…";
+            if (figures[block].Error != null)
+                builder.AddText(block.Length > 50000 ? block.Text[..1000] + "…" : block.Text);
         }
-        var layout = new TextLayout(display, style.Typeface, style.FontRenderingEmSize, style.ForegroundBrush,
-            textAlignment: alignment, textWrapping: TextWrapping.Wrap, maxWidth: width, textDecorations: style.TextDecorations,
-            lineHeight: style.FontRenderingEmSize * (IsHeading(block) ? 1.4 : 1.72), textStyleOverrides: overrides);
-        return cache[block] = new(width, layout, code) { Alignment = alignment };
+        else if (block.Kind == Kind.Code) builder.AddText(block.Text);
+        else foreach (var (start, end, ink) in block.Content.Runs())
+        {
+            bool inline = ink.Has(Mark.Code);
+            if (inline && (start == 0 || !block.Content.Styles[start - 1].Has(Mark.Code)))
+            {
+                code ??= new(style.FontSize * InlineCode.Scale, CellWidth);
+                code.AddSpace(start, builder);
+            }
+            if (ink.Image is { } image)
+            {
+                runs ??= [];
+                for (int i = start; i < end; i++)
+                    runs.Add(AddImage(builder, block, i, image, width));
+            }
+            else
+            {
+                if (ink != default) builder.PushStyle(StyleFor(block, ink));
+                builder.AddText(block.Text.AsSpan(start, end - start));
+                if (ink != default) builder.Pop();
+            }
+            if (inline && (end == block.Length || !block.Content.Styles[end].Has(Mark.Code)))
+                code!.AddSpace(end, builder);
+        }
+        var layout = builder.Build();
+        layout.Layout(width);
+        return cache[block] = new(width, layout, code)
+        {
+            Alignment = alignment,
+            Images = runs?.Select((run, i) => new PlacedImage(run, layout.GetPlaceholderRect(i))).ToArray() ?? []
+        };
     }
 
     internal void ClearLayoutCache()
     {
-        foreach (var entry in cache.Values) entry.Layout.Dispose();
         cache.Clear();
         rows.Clear();
         arranged = null;
@@ -221,10 +273,10 @@ public sealed partial class EditorSurface
         var size = Bounds.Size;
         if (ReferenceEquals(arranged, Editor.Doc) && arrangedSize == size && !reveal) return;
         if (cache.Count > Editor.Doc.Blocks.Count * 2 + 30) ClearLayoutCache();
-        viewport = new Rect(size);
-        double width = Math.Max(40, Math.Min(710, viewport.Width - 88));
-        double x = Math.Round(viewport.Center.X - width / 2);
-        double y = viewport.Top + Math.Max(39, searchInset + 15);
+        viewport = new Rect(default, size);
+        float width = Math.Max(40, Math.Min(710, viewport.Width - 88));
+        float x = MathF.Round(viewport.Center.X - width / 2);
+        float y = viewport.Top + Math.Max(39, searchInset + 15);
         rows.Clear();
         quotes.Clear();
         markers.Clear();
@@ -245,8 +297,8 @@ public sealed partial class EditorSurface
             bool panel = block.Kind == Kind.Code;
             var figure = SlotFor(block);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
-            double indent = panel && figure == null ? 19 : 0;
-            double w = Math.Max(40, available - indent * 2);
+            float indent = panel && figure == null ? 19 : 0;
+            float w = Math.Max(40, available - indent * 2);
             var layout = Layout(block, figure == null ? w : Math.Max(20, w - 24));
             if (panel) y += 14;
             if (IsHeading(block) && pos > 0) y += 20;
@@ -254,12 +306,12 @@ public sealed partial class EditorSurface
             // 목록 안에서는 다음 블록 앞에 목록 간격만 둔다. 목록을 벗어날 때는 원래 문단 여백을 쓴다.
             bool listBoundary = block.Leaf == Kind.Body && block.Path is [.., { Kind: ContainerKind.Item }] &&
                 index + 1 < Editor.Doc.Blocks.Count && Editor.ListGapBefore(index + 1) != ListGap.None;
-            double margin = listBoundary ? 0 : panel || block.Quoted ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10;
-            y += Math.Ceiling(rows[^1].Height) + margin;
+            float margin = listBoundary ? 0 : panel || block.Quoted ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10;
+            y += MathF.Ceiling(rows[^1].Height) + margin;
             pos += block.Length + 1;
         }
-        double maximum = Math.Max(0, y + 80 - viewport.Bottom);
-        double offset = scroll;
+        float maximum = Math.Max(0, y + 80 - viewport.Bottom);
+        float offset = scroll;
         // 세로로 긴 도표의 아래쪽을 더블클릭해도 첫 클릭이 스크롤을 옮기지 않게 한다.
         var active = rows[Editor.Row];
         bool selectedVisible = Editor.SelectedImage != null &&
@@ -269,7 +321,7 @@ public sealed partial class EditorSurface
             var caret = active.Caret(Editor.Caret, upstream);
             if (caret.Bottom - offset > viewport.Bottom - 15) offset = caret.Bottom - viewport.Bottom + 15;
             // 검색창 바로 밑까지 스크롤해 선택한 결과의 첫 줄이 가려지지 않게 한다.
-            double top = caret.Top;
+            float top = caret.Top;
             if (Model.Search.CanReplace)
             {
                 var first = active.Caret(Editor.Start);
@@ -316,10 +368,10 @@ public sealed partial class EditorSurface
         EnsureRows();
         return rows.MinBy(r =>
         {
-            if (r.Block.Cell == null) return (Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)), 0d);
+            if (r.Block.Cell == null) return (Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)), 0f);
             var rect = r.CellBox;
-            double dx = Math.Max(0, Math.Max(rect.Left - point.X, point.X - rect.Right));
-            double dy = Math.Max(0, Math.Max(rect.Top - point.Y, point.Y - rect.Bottom));
+            float dx = Math.Max(0, Math.Max(rect.Left - point.X, point.X - rect.Right));
+            float dy = Math.Max(0, Math.Max(rect.Top - point.Y, point.Y - rect.Bottom));
             return (dy, dx);
         })!;
     }
@@ -327,10 +379,8 @@ public sealed partial class EditorSurface
     private int Hit(Point point, out bool trailing)
     {
         var row = NearestRow(point);
-        var lines = row.Layout.TextLines;
-        double y = point.Y - row.Y;
         int index = 0;
-        while (index + 1 < lines.Count && y >= lines[index].Height) y -= lines[index++].Height;
+        while (index + 1 < row.Layout.LineCount && point.Y - row.Y >= row.Layout.GetLine(index + 1).Top) index++;
         return row.HitLine(index, point.X, out trailing);
     }
 
@@ -358,15 +408,15 @@ public sealed partial class EditorSurface
         EnsureRows();
         int index = Editor.Row;
         var row = rows[index];
-        double x = preferredX ??= GetCaretRect().X;
+        float x = preferredX ??= GetCaretRect().X;
         int step = down ? 1 : -1;
         int line = row.LineAt(Editor.Caret, upstream) + step;
-        if (row.Figure != null || line < 0 || line >= row.Layout.TextLines.Count)
+        if (row.Figure != null || line < 0 || line >= row.Layout.LineCount)
         {
             index = AdjacentRow(index, step, x);
             if (index < 0 || index >= rows.Count) return;
             row = rows[index];
-            line = down ? 0 : row.Layout.TextLines.Count - 1;
+            line = down ? 0 : row.Layout.LineCount - 1;
         }
         int target = row.HitLine(line, x, out bool trailing);
         MoveVisualCaret(target, extend, trailing);
@@ -376,10 +426,10 @@ public sealed partial class EditorSurface
     {
         EnsureRows();
         var row = rows[Editor.Row];
-        var line = row.Layout.TextLines[row.LineAt(Editor.Caret, upstream)];
+        var line = row.Layout.GetLine(row.LineAt(Editor.Caret, upstream));
         int target = document ? (end ? Length : 0) :
             row.Start + (row.Figure != null ? (end ? row.Block.Length : 0) : (end ? row.EndOf(line) : row.StartOf(line)));
-        bool trailing = !document && end && line.NewLineLength == 0 && target < row.Start + row.Block.Length;
+        bool trailing = !document && end && !line.HardBreak && target < row.Start + row.Block.Length;
         MoveVisualCaret(target, extend, trailing);
     }
 }

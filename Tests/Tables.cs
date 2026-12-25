@@ -1,11 +1,3 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
-using Avalonia.Input;
-using Avalonia.Input.TextInput;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Mica;
 using static Checks;
 
@@ -193,27 +185,27 @@ static class Tables
         Eq(Markdown.Write(copy.Doc), "전부", "본문에서 표를 가로지르는 선택 교체");
     }
 
-    public static void Window(IClassicDesktopStyleApplicationLifetime lifetime)
+    public static void Window(DesktopApplicationLifetime lifetime)
     {
         var window = new MainWindow();
         var model = window.Model;
         model.Dialogs = new TestDialogs();
         var surface = window.Surface;
         window.Show();
-        void Pump() => Dispatcher.UIThread.RunJobs();
-        void Key(PhysicalKey key, RawInputModifiers mods = RawInputModifiers.None)
+        void Pump() => PumpUi();
+        void Key(PhysicalKey key, KeyModifiers mods = KeyModifiers.None)
         {
-            window.KeyPressQwerty(key, mods);
-            window.KeyReleaseQwerty(key, mods);
+            window.KeyDown(key, mods);
+            window.KeyUp(key, mods);
             Pump();
         }
-        void Click(Control target, Point? local = null)
+        void Click(Element target, Point? local = null)
         {
-            var top = TopLevel.GetTopLevel(target)!;
-            var point = target.TranslatePoint(local ?? new Rect(target.Bounds.Size).Center, top)!.Value;
+            var top = Owner(target);
+            var point = local is { } p ? target.GetBoundingClientRect().TopLeft + p : Center(target);
             top.MouseMove(point);
-            top.MouseDown(point, MouseButton.Left);
-            top.MouseUp(point, MouseButton.Left);
+            top.MouseDown(point);
+            top.MouseUp(point);
             Pump();
         }
         try
@@ -221,61 +213,59 @@ static class Tables
             Pump();
             model.New();
             Pump();
-            Click(window.TableButton);
-            Eq(window.TablePopup.IsOpen, true, "표 크기 선택창");
-            Click(window.TablePanel.Sizes.Children[18]);
+            Click(window.Get("TableButton"));
+            Eq(window.Visible("Table"), true, "표 크기 선택창");
+            Click(window.Get("Size18"));
             var e = model.Editor;
             Eq(e.Doc.Blocks.Count, 9, "크기 선택으로 3행 3열 삽입");
             Eq(surface.IsFocused, true, "삽입 후 본문으로 포커스 복귀");
-            Key(PhysicalKey.Enter, RawInputModifiers.Control | RawInputModifiers.Shift);
+            Key(PhysicalKey.Enter, KeyModifiers.Control | KeyModifiers.Shift);
             Eq(e.Row, 9, "실제 키 입력으로 표 아래 이동");
             Eq(TableRange.At(e.Doc, 0).Rows, 3, "표의 모든 행 유지");
             e.Undo();
-            window.KeyTextInput("제목");
+            window.TextInput("제목");
             Key(PhysicalKey.Tab);
-            window.KeyTextInput("분류");
-            Key(PhysicalKey.Tab, RawInputModifiers.Shift);
+            window.TextInput("분류");
+            Key(PhysicalKey.Tab, KeyModifiers.Shift);
             Eq(e.Row, 0, "Shift+Tab으로 첫 셀");
             Key(PhysicalKey.ArrowDown);
             Eq(e.Row, 3, "아래쪽으로 같은 열 이동");
             Key(PhysicalKey.ArrowRight);
             Eq(e.Row, 4, "빈 셀 사이 오른쪽 이동");
-            var request = new TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
-            surface.RaiseEvent(request);
-            var ime = request.Client!;
-            ime.SetPreeditText("ㅎ", 1);
-            ime.SetPreeditText("한", 1);
-            window.KeyTextInput("한");
-            window.KeyTextInput("1");
+            var ime = window.Ime.Client!;
+            window.Ime.Compose("ㅎ", 1);
+            window.Ime.Compose("한", 1);
+            window.TextInput("한");
+            window.TextInput("1");
             Eq(e.Current.Text, "한1", "셀에서 조합 후 숫자");
             Key(PhysicalKey.ArrowUp);
             Eq(e.Row, 1, "위쪽으로 같은 열 이동");
             var before = surface.GetTextBounds(e.Doc.Start(4), 1);
-            Click(surface, before.Center);
+            Click(surface.Element!, before.Center);
             Eq(e.Row, 4, "마우스로 두 번째 열의 셀 선택");
-            Click(window.TableButton);
-            Click(window.TablePanel.CenterColumn);
+            Click(window.Get("TableButton"));
+            Click(window.Get("CenterColumn"));
             Eq(e.CurrentAlignment, ColumnAlignment.Center, "도구 모음에서 가운데 정렬");
             var centered = surface.GetTextBounds(e.Doc.Start(4), 1);
             Eq(centered.X > before.X + 20, true, "정렬된 화면 위치");
-            Click(surface, centered.Center);
+            Click(surface.Element!, centered.Center);
             Eq(e.Row, 4, "정렬 후 클릭 위치");
             var last = surface.GetTextBounds(e.Doc.Start(4) + 1, 1);
-            Click(surface, new Point(last.Right - 1, last.Center.Y));
+            Click(surface.Element!, new Point(last.Right - 1, last.Center.Y));
             Eq(e.Caret, e.Doc.Start(4) + 2, "가운데 정렬 후 글자 끝 클릭");
             e.AlignColumn(ColumnAlignment.Right);
             var aligned = surface.GetTextBounds(e.Doc.Start(4), 1);
-            Click(surface, new Point(aligned.Left + 1, aligned.Center.Y));
+            Click(surface.Element!, new Point(aligned.Left + 1, aligned.Center.Y));
             Eq(e.Caret, e.Doc.Start(4), "오른쪽 정렬 후 글자 시작 클릭");
             Eq(Math.Abs(surface.GetCaretRect().Left - aligned.Left) < 1, true, "정렬 후 캐럿 사각형");
             e.AlignColumn(ColumnAlignment.Center);
-            Click(window.TableButton);
-            Click(window.TablePanel.AddRight);
+            Click(window.Get("TableButton"));
+            Click(window.Get("AddRight"));
             Eq(TableRange.At(e.Doc, e.Row).Columns, 4, "오른쪽에 열 추가");
-            Click(window.TableButton);
-            Click(window.TablePanel.AddBelow);
+            Click(window.Get("TableButton"));
+            Click(window.Get("AddBelow"));
             Eq(TableRange.At(e.Doc, e.Row).Rows, 4, "아래에 행 추가");
-            window.KeyTextInput("아주 긴 문장을 여러 번 적어서 자동으로 줄을 바꿉니다.");
+            window.TextInput("아주 긴 문장을 여러 번 적어서 자동으로 줄을 바꿉니다.");
             int here = e.Row;
             double bottom = surface.GetCaretRect().Bottom;
             var other = surface.GetTextBounds(e.Doc.Start(here + 4));
@@ -290,15 +280,15 @@ static class Tables
             e.Move(e.Doc.Start(3));
             Pump();
             Eq(model.InTable && model.Quote && model.Bullet, true, "표·인용·목록 상태를 동시에 표시");
-            Eq(window.QuoteButton.IsEnabled, true, "표 전체에 인용 명령 사용 가능");
+            Eq(!window.Get("QuoteButton").IsDisabled, true, "표 전체에 인용 명령 사용 가능");
             var heading = surface.GetTextBounds(e.Doc.Start(3), 1);
             var data = surface.GetTextBounds(e.Doc.Start(5), 1);
             Eq(data.Top > heading.Top, true, "인용 안 표의 행 위치");
-            Click(surface, data.Center);
+            Click(surface.Element!, data.Center);
             Eq(e.Row, 5, "인용과 글머리 여백을 반영한 셀 클릭");
             Key(PhysicalKey.ArrowUp);
             Eq(e.Row, 3, "같은 열 머리글로 이동");
-            Key(PhysicalKey.Enter, RawInputModifiers.Control | RawInputModifiers.Shift);
+            Key(PhysicalKey.Enter, KeyModifiers.Control | KeyModifiers.Shift);
             Eq(Containers.Shape(e.Current), "Q/L/I", "셀을 벗어나도 바깥 항목 유지");
             e.Undo();
             Eq(Markdown.Write(e.Doc), Containers.Sample, "표 아래 문단 삽입 취소");
@@ -308,17 +298,17 @@ static class Tables
             e = model.Editor;
             var first = surface.GetTextBounds(0, 1);
             var final = surface.GetTextBounds(e.Doc.Text.Length - 1, 1);
-            var a = surface.TranslatePoint(new Point(first.Left + 1, first.Center.Y), window)!.Value;
-            var b = surface.TranslatePoint(new Point(final.Right - 1, final.Center.Y), window)!.Value;
+            var a = ToWindow(surface, new Point(first.Left + 1, first.Center.Y));
+            var b = ToWindow(surface, new Point(final.Right - 1, final.Center.Y));
             window.MouseMove(a);
-            window.MouseDown(a, MouseButton.Left);
-            window.MouseMove(b, RawInputModifiers.LeftMouseButton);
-            window.MouseUp(b, MouseButton.Left);
+            window.MouseDown(a);
+            window.MouseMove(b);
+            window.MouseUp(b);
             Pump();
             Eq(e.SelectedText, e.Doc.PlainText, "본문에서 표를 지나 뒷문단까지 드래그");
             var fragment = e.CopySelection();
             Eq(Markdown.Write(fragment), "앞\n\n" + Sample + "\n\n뒤", "표를 포함한 전체 복사");
-            window.KeyTextInput("교체");
+            window.TextInput("교체");
             Eq(e.Doc.Text, "교체", "표를 가로지르는 선택 입력");
             e.Undo();
             Eq(Markdown.Write(e.Doc), Markdown.Write(fragment), "선택 교체 실행 취소로 표 복원");
@@ -326,9 +316,9 @@ static class Tables
         finally
         {
             window.Close();
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
             lifetime.MainWindow!.Activate();
-            ((MainWindow)lifetime.MainWindow).Surface.Focus();
+            ((MainWindow)lifetime.MainWindow.Content!).Surface.Focus();
         }
     }
 }

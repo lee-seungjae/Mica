@@ -1,6 +1,12 @@
-using Avalonia;
+using AwAUI.Desktop;
+using AwAUI.Threading;
 
 namespace Mica;
+
+internal sealed class UiContext(IDispatcher dispatcher) : SynchronizationContext
+{
+    public override void Post(SendOrPostCallback d, object? state) => dispatcher.Post(() => d(state));
+}
 
 internal static class Program
 {
@@ -13,11 +19,17 @@ internal static class Program
             return;
         }
 
-        var builder = AppBuilder.Configure(() => new App { RecoveryFolder = RecoveryStore.UserFolder }).UsePlatformDetect();
-        if (args.Contains("--software"))
-            builder.With(new Win32PlatformOptions { RenderingMode = [Win32RenderingMode.Software] })
-                .With(new X11PlatformOptions { RenderingMode = [X11RenderingMode.Software] })
-                .With(new AvaloniaNativePlatformOptions { RenderingMode = [AvaloniaNativeRenderingMode.Software] });
-        builder.StartWithClassicDesktopLifetime(args);
+        var app = AwAppBuilder.Create();
+        if (args.Contains("--software")) app.UseSoftwareRenderer();
+        Environment.ExitCode = app.RunApplication(new MicaApplication(args.Contains("--trace-pointer")));
+    }
+
+    private sealed class MicaApplication(bool trace) : Application
+    {
+        public override void OnFrameworkInitializationCompleted()
+        {
+            var window = new MainWindow(RemoteImageSource.ForUser(), RecoveryStore.UserFolder, trace);
+            ((DesktopApplicationLifetime)Lifetime!).MainWindow = window.Window;
+        }
     }
 }

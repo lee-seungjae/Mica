@@ -1,0 +1,172 @@
+namespace Mica;
+
+internal sealed partial class MainWindow : WindowView
+{
+    internal MainWindowViewModel Model { get; }
+    internal EditorSurface Surface { get; }
+    private bool discard;
+    private string? panel;
+    private readonly PointerTrace? tracePointer;
+    private readonly CancellationTokenSource lifetime = new();
+
+    internal MainWindow() : this(RemoteImageSource.ForUser()) { }
+
+    internal MainWindow(RemoteImageSource remote, string? recoveryFolder = null, bool trace = false)
+        : base("Mica", 1040, 820, 560, 380, main: true)
+    {
+        if (trace) tracePointer = new(Window);
+        Model = new MainWindowViewModel(new DocumentDialogs(this), uri => Host.Platform.Launcher?.LaunchUriAsync(uri) ?? Task.FromResult(false), remote, recoveryFolder);
+        Surface = new(Model);
+        Model.PropertyChanged += (_, _) => Refresh();
+        Model.Search.PropertyChanged += (_, _) => Refresh();
+        Model.BeforeCommand += Surface.PrepareCommand;
+        Model.EditorChanged += Surface.OnEditorChanged;
+        Model.RemoteImagesChanged += Surface.ResetRemoteImages;
+        Model.LinkRequested += ShowLinkEditor;
+        Model.EditorChanged += () => { if (panel == "Link") Dismiss(); };
+        Surface.DiagramRequested += ShowDiagram;
+        Model.ImageRequested += () => Model.EditImage(image =>
+            Dialog<DocumentImage?>(new ImageDialog(image, Model.ImageDirectory, Model.Dialogs, Model.RemoteImages)));
+        Model.Search.FocusEditor += Surface.Focus;
+        Model.Search.ResultsChanged += Refresh;
+        Surface.ScrollChanged += Refresh;
+        Window.Activated += _ => Model.CheckDisk();
+        Window.Deactivated += _ =>
+        {
+            if (panel != null) Dismiss();
+            Surface.CancelPointer();
+            cancelled = true;
+            toolDown = false;
+        };
+        Window.ClosingRequested += e =>
+        {
+            if (discard || !Model.Dirty && !Model.Busy) return;
+            e.Cancel = true;
+            if (Model.Busy) return;
+            Model.RequestClose(() =>
+            {
+                discard = true;
+                Host.Dispatcher!.Post(() => Window.Close());
+            });
+        };
+    }
+
+    protected override void Opened()
+    {
+        Model.Clipboard = Host.Root.Input.Clipboard;
+        Model.ClipboardOwner = Window.TryGetPlatformHandle()?.Handle ?? 0;
+        Host.Root.LayoutCompleted += _ =>
+        {
+            Surface.OnLayout();
+            var find = Find("FindBar");
+            Surface.UpdateSearch(find == null ? 0 : find.GetBoundingClientRect().Height + 9);
+        };
+        Surface.OnLayout();
+        Surface.Focus();
+        Model.OfferRecovery(items => Dialog<RecoveryItem?>(new RecoveryDialog(items)));
+        if (tracePointer != null) _ = tracePointer.Run(lifetime.Token);
+    }
+
+    protected override void Closed()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+        Model.EditorChanged -= Surface.OnEditorChanged;
+        Model.RemoteImagesChanged -= Surface.ResetRemoteImages;
+        Surface.ReleaseResources();
+        Model.Dispose();
+    }
+
+    private async Task<T> Dialog<T>(WindowView view)
+    {
+        var result = await view.Window.ShowDialogAsync<T>(Window);
+        Surface.Focus();
+        return result!;
+    }
+
+    internal Task<bool> ConfirmDiscard() => Dialog<bool>(new DiscardDialog());
+
+    private void ShowDiagram() => Model.EditDiagram(async source =>
+    {
+        var dialog = new DiagramDialog(Surface.DiagramRenderer, source, Surface.DarkDiagrams);
+        var edited = await Dialog<string?>(dialog);
+        if (edited != null) Surface.SetDiagramTheme(dialog.IsDark);
+        return edited;
+    });
+
+    protected override Node Build()
+    {
+        var body = new Div { Id = "Body", Class = "grow", Style = "position:relative;", Children = { Surface.View() } };
+        if (Surface.ScrollMaximum > 0) body.Children.Add(ScrollBar());
+        if (Model.Search.IsOpen) body.Children.Add(SearchBar());
+        var root = new Div
+        {
+            Class = "root", OnKeyDownCapture = Shortcut,
+            OnPointerMove = Observe,
+            OnPointerDown = e =>
+            {
+                Observe(e);
+                if (panel != null && Find(panel)?.IsInclusiveAncestorOf(e.Target!) != true) Dismiss();
+            },
+            OnPointerUp = _ => toolDown = false,
+            Children = { Header(), Toolbar() }
+        };
+        if (Model.HasFileWarning) root.Children.Add(FileWarning());
+        body.Key = "body";
+        root.Children.Add(body);
+        root.Children.Add(Footer());
+        if (panel != null) root.Children.Add(Panel());
+        return root;
+    }
+
+    private void Observe(PointerEvent e) => tracePointer?.Count(e.Target == Surface.Element);
+
+    private void Shortcut(KeyEvent e)
+    {
+        if (Model.Busy || Composing || Model.Editor.Composition != null) return;
+        if (toolDown && e.PhysicalKey == PhysicalKey.Escape)
+        {
+            cancelled = true;
+            toolDown = false;
+            Handled(e);
+        }
+        else if (panel != null) PanelKey(e);
+        else SearchKey(e);
+    }
+
+    private (float Y, float Offset)? drag;
+    private Node ScrollBar()
+    {
+        float view = Surface.Bounds.Height, max = Surface.ScrollMaximum;
+        float height = Math.Max(24, view * view / (view + max));
+        float range = Math.Max(1, view - height);
+        float top = range * Surface.ScrollOffset / max;
+        var thumb = new Div
+        {
+            Id = "Thumb", Class = "thumb", AriaLabel = "문서 스크롤",
+            Style = FormattableString.Invariant($"top:{top}px;height:{height}px;"),
+            OnPointerDown = e =>
+            {
+                drag = (e.Position.Y, Surface.ScrollOffset);
+                e.CurrentTarget!.SetPointerCapture(e.PointerId);
+                Handled(e);
+            },
+            OnPointerMove = e =>
+            {
+                if (drag is { } from) Surface.ScrollOffset = from.Offset + (e.Position.Y - from.Y) * max / range;
+            },
+            OnPointerUp = e => { drag = null; e.CurrentTarget!.ReleasePointerCapture(e.PointerId); },
+            OnPointerCancel = _ => drag = null
+        };
+        return new Div
+        {
+            Id = "DocumentScroll", Class = "track", Key = "scroll", Children = { thumb },
+            OnPointerDown = e =>
+            {
+                Surface.ScrollOffset += e.Position.Y < Surface.Bounds.Top + top ? -view : view;
+                e.PreventDefault();
+            },
+            OnWheel = e => { Surface.ScrollOffset += e.DeltaY; e.PreventDefault(); }
+        };
+    }
+}

@@ -4,7 +4,7 @@ Mica는 마크다운을 몰라도 쓸 수 있는 데스크톱 워드프로세서
 
 [여섯 가지 제품 원칙](docs/product-pillars.md) · [편집기 아키텍처](docs/architecture.md) · [컨테이너 경로와 시작 경계](docs/container-paths.md) · [Mermaid 다이어그램](docs/mermaid.md) · [GitHub에서 개행과 빈 줄 비교하기](docs/github-line-breaks.md) · [TODO](TODO.md)
 
-현재 버전은 Avalonia 12.2.2로 만든 시제품입니다. 첫 화면의 여행 기록은 편집 가능한 예제입니다. 새 글은 오른쪽 위의 + 버튼이나 Ctrl+N으로 시작합니다.
+현재 버전은 AwAUI 0.3.23로 만든 시제품입니다. 첫 화면의 여행 기록은 편집 가능한 예제입니다. 새 글은 오른쪽 위의 + 버튼이나 Ctrl+N으로 시작합니다.
 
 ## 실행
 
@@ -15,11 +15,11 @@ dotnet run --project Desktop
 dotnet run --project Tests -- preview.png
 ```
 
-두 번째 명령은 문서 모델을 검사하고 Avalonia 헤드리스 창에서 편집 동작과 한글 조합 이벤트 순서를 검증합니다. 이미지 경로 인자를 생략하면 검증만 수행합니다.
+두 번째 명령은 문서 모델을 검사하고 `AwAUI.Headless`의 소프트웨어 렌더러로 실제 창과 편집 화면을 구성해 편집 동작과 한글 조합 이벤트 순서를 검증합니다. 이미지 경로 인자를 생략하면 검증만 수행합니다.
 
 문서 모델만 검사하려면 `dotnet run --project Tests -- --model-only`를 사용합니다. 무작위 문서의 저장·재열기는 `dotnet run --project Tests -- --roundtrip 1 10000`으로 검사합니다. 중첩 인용·목록·표의 시작 경계까지 검사하려면 `dotnet run --project Tests -- --roundtrip --containers 1 10000`을 실행합니다. 마지막 두 숫자는 첫 시드와 문서 수입니다.
 
-마우스 입력이 간헐적으로 멈출 때는 `dotnet run --project Desktop -- --trace-pointer`로 실행합니다. 창 제목에 UI 타이머와 마우스 이벤트 누적 횟수가 표시됩니다. Windows에서는 창 테두리와 내부에 도착한 메시지, Avalonia와 편집기에 전달된 이벤트를 구분합니다. 좌표나 문서 내용은 기록하지 않습니다.
+마우스 입력이 간헐적으로 멈출 때는 `dotnet run --project Desktop -- --trace-pointer`로 실행합니다. 창 제목에 UI 타이머와 마우스 이벤트 누적 횟수가 표시됩니다. Windows에서는 창 테두리와 내부에 도착한 메시지, AwAUI와 편집기에 전달된 이벤트를 구분합니다. 좌표나 문서 내용은 기록하지 않습니다.
 
 ## 입력과 편집
 
@@ -228,8 +228,8 @@ flowchart TD
 ## 문서 및 파일
 
 - `Core`에서 각 블록은 보이는 텍스트, 서식, 원문과 줄 끝 문자를 보관합니다. 선택 영역과 IME 위치는 화면의 텍스트에 대한 UTF-16 오프셋입니다. 단축키와 마크다운 변환은 이 모델을 사용합니다.
-- [메인 창](Desktop/MainWindow.axaml)의 파일 버튼과 도구 모음, 문단 메뉴, 스크롤바, 상태 표시줄 및 [저장 확인 창](Desktop/DiscardDialog.axaml)은 AXAML과 Avalonia 표준 컨트롤로 구성합니다.
-- 본문만 [EditorSurface](Desktop/EditorSurface.cs)가 직접 그립니다. 클릭과 드래그, 캐럿, 한글 조합 위치에는 본문을 그릴 때 계산한 `TextLayout`을 사용합니다.
+- [메인 창](Desktop/MainWindow.cs)과 [도구 모음](Desktop/Toolbar.cs), [저장 확인 창](Desktop/FileDialogs.cs)은 AwAUI 컴포넌트로 구성합니다. [헤드리스 검사](Tests/Headless.cs)에서도 같은 컴포넌트를 사용합니다.
+- 본문은 [EditorSurface](Desktop/EditorSurface.cs)가 직접 그립니다. 클릭과 드래그, 캐럿, 한글 조합 위치에는 본문을 그릴 때 계산한 `AwAUI.Text.TextLayout`을 사용합니다. SkiaSharp와 Svg.Skia는 이미지 디코딩과 SVG 처리에 사용합니다.
 - UTF-8 파일을 읽고 씁니다. 수정하지 않은 줄은 공백, 구분 기호, 줄바꿈을 유지합니다. UTF-8 BOM이 있으면 보존합니다. 수정한 줄은 내용을 다시 마크다운으로 만듭니다. 여러 줄의 코드 블록은 하나의 단위입니다.
 - 일반 문단에서 단순 개행은 같은 문단으로 이어 읽고 연속된 빈 줄은 한 번의 문단 구분으로 표시합니다. 원래 파일의 빈 줄 수는 보존합니다.
 - 서식 경계에서 공백에 적용한 굵게와 기울임은 저장할 때 생략할 수 있습니다. 공백에 걸친 취소선, 인라인 코드와 링크 범위는 유지합니다. 마크다운 기호가 그대로 보일 수 있는 구간에는 `<strong>`, `<em>`, `<del>`을 사용합니다.
@@ -250,4 +250,4 @@ flowchart TD
 
 경로를 제공하지 않는 저장소는 공급자의 스트림으로 저장하므로 파일 교체와 외부 변경 감지를 지원하지 않습니다.
 
-Avalonia 12.2.2의 [MIT 라이선스](Avalonia-LICENSE.txt)를 참고하세요.
+AwAUI 0.3.23의 [MIT 라이선스](AwAUI-LICENSE.txt)를 참고하세요.

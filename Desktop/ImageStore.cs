@@ -1,7 +1,5 @@
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform.Storage;
 using SkiaSharp;
 
 namespace Mica;
@@ -78,8 +76,11 @@ internal static class ImageStore
     internal static Bitmap Decode(byte[] bytes)
     {
         Validate(bytes);
-        using var stream = new MemoryStream(bytes, false);
-        return new Bitmap(stream);
+        using var codec = SKCodec.Create(new MemoryStream(bytes, false));
+        int width = codec.Info.Width, height = codec.Info.Height;
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        using var pixels = SKBitmap.Decode(codec, info) ?? throw new InvalidDataException("이미지 디코딩 실패");
+        return Bitmap.FromRgbaUnpremultiplied(pixels.GetPixelSpan(), new(width, height), PixelFormat.Rgba8888);
     }
 
     private static DocumentImage Pending(string name, byte[] bytes) =>
@@ -88,7 +89,7 @@ internal static class ImageStore
             Data = ImmutableCollectionsMarshal.AsImmutableArray(bytes)
         };
 
-    internal static async Task<DocumentImage> Import(IStorageFile file)
+    internal static async Task<DocumentImage> Import(StorageFile file)
     {
         if (!Supported(file.Name)) throw new InvalidDataException("지원하지 않는 이미지 형식입니다.");
         await using var input = await file.OpenReadAsync();
@@ -99,11 +100,10 @@ internal static class ImageStore
 
     internal static DocumentImage Screenshot(Bitmap bitmap)
     {
-        CheckSize(bitmap.PixelSize.Width, bitmap.PixelSize.Height);
-        using var stream = new MemoryStream();
-        bitmap.Save(stream, PngBitmapEncoderOptions.Default);
-        if (stream.Length > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
-        return Pending($"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png", stream.ToArray()) with { Alt = "스크린샷" };
+        CheckSize(bitmap.Width, bitmap.Height);
+        var png = AwAUI.Imaging.PngCodec.Encode(bitmap);
+        if (png.Length > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
+        return Pending($"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png", png) with { Alt = "스크린샷" };
     }
 
     internal static async Task<Bitmap> Load(DocumentImage image, string? directory, CancellationToken token = default,

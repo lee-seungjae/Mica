@@ -1,7 +1,3 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Headless;
-using Avalonia.Input;
 using Mica;
 using static Checks;
 
@@ -52,54 +48,54 @@ static class WordEditing
     }
 
     public static void Window(MainWindow window, Action<string> open,
-        Action<PhysicalKey, RawInputModifiers> key, RawInputModifiers ctrl)
+        Action<PhysicalKey, KeyModifiers> key, KeyModifiers ctrl)
     {
         var surface = window.Surface;
         open("하나  **두**번째 셋");
         var editor = surface.Editor;
         key(PhysicalKey.ArrowRight, ctrl);
         Eq(editor.Caret, 4, "Ctrl+오른쪽은 다음 단어 시작으로 이동");
-        key(PhysicalKey.ArrowRight, ctrl | RawInputModifiers.Shift);
+        key(PhysicalKey.ArrowRight, ctrl | KeyModifiers.Shift);
         Eq(editor.SelectedText, "두번째 ", "Ctrl+Shift 선택은 서식 경계를 넘어 뒤 공백까지 포함");
-        key(PhysicalKey.ArrowLeft, ctrl | RawInputModifiers.Shift);
+        key(PhysicalKey.ArrowLeft, ctrl | KeyModifiers.Shift);
         Eq((editor.Anchor, editor.Caret), (4, 4), "반대 방향으로 선택 축소");
-        key(PhysicalKey.ArrowLeft, ctrl | RawInputModifiers.Shift);
+        key(PhysicalKey.ArrowLeft, ctrl | KeyModifiers.Shift);
         Eq((editor.Anchor, editor.Caret), (4, 0), "반대 방향으로 선택 확장");
         key(PhysicalKey.Delete, ctrl);
         Eq(Markdown.Write(editor.Doc), "**두**번째 셋", "선택 범위 우선 삭제");
-        key(PhysicalKey.Z, ctrl);
+        key(PhysicalKey.KeyZ, ctrl);
         Eq(editor.SelectedText, "하나  ", "삭제 취소 후 선택 복원");
         editor.Move(4);
         key(PhysicalKey.Delete, ctrl);
         Eq(editor.Doc.Text, "하나  셋", "Ctrl+Delete");
-        key(PhysicalKey.Z, ctrl);
+        key(PhysicalKey.KeyZ, ctrl);
         key(PhysicalKey.Backspace, ctrl);
         Eq(Markdown.Write(editor.Doc), "**두**번째 셋", "Ctrl+Backspace");
-        key(PhysicalKey.Z, ctrl);
+        key(PhysicalKey.KeyZ, ctrl);
         key(PhysicalKey.ArrowLeft, ctrl);
         Eq(editor.Caret, 0, "Ctrl+왼쪽은 앞 공백과 이전 단어를 건너뜀");
 
         Point At(int position, double fraction = 0.4)
         {
             var box = surface.GetTextBounds(position, 1);
-            return surface.TranslatePoint(new Point(box.X + box.Width * fraction, box.Center.Y), window)!.Value;
+            return ToWindow(surface, new Point(box.X + box.Width * (float)fraction, box.Center.Y));
         }
         void Click(Point point)
         {
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
+            window.MouseDown(point);
+            window.MouseUp(point);
         }
 
         var lastLetter = At(6, 0.9);
         Click(lastLetter);
-        window.MouseDown(lastLetter, MouseButton.Left);
+        window.MouseDown(lastLetter);
         Eq(editor.SelectedText, "두번째", "마지막 글자 오른쪽을 더블클릭해도 단어 선택");
         window.MouseMove(At(8));
         Eq(editor.SelectedText, "두번째 셋", "더블클릭 후 오른쪽으로 단어 선택");
         window.MouseMove(At(1));
         Eq(editor.SelectedText, "하나  두번째", "반대편으로 드래그해도 처음 단어 포함");
         window.MouseMove(At(4));
-        window.MouseUp(At(4), MouseButton.Left);
+        window.MouseUp(At(4));
         Eq(editor.SelectedText, "두번째", "출발 단어로 돌아오면 원래 범위 복원");
 
         string longLine = new string('가', 100) + " 문단 끝";
@@ -110,15 +106,15 @@ static class WordEditing
         Eq(wrapped.Y > At(start).Y, true, "문단이 실제로 두 줄 이상으로 배치됨");
         Click(wrapped);
         Click(wrapped);
-        window.MouseDown(wrapped, MouseButton.Left);
+        window.MouseDown(wrapped);
         Eq(editor.SelectedText, longLine + "\n다음 줄", "트리플클릭은 자동 줄바꿈과 강제 줄바꿈을 포함한 문단 전체 선택");
         window.MouseMove(At(editor.Doc.Start(2)));
         Eq(editor.SelectedText, longLine + "\n다음 줄\n목록 항목", "트리플클릭 드래그로 다음 항목 전체 선택");
         window.MouseMove(wrapped);
-        window.MouseUp(wrapped, MouseButton.Left);
-        window.KeyTextInput("교체");
+        window.MouseUp(wrapped);
+        window.TextInput("교체");
         Eq(editor.Doc.Text, "앞\n교체\n목록 항목\n끝", "선택 교체 후 앞뒤 문단 분리 유지");
-        key(PhysicalKey.Z, ctrl);
+        key(PhysicalKey.KeyZ, ctrl);
         var item = At(editor.Doc.Start(2));
         Click(item);
         Click(item);

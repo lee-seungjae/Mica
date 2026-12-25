@@ -1,86 +1,81 @@
-using Avalonia;
-using Avalonia.Input.TextInput;
-using Avalonia.Threading;
-
 namespace Mica;
 
-internal sealed class ImeClient(EditorSurface surface) : TextInputMethodClient
+// 조합 중인 문자열과 선택 범위 모두 화면에 표시된 UTF-16 위치를 기준으로 한다.
+internal sealed class ImeClient(EditorSurface surface) : ITextInputClient
 {
     private Editor Model => surface.Editor;
-    private int generation;
-    private (string Text, int Anchor, int Caret) lastInput = ("", 0, 0);
-    public bool ExpectingSelectionDelete { get; private set; }
-    public override Visual TextViewVisual => surface;
-    public override Rect CursorRectangle => surface.GetCaretRect();
-    public override bool SupportsPreedit => true;
-    public override bool SupportsSurroundingText => true;
-    public override string SurroundingText => Model.CommittedInput.Text;
-    public override TextSelection Selection
+    private bool Blocked => surface.Model.Busy || surface.Resizing;
+    public Rect GetCaretRect() => surface.GetCaretRect().Offset(surface.Bounds.X, surface.Bounds.Y);
+    public Rect GetTextBounds(TextInputRange range)
     {
-        get
-        {
-            var (_, anchor, caret) = Model.CommittedInput;
-            return new TextSelection(anchor, caret);
-        }
+        range = range.Clamp(Length);
+        if (range.IsEmpty && range.Start == Model.Caret) return GetCaretRect();
+        return surface.GetTextBounds(range.Start, range.Length).Offset(surface.Bounds.X, surface.Bounds.Y);
+    }
+
+    public TextInputOptions Options => new(TextInputContentType.Text, multiline: true, autoCorrect: false);
+    public int Length => Model.Doc.Text.Length;
+    public TextInputRange? Composition => Model.Composition is { } c ? new(c.Start, c.End) : null;
+    public TextInputRange Selection
+    {
+        get => new(Model.Anchor, Model.Caret);
         set
         {
-            if (Model.Composition != null || value == Selection) return;
+            var range = value.Clamp(Length);
+            if (Blocked || range == Selection) return;
+            if (Composition is { } c && (range.Start < c.Start || range.End > c.End)) Finish();
             surface.ResetNavigation();
-            Model.Select(value.Start, value.End);
+            Model.Select(range.Start, range.End);
         }
     }
 
-    public override void SetPreeditText(string? text) => SetPreeditText(text, null);
-
-    public override void SetPreeditText(string? text, int? cursorPos)
+    public string GetText(TextInputRange range)
     {
-        var current = ++generation;
-        ExpectingSelectionDelete = false;
-        if (string.IsNullOrEmpty(text))
+        range = range.Clamp(Length);
+        return Model.Doc.Text[range.Start..range.End];
+    }
+
+    public void SetComposition(string text, TextInputRange selection)
+    {
+        if (Blocked) return;
+        if (text.Length == 0)
         {
             Model.CancelComposition();
-
-            // Avalonia 12.2.2의 Win32 구현은 조합 시작 시 Delete를 보내기 직전에,
-            // 확정 시 TextInput을 보내기 직전에 SetPreeditText(null)을 동기 호출한다.
-            // 이후의 일반 키 입력과 섞이지 않도록 현재 메시지를 처리하는 동안만 이 상태를 유지한다.
-            if (text == "")
-                Model.EndImeReplacement(); // Win32에서 빈 문자열은 명시적인 조합 취소를 뜻한다.
-            else
-            {
-                ExpectingSelectionDelete = Model.HasSelection;
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (current != generation) return;
-                    if (!ExpectingSelectionDelete) Model.EndImeReplacement();
-                    ExpectingSelectionDelete = false;
-                }, DispatcherPriority.Send);
-            }
+            Model.EndImeReplacement();
+            return;
         }
-        else
-        {
-            int cursor = cursorPos ?? text.Length;
-            Model.Compose(text, cursor, cursor);
-        }
+        Model.Compose(text, selection.Start, selection.End);
     }
 
-    public void Finish()
+    public void Commit(string text)
     {
-        generation++;
-        ExpectingSelectionDelete = false;
+        if (Blocked) return;
+        if (text.Length == 0) SetComposition("", default);
+        else Model.Insert(text);
+    }
+
+    public void ReplaceRange(TextInputRange range, string text)
+    {
+        if (Blocked) return;
+        Finish();
+        range = range.Clamp(Length);
+        if (text.Length == 0 && Model.HasSelection && range == Selection)
+        {
+            Model.BeginImeReplacement();
+            return;
+        }
+        Model.Select(range.Start, range.End);
+        Model.Insert(text, shortcuts: false);
+    }
+
+    internal void Finish()
+    {
         if (Model.Composition != null)
         {
+            // 플랫폼의 조합 종료 콜백이 재진입하더라도 같은 문자를 두 번 확정하지 않는다.
             Model.FinishComposition();
-            RequestReset();
+            surface.Element?.ResetTextInputComposition();
         }
         Model.EndImeReplacement();
-    }
-
-    public void Notify()
-    {
-        var previous = lastInput;
-        lastInput = Model.CommittedInput;
-        if (previous.Text != lastInput.Text) RaiseSurroundingTextChanged();
-        if (previous.Anchor != lastInput.Anchor || previous.Caret != lastInput.Caret) RaiseSelectionChanged();
-        RaiseCursorRectangleChanged();
     }
 }

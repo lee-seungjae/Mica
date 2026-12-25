@@ -1,60 +1,78 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Input.TextInput;
-using Avalonia.Media;
-using Avalonia.Platform.Storage;
-
 namespace Mica;
 
-public sealed partial class EditorSurface : Control
+public sealed partial class EditorSurface
 {
-    internal MainWindowViewModel Model => (MainWindowViewModel)DataContext!;
+    internal MainWindowViewModel Model { get; }
     public Editor Editor => Model.Editor;
     public int Length => Editor.Doc.Text.Length;
     private readonly ImeClient ime;
-    private readonly Cursor textCursor = new(StandardCursorType.Ibeam);
-    private readonly Cursor handCursor = new(StandardCursorType.Hand);
+    private const string textCursor = "text", handCursor = "pointer";
     private bool dragging;
     private (int Start, int End)? dragOrigin;
     private bool dragByParagraph;
     private (int Index, int Level)? pressedTask;
     private string? pressedLink;
     private string? hoveredLink;
-    private IPointer? pressedPointer;
+    private long? pressedPointer;
     private Editor? displayedEditor;
 
-    public EditorSurface()
+    private readonly Ref<Element> target = new();
+    internal DrawingSurfaceElement? Element => target.Current as DrawingSurfaceElement;
+    internal Rect Bounds => Element?.GetBoundingClientRect() ?? default;
+    internal bool IsFocused => Element?.IsFocused == true;
+    internal void Focus() => Element?.Focus();
+    private string cursor = textCursor;
+    internal string Cursor
     {
-        Focusable = true;
-        ClipToBounds = true;
-        DragDrop.SetAllowDrop(this, true);
-        DragDrop.AddDragOverHandler(this, DragImages);
-        DragDrop.AddDropHandler(this, DropImages);
-        TextInputOptions.SetMultiline(this, true);
-        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
-        ime = new ImeClient(this);
-        TextInputMethodClientRequested += (_, e) => e.Client = ime;
-        PointerCaptureLost += (_, e) =>
+        get => cursor;
+        private set
         {
-            if (pressedPointer == e.Pointer) CancelPointer();
-        };
-        PointerExited += (_, _) => ShowLinkHint(null);
-        GotFocus += (_, _) => InvalidateVisual();
-        LostFocus += (_, _) =>
+            if (cursor == value) return;
+            cursor = value;
+            Element?.SetStyleOverride("cursor", value);
+        }
+    }
+    private void InvalidateVisual() => Element?.InvalidatePaint();
+    private Point Local(Point window) => window - Bounds.TopLeft;
+    internal event Action? ScrollChanged;
+
+    internal EditorSurface(MainWindowViewModel model)
+    {
+        Model = model;
+        ime = new(this);
+    }
+
+    internal DrawingSurface View() => new(Render)
+    {
+        Ref = target, Id = "Editor", TabIndex = 0, AriaLabel = "문서 편집",
+        Style = "display:block;width:100%;height:100%;cursor:text;",
+        ClipToBounds = true, TextInputClient = ime,
+        OnPointerDown = OnPointerPressed, OnPointerUp = OnPointerReleased, OnPointerMove = OnPointerMoved,
+        OnPointerCancel = _ => CancelPointer(), OnPointerLeave = _ => ShowLinkHint(null),
+        OnKeyDown = OnKeyDown, OnDragOver = DragImages, OnDrop = DropImages,
+        OnFocus = _ => InvalidateVisual(),
+        OnBlur = _ =>
         {
             CancelPointer();
             ime.Finish();
             Editor.EndTyping();
             InvalidateVisual();
-        };
-        SizeChanged += (_, _) =>
+        },
+        OnWheel = e =>
         {
-            if (resize != null) CancelPointer();
-            arranged = null;
-            upstream = false;
-            Refresh(follow: false);
-        };
+            EnsureRows();
+            ScrollOffset += e.DeltaY;
+            e.PreventDefault();
+        }
+    };
+
+    internal void OnLayout()
+    {
+        if (Element == null || Bounds.Size == arrangedSize) return;
+        if (resize != null) CancelPointer();
+        arranged = null;
+        ResetNavigation();
+        Refresh(follow: false);
     }
 
     internal void ReleaseResources()
@@ -64,9 +82,6 @@ public sealed partial class EditorSurface : Control
         ReleaseImages();
         DiagramRenderer.Dispose();
         ClearLayoutCache();
-        textCursor.Dispose();
-        handCursor.Dispose();
-        resizeCursor.Dispose();
     }
 
     internal void PrepareCommand()
@@ -89,6 +104,7 @@ public sealed partial class EditorSurface : Control
         if (!ReferenceEquals(arranged, Editor.Doc)) ShowLinkHint(null);
         if (!ReferenceEquals(displayedEditor, Editor))
         {
+            clickCount = 0;
             ClearLayoutCache();
             ReleaseImages();
             scroll = 0;
@@ -101,7 +117,7 @@ public sealed partial class EditorSurface : Control
         Refresh();
     }
 
-    internal void UpdateSearch(double inset)
+    internal void UpdateSearch(float inset)
     {
         if (searchInset != inset)
         {
@@ -109,36 +125,17 @@ public sealed partial class EditorSurface : Control
             arranged = null;
             Refresh();
         }
-        else InvalidateVisual();
     }
 
     private void Refresh(bool follow = true)
     {
         displayedEditor = Editor;
         reveal |= follow;
-        // 입력 처리나 레이아웃 계산 중에 스크롤 범위를 갱신한다.
-        // Render에서 바인딩된 ScrollBar를 갱신하면 Avalonia가 화면을 그리는 도중에 시각적 트리가 바뀐다.
+        if (Element == null) return;
         EnsureRows();
-        SetAndRaise(ScrollMaximumProperty, ref publishedMaximum, maxScroll);
-        SetAndRaise(ScrollOffsetProperty, ref publishedOffset, scroll);
+        ScrollChanged?.Invoke();
         InvalidateVisual();
-        ime.Notify();
-    }
-
-    protected override void OnTextInput(TextInputEventArgs e)
-    {
-        if (resize != null) { e.Handled = true; return; }
-        if (Model.Busy || e.Text is not { Length: > 0 } text) return;
-        Editor.Insert(text);
-        e.Handled = true;
-    }
-
-    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-    {
-        EnsureRows();
-        // Avalonia에서는 위로 스크롤할 때 양수가 들어온다. 트랙패드는 소수 단위로도 입력된다.
-        ScrollOffset -= e.Delta.Y * 48;
-        e.Handled = true;
+        Element.NotifyTextInputStateChanged();
     }
 
     private (int Index, int Level)? TaskAt(Point point)
@@ -194,78 +191,97 @@ public sealed partial class EditorSurface : Control
         dragging = false;
         dragOrigin = null;
         EndResize(false);
-        if (pointer?.Captured == this) pointer.Capture(null);
+        if (pointer is long id && Element?.HasPointerCapture(id) == true) Element.ReleasePointerCapture(id);
     }
 
-    private IStorageFile[] DroppedFiles(DragEventArgs e) => Model.Busy ? [] :
-        e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().Where(file => ImageStore.Supported(file.Name)).ToArray() ?? [];
+    private StorageFile[] DroppedFiles(DragEvent e) => Model.Busy ? [] :
+        e.Data.Files?.Where(file => ImageStore.Supported(file.Name)).ToArray() ?? [];
 
-    private void DragImages(object? sender, DragEventArgs e)
+    private void DragImages(DragEvent e)
     {
-        e.DragEffects = DroppedFiles(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
+        if (DroppedFiles(e).Length == 0) return;
+        e.Effect = DragDropEffects.Copy;
+        e.PreventDefault();
     }
 
-    private void DropImages(object? sender, DragEventArgs e)
+    private void DropImages(DragEvent e)
     {
         var files = DroppedFiles(e);
-        e.DragEffects = files.Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
+        DragImages(e);
         if (files.Length == 0) return;
         Focus();
         ime.Finish();
-        Model.DropImages(files, Hit(e.GetPosition(this), out _));
+        Model.DropImages(files, Hit(Local(e.Position), out _));
     }
 
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    private TimeSpan lastDown;
+    private Point lastPoint;
+    private int clickCount;
+
+    // AwAUI는 버튼을 놓을 때 ClickCount를 계산한다. 단어·문단 드래그에는 누르는 시점의 횟수가 필요하다.
+    private void CountPress(PointerEvent e)
     {
-        if (Model.Busy || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        var settings = Element!.Root!.Host!.PlatformSettings;
+        var distance = settings?.DoubleClickDistance ?? 4;
+        var delta = e.Timestamp - lastDown;
+        bool repeat = lastDown != default && delta >= TimeSpan.Zero &&
+            delta <= (settings?.DoubleClickTime ?? TimeSpan.FromMilliseconds(500)) &&
+            Math.Abs(e.Position.X - lastPoint.X) <= distance && Math.Abs(e.Position.Y - lastPoint.Y) <= distance;
+        clickCount = repeat ? Math.Min(3, clickCount + 1) : 1;
+        lastPoint = e.Position;
+        lastDown = e.Timestamp;
+    }
+
+    private void OnPointerPressed(PointerEvent e)
+    {
+        if (Model.Busy || e.Button != PointerButtons.Left) return;
         if (pressedPointer != null) CancelPointer();
+        CountPress(e);
         Focus();
         ime.Finish();
         preferredX = null;
-        var point = e.GetPosition(this);
-        if (e.KeyModifiers == KeyModifiers.None && BeginResize(point))
+        var point = Local(e.Position);
+        if (e.Modifiers == KeyModifiers.None && BeginResize(point))
         {
-            pressedPointer = e.Pointer;
-            e.Pointer.Capture(this);
-            e.Handled = true;
+            pressedPointer = e.PointerId;
+            Element!.SetPointerCapture(e.PointerId);
+            e.PreventDefault();
             return;
         }
         if (FigureAt(point) is int index)
         {
             var row = rows[index];
-            Editor.Select(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Editor.Anchor : row.Start, row.Start + row.Block.Length);
-            e.Handled = true;
-            if (e.ClickCount == 2) DiagramRequested?.Invoke();
+            Editor.Select(e.Modifiers.HasFlag(KeyModifiers.Shift) ? Editor.Anchor : row.Start, row.Start + row.Block.Length);
+            e.PreventDefault();
+            if (clickCount == 2) DiagramRequested?.Invoke();
             return;
         }
-        pressedPointer = e.Pointer;
+        pressedPointer = e.PointerId;
         pressedTask = TaskAt(point);
-        pressedLink = CommandModifier(e.KeyModifiers) ? LinkAt(point) : null;
+        pressedLink = CommandModifier(e.Modifiers) ? LinkAt(point) : null;
         if (pressedTask == null && pressedLink == null)
         {
             dragging = true;
-            if (e.ClickCount < 3 && ImageAt(point) is int at)
+            if (clickCount < 3 && ImageAt(point) is int at)
             {
                 upstream = false;
-                bool extend = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+                bool extend = e.Modifiers.HasFlag(KeyModifiers.Shift);
                 int anchor = extend ? Editor.Anchor : at;
                 Editor.Select(anchor, anchor > at ? at : at + 1);
-                if (e.ClickCount == 2 && !extend)
+                if (clickCount == 2 && !extend)
                 {
                     CancelPointer();
-                    e.Handled = true;
+                    e.PreventDefault();
                     Model.ImageCommand();
                     return;
                 }
                 if (!extend) dragOrigin = (at, at + 1);
                 dragByParagraph = false;
             }
-            else if (e.ClickCount >= 2)
+            else if (clickCount >= 2)
             {
                 upstream = false;
-                dragByParagraph = e.ClickCount >= 3;
+                dragByParagraph = clickCount >= 3;
                 var range = HitRange(point, dragByParagraph);
                 dragOrigin = range;
                 Editor.Select(range.Start, range.End);
@@ -273,23 +289,23 @@ public sealed partial class EditorSurface : Control
             else
             {
                 int pos = Hit(point, out bool trailing);
-                MoveVisualCaret(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift), trailing);
+                MoveVisualCaret(pos, e.Modifiers.HasFlag(KeyModifiers.Shift), trailing);
             }
         }
-        e.Pointer.Capture(this);
-        e.Handled = true;
+        Element!.SetPointerCapture(e.PointerId);
+        e.PreventDefault();
     }
 
-    protected override void OnPointerMoved(PointerEventArgs e)
+    private void OnPointerMoved(PointerEvent e)
     {
-        var point = e.GetPosition(this);
-        if (resize != null && pressedPointer == e.Pointer)
+        var point = Local(e.Position);
+        if (resize != null && pressedPointer == e.PointerId)
         {
             PreviewResize(point);
-            e.Handled = true;
+            e.PreventDefault();
             return;
         }
-        if (dragging && pressedPointer == e.Pointer && Editor.Composition == null)
+        if (dragging && pressedPointer == e.PointerId && Editor.Composition == null)
         {
             if (dragOrigin is { } origin)
             {
@@ -303,7 +319,7 @@ public sealed partial class EditorSurface : Control
             MoveVisualCaret(pos, true, trailing);
             return;
         }
-        if (e.KeyModifiers == KeyModifiers.None && OnGrip(point))
+        if (e.Modifiers == KeyModifiers.None && OnGrip(point))
         {
             ShowLinkHint(null);
             Cursor = resizeCursor;
@@ -311,104 +327,104 @@ public sealed partial class EditorSurface : Control
         }
         var link = LinkAt(point);
         ShowLinkHint(link);
-        bool hand = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null ||
+        bool hand = link != null && CommandModifier(e.Modifiers) || TaskAt(point) != null ||
             FigureAt(point) != null || ImageAt(point) != null;
         Cursor = hand ? handCursor : textCursor;
     }
 
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    private void OnPointerReleased(PointerEvent e)
     {
-        if (e.Pointer != pressedPointer) return;
+        if (e.PointerId != pressedPointer) return;
         if (resize != null)
         {
-            PreviewResize(e.GetPosition(this));
+            PreviewResize(Local(e.Position));
             EndResize(!Model.Busy);
         }
         var task = pressedTask;
         var link = pressedLink;
         CancelPointer();
-        e.Handled = true;
+        e.PreventDefault();
         if (Model.Busy) return;
-        if (link != null && LinkAt(e.GetPosition(this)) == link)
+        if (link != null && LinkAt(Local(e.Position)) == link)
         {
             ShowLinkHint(null);
             Model.OpenLink(link);
         }
-        else if (task is { } hit && TaskAt(e.GetPosition(this)) == hit)
+        else if (task is { } hit && TaskAt(Local(e.Position)) == hit)
             Editor.Check(hit.Index, hit.Level);
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    private void OnKeyDown(KeyEvent e)
     {
         if (resize != null)
         {
-            if (e.Key == Key.Escape) CancelPointer();
-            e.Handled = true;
+            if (e.PhysicalKey == PhysicalKey.Escape) CancelPointer();
+            e.PreventDefault();
             return;
         }
-        if (Model.Busy) return;
-        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        bool ctrl = CommandModifier(e.KeyModifiers);
+        if (Model.Busy || e.Modifiers.HasFlag(KeyModifiers.AltGraph)) return;
+        bool shift = e.Modifiers.HasFlag(KeyModifiers.Shift);
+        bool ctrl = CommandModifier(e.Modifiers);
         if (Editor.Composition != null)
         {
-            if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y or Key.F or Key.H)
-                e.Handled = true;
-            if (e.Key == Key.Tab && (Editor.Current.InList || Editor.Current.Cell != null)) e.Handled = true;
+            if (e.PhysicalKey == PhysicalKey.Escape)
+            {
+                ime.SetComposition("", default);
+                Element?.ResetTextInputComposition();
+            }
+            e.PreventDefault();
             return;
         }
-        if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
-        if (e.Key is not (Key.Up or Key.Down)) preferredX = null;
-        if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) upstream = false;
+        if (e.PhysicalKey is PhysicalKey.ShiftLeft or PhysicalKey.ShiftRight or PhysicalKey.ControlLeft or PhysicalKey.ControlRight) return;
+        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown)) preferredX = null;
+        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown or PhysicalKey.Home or PhysicalKey.End)) upstream = false;
         void Command(Action command)
         {
-            e.Handled = true;
+            e.PreventDefault();
             command();
         }
-        switch (e.Key)
+        switch (e.PhysicalKey)
         {
-            case Key.A when ctrl: Editor.Select(0, Length); break;
-            case Key.Z when ctrl && !shift: Command(Model.Undo); return;
-            case Key.Z or Key.Y when ctrl: Command(Model.Redo); return;
-            case Key.B when ctrl: Command(() => Model.Toggle(Mark.Bold)); return;
-            case Key.I when ctrl: Command(() => Model.Toggle(Mark.Italic)); return;
-            case Key.E when ctrl: Command(() => Model.Toggle(Mark.Code)); return;
-            case Key.K when ctrl && !shift: Command(Model.EditLink); return;
-            case Key.X when ctrl && shift: Command(() => Model.Toggle(Mark.Strike)); return;
-            case Key.S when ctrl: Command(() => Model.SaveDocument(shift)); return;
-            case Key.O when ctrl: Command(Model.Open); return;
-            case Key.N when ctrl: Command(Model.New); return;
-            case Key.C or Key.X when ctrl: Command(() => Model.Copy(e.Key == Key.X)); return;
-            case Key.V when ctrl: Command(() => Model.Paste(shift)); return;
-            case Key.Back: Editor.Delete(true, byWord: ctrl); break;
-            case Key.Delete when !ctrl && ime.ExpectingSelectionDelete && Editor.HasSelection:
-                Editor.BeginImeReplacement();
-                break;
-            case Key.Delete: Editor.Delete(false, byWord: ctrl); break;
-            case Key.F2 when Editor.SelectedImage != null:
-            case Key.Enter when !ctrl && !shift && Editor.SelectedImage != null:
+            case PhysicalKey.KeyA when ctrl: Editor.Select(0, Length); break;
+            case PhysicalKey.KeyZ when ctrl && !shift: Command(Model.Undo); return;
+            case PhysicalKey.KeyZ or PhysicalKey.KeyY when ctrl: Command(Model.Redo); return;
+            case PhysicalKey.KeyB when ctrl: Command(() => Model.Toggle(Mark.Bold)); return;
+            case PhysicalKey.KeyI when ctrl: Command(() => Model.Toggle(Mark.Italic)); return;
+            case PhysicalKey.KeyE when ctrl: Command(() => Model.Toggle(Mark.Code)); return;
+            case PhysicalKey.KeyK when ctrl && !shift: Command(Model.EditLink); return;
+            case PhysicalKey.KeyX when ctrl && shift: Command(() => Model.Toggle(Mark.Strike)); return;
+            case PhysicalKey.KeyS when ctrl: Command(() => Model.SaveDocument(shift)); return;
+            case PhysicalKey.KeyO when ctrl: Command(Model.Open); return;
+            case PhysicalKey.KeyN when ctrl: Command(Model.New); return;
+            case PhysicalKey.KeyC or PhysicalKey.KeyX when ctrl: Command(() => Model.Copy(e.PhysicalKey == PhysicalKey.KeyX)); return;
+            case PhysicalKey.KeyV when ctrl: Command(() => Model.Paste(shift)); return;
+            case PhysicalKey.Backspace: Editor.Delete(true, byWord: ctrl); break;
+            case PhysicalKey.Delete: Editor.Delete(false, byWord: ctrl); break;
+            case PhysicalKey.F2 when Editor.SelectedImage != null:
+            case PhysicalKey.Enter or PhysicalKey.NumpadEnter when !ctrl && !shift && Editor.SelectedImage != null:
                 Command(Model.ImageCommand); return;
-            case Key.F2 when Editor.Current.IsMermaid:
-            case Key.Enter when !ctrl && !shift && Editor.Current.IsMermaid:
+            case PhysicalKey.F2 when Editor.Current.IsMermaid:
+            case PhysicalKey.Enter or PhysicalKey.NumpadEnter when !ctrl && !shift && Editor.Current.IsMermaid:
                 Command(() => DiagramRequested?.Invoke()); return;
-            case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
-            case Key.Tab when !ctrl && Editor.Current.Cell != null:
+            case PhysicalKey.Enter or PhysicalKey.NumpadEnter: Editor.Enter(after: ctrl, lineBreak: shift); break;
+            case PhysicalKey.Tab when !ctrl && Editor.Current.Cell != null:
                 Editor.TabCell(shift);
                 break;
-            case Key.Tab when !ctrl && Editor.Current.InList:
+            case PhysicalKey.Tab when !ctrl && Editor.Current.InList:
                 if (shift) Command(Model.Outdent);
                 else Command(Model.Indent);
                 return;
-            case Key.Tab when Editor.Current.Kind == Kind.Code && !Editor.Current.IsMermaid: Editor.Insert("    "); break;
-            case Key.Escape: CancelPointer(); Editor.Move(Editor.Caret); break;
-            case Key.Left or Key.Right:
-                bool right = e.Key == Key.Right;
+            case PhysicalKey.Tab when Editor.Current.Kind == Kind.Code && !Editor.Current.IsMermaid: Editor.Insert("    "); break;
+            case PhysicalKey.Escape: CancelPointer(); Editor.Move(Editor.Caret); break;
+            case PhysicalKey.ArrowLeft or PhysicalKey.ArrowRight:
+                bool right = e.PhysicalKey == PhysicalKey.ArrowRight;
                 if (!shift && Editor.HasSelection) Editor.Move(right ? Editor.End : Editor.Start);
                 else Editor.Move(Editor.Step(right, byWord: ctrl), shift);
                 break;
-            case Key.Home or Key.End: MoveToEdge(e.Key == Key.End, ctrl, shift); break;
-            case Key.Up or Key.Down: MoveVertical(e.Key == Key.Down, shift); break;
+            case PhysicalKey.Home or PhysicalKey.End: MoveToEdge(e.PhysicalKey == PhysicalKey.End, ctrl, shift); break;
+            case PhysicalKey.ArrowUp or PhysicalKey.ArrowDown: MoveVertical(e.PhysicalKey == PhysicalKey.ArrowDown, shift); break;
             default: return;
         }
-        e.Handled = true;
+        e.PreventDefault();
     }
 }

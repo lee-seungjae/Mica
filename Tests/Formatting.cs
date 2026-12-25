@@ -1,6 +1,3 @@
-using Avalonia;
-using Avalonia.Headless;
-using Avalonia.Input;
 using Mica;
 using static Checks;
 
@@ -126,7 +123,7 @@ static class Formatting
     }
 
     public static void Window(MainWindow window, Action<string> open,
-        Action<PhysicalKey, RawInputModifiers> key, RawInputModifiers ctrl)
+        Action<PhysicalKey, KeyModifiers> key, KeyModifiers ctrl)
     {
         open($"앞[**가나**]({Url})뒤");
         var editor = window.Surface.Editor;
@@ -136,30 +133,30 @@ static class Formatting
             (PhysicalKey.ArrowLeft, true), (PhysicalKey.ArrowLeft, false)
         })
         {
-            key(direction, RawInputModifiers.None);
-            Eq(window.BoldButton.IsChecked, inside, "이동 방향에 무관하게 굵게 표시");
-            Eq(window.LinkButton.Classes.Contains("linked"), inside, "링크 내부에서만 버튼 강조");
+            key(direction, KeyModifiers.None);
+            Eq(window.Get("BoldButton").HasClass("linked"), inside, "이동 방향에 무관하게 굵게 표시");
+            Eq(window.Get("LinkButton").HasClass("linked"), inside, "링크 내부에서만 버튼 강조");
         }
-        key(PhysicalKey.K, ctrl);
-        Eq(window.LinkAddress.Text, Url, "경계에서도 기존 링크 주소 편집 가능");
-        key(PhysicalKey.Escape, RawInputModifiers.None);
+        key(PhysicalKey.KeyK, ctrl);
+        Eq(window.Input("LinkAddress").Value, Url, "경계에서도 기존 링크 주소 편집 가능");
+        key(PhysicalKey.Escape, KeyModifiers.None);
         var box = window.Surface.GetTextBounds(2, 1);
-        var point = window.Surface.TranslatePoint(new Point(box.X + box.Width * 0.9, box.Center.Y), window)!.Value;
-        window.MouseDown(point, MouseButton.Left);
-        window.MouseUp(point, MouseButton.Left);
+        var point = ToWindow(window.Surface, new Point(box.X + box.Width * 0.9f, box.Center.Y));
+        window.MouseDown(point);
+        window.MouseUp(point);
         Eq(editor.Caret, 3, "마지막 글자 오른쪽을 클릭해 링크 끝으로 이동");
         Eq(editor.Style, default, "마우스로 이동해도 링크 끝에서 평문으로 입력");
-        key(PhysicalKey.ArrowLeft, RawInputModifiers.None);
-        key(PhysicalKey.E, ctrl);
-        key(PhysicalKey.Enter, RawInputModifiers.Shift);
-        Eq(window.BoldButton.IsChecked, true, "Shift+Enter 뒤 굵게 표시");
-        Eq(window.CodeButton.IsChecked, false, "Shift+Enter 뒤 인라인 코드 종료");
-        Eq(window.LinkButton.Classes.Contains("linked"), false, "Shift+Enter 뒤 링크 종료");
-        window.KeyTextInput("한");
+        key(PhysicalKey.ArrowLeft, KeyModifiers.None);
+        key(PhysicalKey.KeyE, ctrl);
+        key(PhysicalKey.Enter, KeyModifiers.Shift);
+        Eq(window.Get("BoldButton").HasClass("linked"), true, "Shift+Enter 뒤 굵게 표시");
+        Eq(window.Get("CodeButton").HasClass("linked"), false, "Shift+Enter 뒤 인라인 코드 종료");
+        Eq(window.Get("LinkButton").HasClass("linked"), false, "Shift+Enter 뒤 링크 종료");
+        window.TextInput("한");
         Eq(editor.Current.Content.Styles[3], new Ink(Mark.Bold), "표시와 같은 서식으로 입력");
-        key(PhysicalKey.Enter, RawInputModifiers.None);
-        Eq(window.BoldButton.IsChecked, false, "Enter 뒤 굵게 해제");
-        window.KeyTextInput("글");
+        key(PhysicalKey.Enter, KeyModifiers.None);
+        Eq(window.Get("BoldButton").HasClass("linked"), false, "Enter 뒤 굵게 해제");
+        window.TextInput("글");
         Eq(editor.Current.Content.Styles[0], default, "Enter 뒤 남은 굵은 링크 앞에서 평문 입력");
 
         open("앞`aaa`, `bbb`을 사용합니다.");
@@ -173,21 +170,21 @@ static class Formatting
         foreach (var (at, delta) in new[] { (1, 2), (4, -2), (6, 2), (9, -2), (10, 1) })
         {
             var caret = surface.GetTextBounds(at);
-            var hit = surface.TranslatePoint(new Point(caret.X + delta, caret.Center.Y), window)!.Value;
-            window.MouseDown(hit, MouseButton.Left);
-            window.MouseUp(hit, MouseButton.Left);
+            var hit = ToWindow(surface, new Point(caret.X + delta, caret.Center.Y));
+            window.MouseDown(hit);
+            window.MouseUp(hit);
             Eq(editor.Caret, at, $"인라인 코드 주변 클릭 위치 {at}");
         }
         editor.Select(1, 9);
         Eq(editor.SelectedText, "aaa, bbb", "코드와 쉼표 선택에 화면 여백을 넣지 않음");
 
         open("`" + new string('x', 180) + "`끝");
-        key(PhysicalKey.End, RawInputModifiers.None);
+        key(PhysicalKey.End, KeyModifiers.None);
         int wrap = surface.Editor.Caret;
         Eq(wrap > 0 && wrap < 180, true, "긴 인라인 코드 자동 줄바꿈");
         Eq(surface.GetTextBounds(wrap, 1).Top > surface.GetCaretRect().Top, true, "첫 줄 끝과 다음 줄 시작 위치 공유");
-        key(PhysicalKey.ArrowRight, RawInputModifiers.None);
-        key(PhysicalKey.Home, RawInputModifiers.None);
+        key(PhysicalKey.ArrowRight, KeyModifiers.None);
+        key(PhysicalKey.Home, KeyModifiers.None);
         Eq(surface.Editor.Caret, wrap, "줄 시작으로 이동할 때 코드 여백을 제외");
     }
 }

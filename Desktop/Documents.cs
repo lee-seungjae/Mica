@@ -1,14 +1,11 @@
-using Avalonia.Controls;
-using Avalonia.Platform.Storage;
-
 namespace Mica;
 
 internal sealed record DocumentFile(string Name, Func<Task<Stream>> OpenReadAsync,
     Func<Task<Stream>> OpenWriteAsync, IDisposable? Handle = null, string? LocalPath = null,
     string? ImageDirectory = null) : IDisposable
 {
-    public static DocumentFile? From(IStorageFile? file) =>
-        file == null ? null : new(file.Name, file.OpenReadAsync, file.OpenWriteAsync, file, file.TryGetLocalPath());
+    public static DocumentFile? From(StorageFile? file) =>
+        file == null ? null : new(file.Name, file.OpenReadAsync, file.OpenWriteAsync, LocalPath: string.IsNullOrEmpty(file.Path) ? null : file.Path);
     public string? Directory => ImageDirectory ?? Path.GetDirectoryName(LocalPath);
     public void Dispose() => Handle?.Dispose();
 }
@@ -17,33 +14,40 @@ internal interface IDocumentDialogs
 {
     Task<DocumentFile?> Open();
     Task<DocumentFile?> SaveAs(string name);
-    Task<IReadOnlyList<IStorageFile>> PickImages(bool multiple);
+    Task<IReadOnlyList<StorageFile>> PickImages(bool multiple);
     Task<bool> ConfirmDiscard();
 }
 
-internal sealed class DocumentDialogs(Window owner) : IDocumentDialogs
+internal sealed class DocumentDialogs(MainWindow owner) : IDocumentDialogs
 {
-    public Task<IReadOnlyList<IStorageFile>> PickImages(bool multiple) =>
-        owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+    public Task<IReadOnlyList<StorageFile>> PickImages(bool multiple) =>
+        owner.Host.Platform.Files!.OpenFilesAsync(new FilePickerOptions
         {
             Title = multiple ? "이미지 삽입" : "이미지 교체", AllowMultiple = multiple,
-            FileTypeFilter = [new FilePickerFileType("이미지") { Patterns = ImageStore.Patterns }]
+            Owner = owner.Host.Window, FileTypes = { ImageTypes() }
         });
 
-    private static readonly FilePickerFileType MarkdownFile = new("Markdown") { Patterns = ["*.md", "*.markdown"] };
+    private static FilePickerFileType ImageTypes()
+    {
+        var type = new FilePickerFileType("이미지");
+        foreach (var pattern in ImageStore.Patterns) type.Patterns.Add(pattern);
+        return type;
+    }
+
+    private static readonly FilePickerFileType MarkdownFile = new("Markdown") { Patterns = { "*.md", "*.markdown" } };
 
     public async Task<DocumentFile?> Open() =>
-        DocumentFile.From((await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        DocumentFile.From((await owner.Host.Platform.Files!.OpenFilesAsync(new FilePickerOptions
         {
-            Title = "열기", FileTypeFilter = [MarkdownFile], AllowMultiple = false
+            Title = "열기", Owner = owner.Host.Window, FileTypes = { MarkdownFile }, AllowMultiple = false
         })).FirstOrDefault());
 
     public async Task<DocumentFile?> SaveAs(string name) =>
-        DocumentFile.From(await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        DocumentFile.From(await owner.Host.Platform.Files!.SaveFileAsync(new FilePickerOptions
         {
             Title = "저장", DefaultExtension = "md", SuggestedFileName = name,
-            FileTypeChoices = [MarkdownFile], ShowOverwritePrompt = true
+            Owner = owner.Host.Window, FileTypes = { MarkdownFile }
         }));
 
-    public Task<bool> ConfirmDiscard() => new DiscardDialog().ShowDialog<bool>(owner);
+    public Task<bool> ConfirmDiscard() => owner.ConfirmDiscard();
 }

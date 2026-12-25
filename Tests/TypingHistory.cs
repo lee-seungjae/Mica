@@ -1,5 +1,3 @@
-using Avalonia.Headless;
-using Avalonia.Input;
 using Mica;
 using static Checks;
 
@@ -121,31 +119,31 @@ static class TypingHistory
     }
 
     public static void Window(MainWindow window, Action<string> open,
-        Action<PhysicalKey, RawInputModifiers> key, RawInputModifiers ctrl)
+        Action<PhysicalKey, KeyModifiers> key, KeyModifiers ctrl)
     {
         open("");
         var editor = window.Surface.Editor;
-        key(PhysicalKey.B, ctrl);
-        window.KeyTextInput("가");
-        window.KeyTextInput("나");
-        key(PhysicalKey.Backspace, RawInputModifiers.None);
-        Eq(window.BoldButton.IsChecked, true, "Backspace 이후에도 직접 켠 굵게 표시");
-        window.KeyTextInput("다");
+        key(PhysicalKey.KeyB, ctrl);
+        window.TextInput("가");
+        window.TextInput("나");
+        key(PhysicalKey.Backspace, KeyModifiers.None);
+        Eq(window.Get("BoldButton").HasClass("linked"), true, "Backspace 이후에도 직접 켠 굵게 표시");
+        window.TextInput("다");
         Eq(Markdown.Write(editor.Doc), "**가다**", "삭제 후 도구 모음과 같은 서식 입력");
-        key(PhysicalKey.S, ctrl);
-        window.KeyTextInput("라");
-        window.KeyTextInput("마");
-        key(PhysicalKey.Z, ctrl);
+        key(PhysicalKey.KeyS, ctrl);
+        window.TextInput("라");
+        window.TextInput("마");
+        key(PhysicalKey.KeyZ, ctrl);
         Eq((editor.Doc.Text, window.Model.Dirty), ("가다", false), "저장한 지점까지만 실행 취소");
-        key(PhysicalKey.Z, ctrl | RawInputModifiers.Shift);
+        key(PhysicalKey.KeyZ, ctrl | KeyModifiers.Shift);
         Eq((editor.Doc.Text, window.Model.Dirty), ("가다라마", true), "저장 후 입력한 묶음 다시 실행");
 
         open("본문\n\n```cs\ncode\n```");
-        key(PhysicalKey.End, RawInputModifiers.None);
-        key(PhysicalKey.Delete, RawInputModifiers.None);
-        Eq((window.Model.Dirty, window.UndoButton.IsEnabled), (false, false), "코드 경계에서 Delete는 문서 변경 없음");
-        key(PhysicalKey.ArrowRight, RawInputModifiers.None);
-        key(PhysicalKey.Backspace, RawInputModifiers.None);
+        key(PhysicalKey.End, KeyModifiers.None);
+        key(PhysicalKey.Delete, KeyModifiers.None);
+        Eq((window.Model.Dirty, !window.Get("UndoButton").IsDisabled), (false, false), "코드 경계에서 Delete는 문서 변경 없음");
+        key(PhysicalKey.ArrowRight, KeyModifiers.None);
+        key(PhysicalKey.Backspace, KeyModifiers.None);
         Eq((window.Surface.Editor.Current.Kind, window.Model.Dirty), (Kind.Code, false), "코드 맨 앞의 Backspace 보호");
     }
 }

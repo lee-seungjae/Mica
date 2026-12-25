@@ -1,11 +1,3 @@
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Headless;
-using Avalonia.Input;
-using Avalonia.Input.Platform;
-using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using Mica;
 using static Checks;
 
@@ -133,7 +125,7 @@ internal static class Diagrams
         public void Dispose() { }
     }
 
-    internal static void Dialog(IClassicDesktopStyleApplicationLifetime lifetime)
+    internal static void Dialog(DesktopApplicationLifetime lifetime)
     {
         var window = new MainWindow();
         var renderer = new TestRenderer();
@@ -146,87 +138,87 @@ internal static class Diagrams
         window.Model.Open();
         void Pump()
         {
-            Dispatcher.UIThread.RunJobs();
-            using var f = window.CaptureRenderedFrame();
-            Dispatcher.UIThread.RunJobs();
+            PumpUi();
+            using var f = window.Capture();
+            PumpUi();
         }
         Pump();
         var editor = window.Model.Editor;
         int start = editor.Doc.Start(1);
         var center = surface.GetTextBounds(start, Source.Length).Center;
-        var point = surface.TranslatePoint(center, window)!.Value;
+        var point = ToWindow(surface, center);
         void Click()
         {
             window.MouseMove(point);
-            window.MouseDown(point, MouseButton.Left);
-            window.MouseUp(point, MouseButton.Left);
+            window.MouseDown(point);
+            window.MouseUp(point);
         }
-        void Save(Window frame, string name)
+        void Save(WindowView frame, string name)
         {
             if (Environment.GetEnvironmentVariable("MICA_DIAGRAM_IMAGES") is not { } folder) return;
-            using var shot = frame.CaptureRenderedFrame();
-            shot!.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
+            using var shot = frame.Capture();
+            PngCodec.Save(shot, Path.Combine(folder, name + ".png"));
         }
         Save(window, "body");
         Click();
         Eq(editor.SelectedText, Source, "click selects diagram");
         Click();
         Pump();
-        var modal = lifetime.Windows.OfType<DiagramDialog>().Single();
-        Eq(modal.SourceBox.Text?.ReplaceLineEndings("\n"), Source, "source only");
-        Eq(modal.SourceBox.IsFocused, true, "focus source");
+        var modal = lifetime.Windows.Select(w => w.Content).OfType<DiagramDialog>().Single();
+        Eq(modal.Input("SourceBox").Value?.ReplaceLineEndings("\n"), Source, "source only");
+        Eq(modal.Input("SourceBox").IsFocused, true, "focus source");
         Save(modal, "dialog");
         var changed = Source.Replace("발행", "게시");
-        var ctrl = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
-        modal.SourceBox.SelectAll();
+        var ctrl = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        modal.Input("SourceBox").SelectAll();
         modal.Clipboard!.SetTextAsync(Fenced.Replace("발행", "게시")).GetAwaiter().GetResult();
-        modal.KeyPressQwerty(PhysicalKey.V, ctrl);
-        modal.KeyReleaseQwerty(PhysicalKey.V, ctrl);
+        modal.KeyDown(PhysicalKey.KeyV, ctrl);
+        modal.KeyUp(PhysicalKey.KeyV, ctrl);
         Pump();
-        Eq(modal.SourceBox.Text?.ReplaceLineEndings("\n"), changed, "paste with a single fence");
+        Eq(modal.Input("SourceBox").Value?.ReplaceLineEndings("\n"), changed, "paste with a single fence");
         Eq(window.Model.Dirty, false, "draft isolated");
-        modal.KeyPressQwerty(PhysicalKey.Enter, ctrl);
-        Pump();
+        modal.KeyDown(PhysicalKey.Enter, ctrl);
+        WaitForUi(() => !window.Model.Busy);
         Eq(window.Model.Busy, false, "applied");
         Eq(editor.Current.Text, changed, "apply before debounce");
         editor.Undo();
         Eq(editor.Current.Text, Source, "undo modal");
         Eq(window.Model.Dirty, false, "dirty cleared");
-        window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
+        window.KeyDown(PhysicalKey.F2, KeyModifiers.None);
         Pump();
-        modal = lifetime.Windows.OfType<DiagramDialog>().Single();
+        modal = lifetime.Windows.Select(w => w.Content).OfType<DiagramDialog>().Single();
         int count = renderer.Calls.Count;
-        modal.SourceBox.Text = "draft";
-        modal.SourceBox.Text = "invalid";
+        modal.Fill("SourceBox", "draft");
+        modal.Fill("SourceBox", "invalid");
         Eq(renderer.Calls.Count, count, "debounce input");
         Thread.Sleep(600);
         Pump();
         Eq(renderer.Calls.Count, count + 1, "only render latest draft");
         Eq(renderer.Calls[^1].Source, "invalid", "current draft");
-        Eq(modal.Retry.IsVisible, true, "error inside modal");
-        modal.SourceBox.Text = "slow";
-        modal.Dark.IsChecked = true;
+        Eq(modal.Visible("Retry"), true, "error inside modal");
+        modal.Fill("SourceBox", "slow");
+        modal.Click("Dark");
         Pump();
         Eq(renderer.Calls[^1], new DiagramRequest("slow", true), "dark preview");
-        modal.SourceBox.Text = "invalid";
-        modal.Dark.IsChecked = false;
+        modal.Fill("SourceBox", "invalid");
+        modal.Click("Dark");
         renderer.Slow.SetResult(DiagramResult.Failure("obsolete"));
         Pump();
-        Eq(modal.Status.Text, "Parse error on line 2", "ignore late result");
-        if (real != null) Eq(modal.OldPreview.IsVisible, true, "mark old preview");
-        modal.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Eq(modal.Get("Status").TextContent, "Parse error on line 2", "ignore late result");
+        if (real != null) Eq(modal.Visible("OldPreview"), true, "mark old preview");
+        modal.KeyDown(PhysicalKey.Escape, KeyModifiers.None);
         Pump();
-        Eq(modal.DiscardPrompt.IsVisible, true, "confirm changed draft");
-        modal.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-        Eq(modal.DiscardPrompt.IsVisible, false, "resume draft");
-        modal.SourceBox.Text = Source;
+        Eq(modal.Visible("DiscardPrompt"), true, "confirm changed draft");
+        modal.KeyDown(PhysicalKey.Escape, KeyModifiers.None);
+        Eq(modal.Visible("DiscardPrompt"), false, "resume draft");
+        modal.Fill("SourceBox", Source);
         modal.Close();
-        Pump();
+        WaitForUi(() => !window.Model.Busy);
         Eq(editor.Current.Text, Source, "cancel leaves original");
         Eq(editor.CanRedo, true, "cancel preserves redo");
         window.Close();
-        Dispatcher.UIThread.RunJobs();
+        PumpUi();
         lifetime.MainWindow!.Activate();
-        ((MainWindow)lifetime.MainWindow).Surface.Focus();
+        ((MainWindow)lifetime.MainWindow.Content!).Surface.Focus();
     }
 }
