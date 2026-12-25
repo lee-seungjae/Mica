@@ -2,7 +2,7 @@
 
 Mica는 마크다운을 몰라도 쓸 수 있는 데스크톱 워드프로세서를 지향합니다. 문서는 일반 `.md` 파일로 저장합니다. 마크다운을 아는 사람은 익숙한 문법을 단축키로 쓸 수 있습니다.
 
-[여섯 가지 제품 원칙](docs/product-pillars.md) · [편집기 아키텍처](docs/architecture.md) · [Mermaid 다이어그램](docs/mermaid.md) · [GitHub에서 개행과 빈 줄 비교하기](docs/github-line-breaks.md) · [TODO](TODO.md)
+[여섯 가지 제품 원칙](docs/product-pillars.md) · [편집기 아키텍처](docs/architecture.md) · [컨테이너 경로 설계안](docs/container-paths.md) · [Mermaid 다이어그램](docs/mermaid.md) · [GitHub에서 개행과 빈 줄 비교하기](docs/github-line-breaks.md) · [TODO](TODO.md)
 
 현재 버전은 Avalonia 12.2.2로 만든 시제품입니다. 첫 화면의 여행 기록은 편집 가능한 예제입니다. 새 글은 오른쪽 위의 + 버튼이나 Ctrl+N으로 시작합니다.
 
