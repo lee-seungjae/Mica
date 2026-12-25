@@ -70,8 +70,6 @@ public sealed partial class EditorSurface
     {
         if (Element == null || Bounds.Size == arrangedSize) return;
         if (resize != null) CancelPointer();
-        arranged = null;
-        ResetNavigation();
         Refresh(follow: false);
     }
 

@@ -32,6 +32,46 @@ static class GitHubLayout
         window.Resize(original);
     }
 
+    internal static void Resize(MainWindow window, Action<string> open)
+    {
+        var view = window.Surface;
+        var original = window.Native.ClientSize;
+        window.Resize(1440);
+        string paragraph = new('한', 130);
+        open(string.Join("\n\n", Enumerable.Repeat(paragraph, 30)));
+        var editor = view.Editor;
+        int end = editor.Doc.Text.Length;
+        editor.Select(end - 3, end);
+        var before = view.GetCaretRect();
+        window.Resize(560);
+        Near(view.GetCaretRect().Top, before.Top, "창 폭을 줄여도 선택 끝의 캐럿 위치 유지");
+        Eq((editor.Anchor, editor.Caret), (end - 3, end), "줄바꿈은 문서 선택에 영향 없음");
+        window.Native.SetClientSize(new(560, 480));
+        PumpUi();
+        var caret = view.GetCaretRect();
+        Eq(caret.Top >= 0 && caret.Bottom <= view.Bounds.Height, true, "창 높이를 줄여도 캐럿 노출");
+        Near(window.Ime.Client!.GetCaretRect().Top, view.Bounds.Top + caret.Top, "입력기에 새 캐럿 위치 전달");
+        window.Native.SetClientSize(original);
+        PumpUi();
+
+        // 캐럿을 둔 곳에서 벗어나 긴 셀을 읽는 중에는 해당 셀의 화면 첫 줄을 따라간다.
+        string cell = string.Concat(Enumerable.Repeat("일이삼사 오육칠팔 아홉 열", 250));
+        window.Resize(1440);
+        open($"첫 문단\n\n| A | B |\n| --- | --- |\n| 셀 | {cell} |\n\n끝");
+        int at = view.Editor.Doc.Start(4) + cell.Length / 4;
+        Rect Word() => view.GetTextBounds(at, 1);
+        view.ScrollOffset = Word().Top - 8;
+        foreach (int width in new[] { 1040, 768, 560 })
+        {
+            window.Resize(width);
+            Eq(Word().Bottom > 0 && Word().Top < view.Bounds.Height, true, "표에서 읽던 글자가 화면에 남음");
+            Eq(view.GetCaretRect().Bottom < 0, true, "문서 처음의 캐럿으로 돌아가지 않음");
+        }
+        window.Resize(1440);
+        Near(Word().Top, 8, "창을 다시 넓히면 읽던 줄의 높이가 복원됨");
+        window.Resize(original.Width);
+    }
+
     internal static void Table(MainWindow window, Action<string> open, Action<PhysicalKey, KeyModifiers> key)
     {
         var view = window.Surface;

@@ -513,6 +513,7 @@ RunDesktop((lifetime, window) =>
     Formatting.Window(window, Open, Key, ctrl);
     TypingHistory.Window(window, Open, Key, ctrl);
     GitHubLayout.Document(window, Open);
+    GitHubLayout.Resize(window, Open);
     GitHubLayout.Table(window, Open, Key);
     Open(ListSpacing.Sample);
     Element SpacingButton() => window.Get("ListSpacingButton");

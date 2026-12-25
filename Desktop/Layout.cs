@@ -107,6 +107,13 @@ public sealed partial class EditorSurface
         public int StartOf(LineMetrics line) => Source(line.StartOffset);
         public int EndOf(LineMetrics line) => Math.Min(Block.Length, Source(line.EndExcludingBreak));
 
+        public int LineAtY(float y)
+        {
+            int index = 0;
+            while (index + 1 < Layout.LineCount && y - Y >= Layout.GetLine(index + 1).Top) index++;
+            return index;
+        }
+
         public int HitLine(int index, float x, out bool trailing)
         {
             if (Figure != null)
@@ -180,6 +187,34 @@ public sealed partial class EditorSurface
 
     private float scroll, maxScroll;
     private bool reveal = true;
+    private readonly record struct ResizeAnchor(int Index, int Offset, float Top, bool FollowCaret);
+    private ResizeAnchor? resizeAnchor;
+
+    // 창을 줄이면 같은 스크롤 거리에서도 줄바꿈 때문에 전혀 다른 문단이 보일 수 있다.
+    // 캐럿이 화면 밖이면 사용자가 읽고 있던 첫 줄을 기준으로 삼는다.
+    private ResizeAnchor? CaptureResizeAnchor()
+    {
+        int index = Editor.Row;
+        var caret = rows[index].Caret(Editor.Caret, upstream);
+        bool visible = caret.Bottom > searchInset && caret.Top < viewport.Bottom;
+        if (scroll == 0)
+        {
+            // 맨 위에서는 첫 행의 셀이나 그림 높이가 바뀌어도 문서 시작점을 고정한다.
+            reveal = visible;
+            return null;
+        }
+        if (visible) return new(index, Editor.Caret, caret.Top, true);
+        index = rows.FindIndex(row => row.OuterBottom > searchInset);
+        if (index < 0) return null;
+        // 짧은 셀은 세로 가운데에 있으므로 같은 행에서 가장 위부터 보이는 글자를 찾는다.
+        for (int i = index + 1; i < rows.Count && rows[i].Block.Cell is { Column: > 0 }; i++)
+            if (rows[i].Y < rows[index].Y) index = i;
+        var row = rows[index];
+        int offset = row.Start;
+        if (row.Figure == null && row.Y < searchInset)
+            offset += row.StartOf(row.Layout.GetLine(row.LineAtY(searchInset)));
+        return new(index, offset, row.Caret(offset).Top, false);
+    }
 
     public float ScrollMaximum => maxScroll;
     public float ScrollOffset
@@ -294,7 +329,11 @@ public sealed partial class EditorSurface
     private void EnsureRows()
     {
         var size = Bounds.Size;
-        if (ReferenceEquals(arranged, Editor.Doc) && arrangedSize == size && !reveal) return;
+        if (!ReferenceEquals(arranged, Editor.Doc) || reveal) resizeAnchor = null;
+        else if (arrangedSize == size) return;
+        // 드래그 중에는 처음의 글자 위치를 유지해야 크기가 바뀔 때마다 한 줄씩 밀리지 않는다.
+        else resizeAnchor ??= CaptureResizeAnchor();
+        if (arrangedSize != size) ResetNavigation();
         if (cache.Count > Editor.Doc.Blocks.Count * 2 + 30) ClearLayoutCache();
         viewport = new Rect(default, size);
         float width = Math.Max(40, Math.Min(MaxContentWidth, viewport.Width - 2 * PageMargin));
@@ -327,12 +366,14 @@ public sealed partial class EditorSurface
             pos += block.Length + 1;
         }
         float maximum = Math.Max(0, y + 80 - viewport.Bottom);
-        float offset = scroll;
+        float offset = resizeAnchor is { } anchor
+            ? rows[anchor.Index].Caret(anchor.Offset).Top - anchor.Top : scroll;
         // 세로로 긴 도표의 아래쪽을 더블클릭해도 첫 클릭이 스크롤을 옮기지 않게 한다.
         var active = rows[Editor.Row];
         bool selectedVisible = Editor.SelectedImage != null &&
             active.Boxes(Editor.Start, Editor.End).Any(box => box.Top < viewport.Bottom + offset && box.Bottom > offset);
-        if (reveal && !selectedVisible && !(active.Figure != null && active.Y < viewport.Bottom + offset && active.Bottom > offset))
+        if ((reveal || resizeAnchor is { FollowCaret: true }) && !selectedVisible &&
+            !(active.Figure != null && active.Y < viewport.Bottom + offset && active.Bottom > offset))
         {
             var caret = active.Caret(Editor.Caret, upstream);
             if (caret.Bottom - offset > viewport.Bottom - 15) offset = caret.Bottom - viewport.Bottom + 15;
@@ -404,9 +445,7 @@ public sealed partial class EditorSurface
     private int Hit(Point point, out bool trailing)
     {
         var row = NearestRow(point);
-        int index = 0;
-        while (index + 1 < row.Layout.LineCount && point.Y - row.Y >= row.Layout.GetLine(index + 1).Top) index++;
-        return row.HitLine(index, row.PointerX(point.X), out trailing);
+        return row.HitLine(row.LineAtY(point.Y), row.PointerX(point.X), out trailing);
     }
 
     private (int Start, int End) HitRange(Point point, bool paragraph)
