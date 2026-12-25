@@ -69,7 +69,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool CanRedo => Editor.CanRedo;
     public bool CanFormatInline => Editor.CanFormatInline;
     public bool CanEditLink => Editor.CanEditLink;
-    public bool Linked => Editor.CurrentLink != null;
+    public bool Linked => (Editor.HasSelection ? Editor.CurrentLink : Editor.Style.Link) != null;
     public bool Bold => Editor.Style.Has(Mark.Bold);
     public bool Italic => Editor.Style.Has(Mark.Italic);
     public bool Strike => Editor.Style.Has(Mark.Strike);

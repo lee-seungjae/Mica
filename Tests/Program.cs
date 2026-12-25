@@ -25,6 +25,7 @@ NumberedLists.Run();
 BlockPaste.Run();
 Links.Model();
 WordEditing.Model();
+Formatting.Model();
 Notifications.Model();
 
 AppBuilder.Configure<App>().UseSkia()
@@ -371,6 +372,8 @@ Open("\uFEFF#   제목\r\n__내용__\r\n*  끝");
 Eq(workspace.Editor.Doc.Text, "제목\n내용\n끝", "open file");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Row, 1, "move to next row");
+Eq(window.BoldButton.IsChecked, false, "굵은 문단 맨 앞에서는 평문으로 입력");
+Key(PhysicalKey.B, ctrl);
 Text("새 ");
 files.NextSave = output;
 Key(PhysicalKey.S, ctrl | RawInputModifiers.Shift);
@@ -487,6 +490,7 @@ files.Discard = true;
 
 Links.Window(window, Open, Key, ctrl);
 WordEditing.Window(window, Open, Key, ctrl);
+Formatting.Window(window, Open, Key, ctrl);
 Notifications.Window(window, ime);
 Open("```\ncode\n```");
 ClickAt(Center(window.BoldButton));
@@ -546,6 +550,9 @@ IEnumerable<(string Markdown, TextSelection Selection, Rect Caret, (int, int)? C
 }
 
 Composition.Run(window, workspace, ime, Open, Key, ctrl);
+// 앞선 검사가 실행 취소로 끝나더라도 저장 확인 창을 검사할 수 있게 변경을 만든다.
+Key(PhysicalKey.N, ctrl);
+Text("저장하지 않은 문서");
 window.Model.Dialogs = new DocumentDialogs(window);
 var original = workspace.Editor.Doc;
 window.MouseDown(newButton, MouseButton.Left);

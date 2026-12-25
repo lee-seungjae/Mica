@@ -124,6 +124,25 @@ static class Composition
 
         foreach (bool cancel in new[] { false, true })
         {
+            const string link = "[**기존**](https://example.org)";
+            open(link);
+            Key(PhysicalKey.A, ctrl);
+            Start();
+            Preedit();
+            Checks.Eq(view.Editor.Style, new Ink(Mark.Bold, "https://example.org"), "선택한 링크의 서식으로 조합");
+            if (cancel) ime.SetPreeditText("", null);
+            else Commit("한");
+            Checks.Eq(view.Editor.Style, default, "조합이 끝나면 선택 교체에 쓴 서식 해제");
+            window.KeyTextInput("1");
+            Checks.Eq(Markdown.Write(view.Editor.Doc), cancel ? "1" : "[**한**](https://example.org)1",
+                "한글로 선택 교체 후 링크 밖에 숫자 입력");
+            Key(PhysicalKey.Z, ctrl);
+            Key(PhysicalKey.Z, ctrl);
+            Checks.Eq(Markdown.Write(view.Editor.Doc), link, "숫자와 선택 교체를 각각 한 번씩 실행 취소");
+        }
+
+        foreach (bool cancel in new[] { false, true })
+        {
             Reset();
             int start = sample.Start(1);
             Key(PhysicalKey.End, ctrl);

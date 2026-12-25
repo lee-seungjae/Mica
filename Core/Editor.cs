@@ -6,7 +6,11 @@ namespace Mica;
 
 public sealed class Editor(Document initial)
 {
-    private record State(Document Doc, int Anchor, int Caret, Ink? Pending = null);
+    private record State(Document Doc, int Anchor, int Caret, Mark? Pending = null, Ink? ImeReplacement = null)
+    {
+        // 선택을 지운 직후의 임시 서식은 실행 취소나 다시 실행으로 되살리지 않는다.
+        public State WithoutImeReplacement() => ImeReplacement == null ? this : this with { ImeReplacement = null };
+    }
     public event Action? Changed;
 
     // 편집 상태가 바뀌면 이 값을 교체한다. 알림을 받은 쪽은 그 시점에
@@ -51,7 +55,6 @@ public sealed class Editor(Document initial)
     private readonly LinkedList<State> undo = new();
     private readonly Stack<State> redo = new();
     private State? beforeComposition;
-    private State? afterImeDelete;
 
     public Document Doc => Snapshot.Doc;
     public int Anchor => Snapshot.Anchor;
@@ -77,32 +80,37 @@ public sealed class Editor(Document initial)
     {
         get
         {
-            if (Snapshot.Pending is { } pending) return pending;
-            var (i, at) = Doc.Locate(Start);
-            var line = Doc.Blocks[i];
-            if (line.Length == 0) return default;
-            int pos = HasSelection ? Math.Min(at, line.Length - 1) : Math.Max(0, at - 1);
-            return line.Content.Styles[pos];
+            // 조합 중에는 임시 캐럿 위치와 관계없이 조합을 시작한 자리의 서식을 표시한다.
+            var state = beforeComposition ?? Snapshot;
+            if (state.ImeReplacement is { } replacement) return replacement;
+            var (i, at) = state.Doc.Locate(Math.Min(state.Anchor, state.Caret));
+            var line = state.Doc.Blocks[i];
+            var styles = line.Content.Styles;
+            if (state.Anchor != state.Caret) return line.Length == 0 ? default : styles[Math.Min(at, line.Length - 1)];
+
+            // 서식마다 양옆이 같을 때만 이어받는다. 블록 가장자리의 바깥쪽은 평문이다.
+            // 직접 켠 서식은 커서를 옮길 때까지 우선하지만 링크 주소는 항상 양옆에서 구한다.
+            var left = at > 0 ? styles[at - 1] : default;
+            var right = at < line.Length ? styles[at] : default;
+            return new(state.Pending ?? (left.Marks & right.Marks), left.Link == right.Link ? left.Link : null);
         }
     }
 
     public void Select(int anchor, int caret) => Snapshot = new(Doc,
         Math.Clamp(anchor, 0, Doc.Text.Length), Math.Clamp(caret, 0, Doc.Text.Length));
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
-    private void Apply(State next, bool imeReplacement = false)
+    private void Apply(State next)
     {
         if (next == Snapshot) return;
-        afterImeDelete = imeReplacement ? next : null;
-        undo.AddLast(Snapshot);
+        undo.AddLast(Snapshot.WithoutImeReplacement());
         if (undo.Count > 256) undo.RemoveFirst();
         redo.Clear();
         Snapshot = next;
     }
     public void Undo()
     {
-        afterImeDelete = null;
         if (undo.Last is not { } old) return;
-        redo.Push(Snapshot);
+        redo.Push(Snapshot.WithoutImeReplacement());
         undo.RemoveLast();
         Snapshot = old.Value;
     }
@@ -110,7 +118,7 @@ public sealed class Editor(Document initial)
 
     private string ParagraphGap => Doc.NewLine + Doc.NewLine;
 
-    private State Replace(string text, bool withinBlock = false)
+    private State Replace(string text, bool lineBreak = false)
     {
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);
@@ -123,12 +131,8 @@ public sealed class Editor(Document initial)
         var prefix = first.Content.Slice(0, a);
         var suffix = last.Content.Tail(b);
         if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
-        var ink = first.Kind == Kind.Code ? default : Style;
-        // 링크 안에서만 새 글자에 주소를 이어 붙인다. 양 끝에서 입력하면 링크 밖에 쓴다.
-        if (!HasSelection && ink.Link != null &&
-            (a == 0 || a == first.Length || first.Content.Styles[a].Link != ink.Link))
-            ink = ink with { Link = null };
-        string[] lines = withinBlock || first.Kind == Kind.Code ? [text] : text.Split('\n');
+        var ink = lineBreak || first.Kind == Kind.Code ? default : Style;
+        string[] lines = lineBreak || first.Kind == Kind.Code ? [text] : text.Split('\n');
         var blocks = new List<Block>();
         for (int k = 0; k < lines.Length; k++)
         {
@@ -149,10 +153,10 @@ public sealed class Editor(Document initial)
     public void BeginImeReplacement()
     {
         if (!HasSelection || Composition != null) return;
-        Apply(Replace("") with { Pending = Style }, imeReplacement: true);
+        Apply(Replace("") with { ImeReplacement = Style });
     }
 
-    public void EndImeReplacement() => afterImeDelete = null;
+    public void EndImeReplacement() => Snapshot = Snapshot.WithoutImeReplacement();
 
     public void Compose(string text, int a, int b)
     {
@@ -185,11 +189,7 @@ public sealed class Editor(Document initial)
         if (text == "" && !HasSelection) return;
         text = text.ReplaceLineEndings("\n");
         var next = Replace(text);
-        if (ReferenceEquals(Snapshot, afterImeDelete))
-        {
-            afterImeDelete = null;
-            Snapshot = next;
-        }
+        if (Snapshot.ImeReplacement != null) Snapshot = next;
         else Apply(next);
         if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
     }
@@ -346,7 +346,8 @@ public sealed class Editor(Document initial)
         middle = middle with { Styles = [.. middle.Styles.Select(s => s.Set(flag, true))] };
         var result = value.Slice(0, open) + middle + value.Tail(at);
         int next = Caret - token.Length * 2;
-        Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, Style));
+        // 닫는 기호를 입력하던 서식으로 돌아간다. 변환한 글자의 서식은 이어받지 않는다.
+        Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, value.Styles[at - 1].Marks));
     }
 
     public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code;
@@ -384,14 +385,14 @@ public sealed class Editor(Document initial)
             var inserted = Rich.Plain(label, Style with { Link = url });
             var updated = content.Slice(0, from) + inserted + content.Tail(to);
             int pos = Caret + label.Length;
-            Apply(new(Doc.Change(Row, 1, block.Edit(updated)), pos, pos));
+            Apply(new(Doc.Change(Row, 1, block.Edit(updated)), pos, pos, Snapshot.Pending));
             return;
         }
 
         var styles = content.Styles.ToBuilder();
         for (int i = from; i < to; i++) styles[i] = styles[i] with { Link = url };
         var edited = block.Edit(content with { Styles = styles.ToImmutable() });
-        Apply(new(Doc.Change(Row, 1, edited), Anchor, Caret));
+        Apply(Snapshot with { Doc = Doc.Change(Row, 1, edited) });
     }
 
     private IEnumerable<(int Index, int From, int To)> FormattableRanges()
@@ -411,7 +412,7 @@ public sealed class Editor(Document initial)
         bool on = !Style.Has(mark);
         if (!HasSelection)
         {
-            if (CanFormatInline) Snapshot = Snapshot with { Pending = Style.Set(mark, on) };
+            if (CanFormatInline) Snapshot = Snapshot with { Pending = Style.Set(mark, on).Marks };
             return;
         }
         var blocks = Doc.Blocks.ToBuilder();
@@ -457,7 +458,9 @@ public sealed class Editor(Document initial)
         var row = Current;
         if (lineBreak && !after && row.Kind != Kind.Rule)
         {
-            Apply(Replace("\n", withinBlock: true));
+            // 줄바꿈 자체에는 서식을 저장하지 않고 다음 입력에만 본문 서식을 이어 준다.
+            var marks = Style.Marks & (Mark.Bold | Mark.Italic | Mark.Strike);
+            Apply(Replace("\n", lineBreak: true) with { Pending = marks });
             return;
         }
         if (!HasSelection && row.Length == 0 && (row.IsList || row.Kind == Kind.Quote))
@@ -479,12 +482,12 @@ public sealed class Editor(Document initial)
             var (i, at) = Doc.Locate(Caret);
             if (at == row.Length)
                 next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = row.IsList ? Doc.NewLine : ParagraphGap }) };
-            else if (at == 0 && row.Kind == Kind.Number)
+            else if (at == 0 && row.Kind is Kind.Number or Kind.Quote)
                 next = next with { Doc = next.Doc.Change(i + 1, 1, row) };
             else if (at == 0 && !row.IsList)
                 next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), ParagraphGap), row) };
         }
-        Apply(next with { Pending = new Ink() });
+        Apply(next with { Pending = null });
     }
 
     public (int Start, int End) WordAt(int position)

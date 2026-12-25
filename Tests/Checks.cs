@@ -89,6 +89,7 @@ static class Checks
         Eq(sample.Blocks[0].Content.Styles[3].Marks, Mark.Bold | Mark.Italic, "nested marks");
         var whitespace = new Editor(Markdown.Read("__단어__"));
         whitespace.Move(2);
+        whitespace.Toggle(Mark.Bold);
         whitespace.Insert(" ");
         Eq(Markdown.Write(whitespace.Doc), "**단어** ", "trailing whitespace");
         whitespace.Insert("강조");
