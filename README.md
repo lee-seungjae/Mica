@@ -17,6 +17,8 @@ dotnet run --project Tests -- preview.png
 
 두 번째 명령은 문서 모델을 검사하고 Avalonia 헤드리스 창에서 편집 동작과 한글 조합 이벤트 순서를 검증합니다. 이미지 경로 인자를 생략하면 검증만 수행합니다.
 
+마우스 입력이 간헐적으로 멈출 때는 `dotnet run --project Desktop -- --trace-pointer`로 실행합니다. 창 제목에 UI 타이머와 마우스 이벤트 누적 횟수가 표시됩니다. Windows에서는 창 테두리와 내부에 도착한 메시지, Avalonia와 편집기에 전달된 이벤트를 구분합니다. 좌표나 문서 내용은 기록하지 않습니다.
+
 ## 입력과 편집
 
 | 조작 | 결과 |

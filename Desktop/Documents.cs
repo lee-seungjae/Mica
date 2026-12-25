@@ -38,6 +38,7 @@ public sealed partial class Workspace
     private async void Run(Func<Task> action)
     {
         if (busy) return;
+        CancelPointer();
         busy = true;
         try { await action(); }
         catch (Exception ex) { status = "오류  " + ex.Message; }

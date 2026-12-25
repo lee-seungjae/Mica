@@ -29,7 +29,8 @@ public sealed partial class Workspace : Control
     private readonly Cursor textCursor = new(StandardCursorType.Ibeam);
     private readonly Cursor handCursor = new(StandardCursorType.Hand);
     private bool dragging, menu;
-    private string? hover;
+    private IPointer? pressedPointer;
+    private string? hover, pressedButton;
 
     public Workspace()
     {
@@ -40,12 +41,16 @@ public sealed partial class Workspace : Control
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
         ime = new ImeClient(this);
         TextInputMethodClientRequested += (_, e) => e.Client = ime;
-        PointerCaptureLost += (_, _) => dragging = false;
+        PointerCaptureLost += (_, e) =>
+        {
+            if (pressedPointer == e.Pointer) CancelPointer();
+        };
         PointerExited += (_, _) => { hover = null; InvalidateVisual(); };
         GotFocus += (_, _) => InvalidateVisual();
         LostFocus += (_, _) =>
         {
-            dragging = menu = false;
+            CancelPointer();
+            menu = false;
             ime.Finish();
         };
         SizeChanged += (_, _) =>
@@ -102,42 +107,48 @@ public sealed partial class Workspace : Control
     private Button? ButtonAt(Point point) =>
         buttons.LastOrDefault(b => b.Bounds.Contains(point) && (!b.Id.StartsWith("task") || viewport.Contains(point)));
 
+    internal void CancelPointer()
+    {
+        var pointer = pressedPointer;
+        pressedPointer = null;
+        pressedButton = null;
+        dragging = false;
+        if (pointer?.Captured == this) pointer.Capture(null);
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (busy || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (pressedPointer != null) CancelPointer();
         Focus();
         ime.Finish();
         preferredX = null;
         upstream = false;
         status = "";
         var point = e.GetPosition(this);
-        var hit = ButtonAt(point);
-        bool open = menu;
-        menu = false;
-        if (hit != null)
+        EnsureRows();
+        pressedPointer = e.Pointer;
+        pressedButton = ButtonAt(point)?.Id;
+        if (pressedButton == null)
         {
-            hit.Action?.Invoke();
-            if (hit.Id == "kind" && open) menu = false;
-        }
-        else if (viewport.Contains(point))
-        {
-            int pos = Hit(point);
-            Editor.Move(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-            if (e.ClickCount >= 2) SelectWord(pos);
-            else
+            menu = false;
+            if (viewport.Contains(point))
             {
-                dragging = true;
-                e.Pointer.Capture(this);
+                int pos = Hit(point);
+                Editor.Move(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                if (e.ClickCount >= 2) SelectWord(pos);
+                else dragging = true;
             }
         }
+        e.Pointer.Capture(this);
         e.Handled = true;
-        Refresh();
+        Refresh(pressedButton == null);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         var point = e.GetPosition(this);
-        if (dragging && Editor.Composition == null)
+        if (dragging && pressedPointer == e.Pointer && Editor.Composition == null)
         {
             Editor.Move(Hit(point), true);
             Refresh();
@@ -150,9 +161,17 @@ public sealed partial class Workspace : Control
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (!dragging) return;
-        dragging = false;
-        e.Pointer.Capture(null);
+        if (e.Pointer != pressedPointer) return;
+        var button = pressedButton;
+        var hit = ButtonAt(e.GetPosition(this));
+        // A file picker or modal dialog must never open with the pointer captured.
+        CancelPointer();
+        e.Handled = true;
+        if (busy || hit == null || hit.Id != button) return;
+        bool closeMenu = menu && hit.Id == "kind";
+        menu = false;
+        if (!closeMenu) hit.Action?.Invoke();
+        Refresh();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -192,7 +211,7 @@ public sealed partial class Workspace : Control
             case Key.Delete: Editor.Delete(false); break;
             case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
             case Key.Tab when Editor.Current.Kind == Kind.Code: Editor.Insert("    "); break;
-            case Key.Escape: Editor.Move(Editor.Caret); break;
+            case Key.Escape: CancelPointer(); Editor.Move(Editor.Caret); break;
             case Key.Left or Key.Right:
                 bool right = e.Key == Key.Right;
                 if (!shift && Editor.HasSelection) Editor.Move(right ? Editor.End : Editor.Start);

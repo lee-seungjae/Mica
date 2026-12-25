@@ -47,6 +47,66 @@ void Open(string source)
 }
 
 Eq(workspace.IsFocused, true, "surface focus");
+// Verify the window's pointer target before any keyboard input, including after a DPI change.
+void ClickAt(Point point)
+{
+    window.MouseMove(point);
+    window.MouseDown(point, MouseButton.Left);
+    window.MouseUp(point, MouseButton.Left);
+}
+
+foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
+{
+    window.SetRenderScaling(scale);
+    using var frame = window.CaptureRenderedFrame();
+    var subtitle = workspace.GetTextBounds(workspace.Editor.Doc.Start(1) + 2).Center;
+    var margin = new Point(12, subtitle.Y);
+    var bold = new Point(workspace.Bounds.Center.X - 41, 83);
+    foreach (var p in new[] { subtitle, margin, bold, new Point(workspace.Bounds.Width - 55, 30) })
+        Eq(window.InputHitTest(p) == workspace, true, $"pointer target at {p}, scale {scale}");
+    window.MouseMove(subtitle);
+    Eq(workspace.Cursor?.ToString(), nameof(StandardCursorType.Ibeam), "text hover before a click");
+    window.MouseMove(bold);
+    Eq(workspace.Cursor?.ToString(), nameof(StandardCursorType.Hand), "toolbar hover before a click");
+    ClickAt(subtitle);
+    Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(1) + 2, "place caret in subtitle");
+    ClickAt(margin);
+    Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(1), "blank margin selects line start");
+    ClickAt(bold);
+    Eq(workspace.Editor.Style.Has(Mark.Bold), true, "toolbar receives click");
+    ClickAt(workspace.GetTextBounds(0).Center);
+    Eq(workspace.Editor.Caret, 0, "return to title with mouse");
+    Eq(workspace.Editor.Style.Has(Mark.Bold), false, "moving clears pending style");
+}
+window.SetRenderScaling(1);
+
+// The mouse-up can go to another application if focus changes mid-drag.
+IPointer? pointer = null;
+void RememberPointer(object? sender, PointerPressedEventArgs e) => pointer = e.Pointer;
+workspace.AddHandler(InputElement.PointerPressedEvent, RememberPointer, handledEventsToo: true);
+var start = new Point(50, workspace.GetTextBounds(0).Center.Y);
+window.MouseDown(start, MouseButton.Left);
+workspace.RemoveHandler(InputElement.PointerPressedEvent, RememberPointer);
+Eq(pointer?.Captured == workspace, true, "drag captures the pointer");
+window.FocusManager!.Focus(null);
+Eq(workspace.IsFocused, false, "focus left the workspace");
+Eq(pointer?.Captured == null, true, "release the pointer on focus loss before mouse-up");
+window.MouseUp(start, MouseButton.Left);
+workspace.Focus();
+window.MouseMove(workspace.GetTextBounds(2).Center);
+Eq(workspace.Editor.HasSelection, false, "interrupted drag stays cancelled");
+
+var newButton = new Point(workspace.Bounds.Width - 178, 29);
+window.MouseDown(newButton, MouseButton.Left);
+Eq(workspace.Editor.Doc.Text.Length > 0, true, "do not open a dialog or replace a document on mouse-down");
+window.MouseUp(start, MouseButton.Left);
+Eq(workspace.Editor.Doc.Text.Length > 0, true, "release outside cancels the toolbar command");
+window.MouseDown(newButton, MouseButton.Left);
+Key(PhysicalKey.Escape);
+Eq(pointer?.Captured == null, true, "Escape releases the pressed toolbar button");
+window.MouseUp(newButton, MouseButton.Left);
+Eq(workspace.Editor.Doc.Text.Length > 0, true, "cancelled click cannot run on release");
+
 // Walk the opening heading, its subtitle, the next heading and its paragraph.
 for (int i = 1; i <= 3; i++)
 {
@@ -226,7 +286,10 @@ IEnumerable<(string Markdown, TextSelection Selection, Rect Caret, (int, int)? C
 Composition.Run(window, workspace, ime, Open, Key, ctrl);
 workspace.Dialogs = new DocumentDialogs();
 var original = workspace.Editor.Doc;
-Key(PhysicalKey.N, ctrl);
+window.MouseDown(newButton, MouseButton.Left);
+Eq(lifetime.Windows.Count, 1, "wait for mouse-up before showing the discard prompt");
+window.MouseUp(newButton, MouseButton.Left);
+Eq(pointer?.Captured == null, true, "the editor released the pointer for the dialog");
 var dialog = lifetime.Windows.Single(w => w != window);
 dialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
 Dispatcher.UIThread.RunJobs();
