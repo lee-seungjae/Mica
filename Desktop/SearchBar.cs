@@ -20,6 +20,12 @@ internal sealed partial class MainWindow
         if (!Surface.IsFocused && Find("FindBar")?.States.HasFlag(PseudoStates.FocusWithin) != true) return;
         if (e.HasPrimaryModifier && e.PhysicalKey is PhysicalKey.KeyF or PhysicalKey.KeyH)
             ShowSearch(e.PhysicalKey == PhysicalKey.KeyH);
+        else if (e.PhysicalKey == PhysicalKey.F3 && e.Modifiers is KeyModifiers.None or KeyModifiers.Shift)
+        {
+            if (s.Query.Length == 0) ShowSearch(false);
+            else if (e.Modifiers == KeyModifiers.Shift) s.Previous();
+            else s.Next();
+        }
         else if (s.IsOpen && e.PhysicalKey == PhysicalKey.Escape) s.Close();
         else if (s.ShowReplace && e.PhysicalKey == PhysicalKey.Tab && query && e.Modifiers == KeyModifiers.None)
             Field("ReplacementBox")?.Focus();

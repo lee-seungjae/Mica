@@ -498,6 +498,46 @@ public sealed partial class EditorSurface
         MoveVisualCaret(target, extend, trailing);
     }
 
+    private void MovePage(bool down, bool extend)
+    {
+        var caret = GetCaretRect();
+        float x = preferredX ??= caret.X;
+        float height = Math.Max(1, viewport.Height - searchInset);
+        float overlap = Math.Min(caret.Height, height / 2);
+        float delta = (down ? 1 : -1) * (height - overlap);
+        // 휠로 캐럿을 화면 밖에 둔 경우에는 지금 읽고 있는 화면을 기준으로 이동한다.
+        float y = caret.Center.Y;
+        if (y < searchInset || y > viewport.Bottom) y = searchInset + height / 2;
+        float destination = y + delta;
+        int target;
+        bool trailing = false;
+        if (down ? scroll >= maxScroll || destination >= rows[^1].Bottom
+                 : scroll <= 0 || destination <= rows[0].Y)
+        {
+            target = down ? Length : 0;
+            delta = down ? maxScroll - scroll : -scroll;
+        }
+        else
+        {
+            target = Hit(new(x, destination), out trailing);
+            // 줄 사이 여백만큼 캐럿이 매번 밀리지 않게 실제 도착한 줄에 스크롤을 맞춘다.
+            var row = rows[Editor.Doc.Locate(target).Index];
+            float center = row.Caret(target, trailing).Center.Y;
+            if (Math.Abs(center - destination) < overlap) delta = center - y;
+        }
+
+        // 캐럿 변경 알림에서 한 번만 배치한다. 긴 그림 안에서 위치가 같으면 화면만 이동한다.
+        int before = Editor.Caret;
+        float previous = scroll;
+        scroll = Math.Clamp(scroll + delta, 0, maxScroll);
+        MoveVisualCaret(target, extend, trailing);
+        if (Editor.Caret == before && scroll != previous)
+        {
+            arranged = null;
+            Refresh(follow: false);
+        }
+    }
+
     private void MoveToEdge(bool end, bool document, bool extend)
     {
         EnsureRows();

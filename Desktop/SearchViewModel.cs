@@ -113,10 +113,14 @@ public sealed class SearchViewModel : INotifyPropertyChanged
 
     private void SelectFrom(int position, bool backward = false)
     {
-        if (!HasMatches) return;
-        int i = Results!.FirstAtOrAfter(position);
+        if (Editor.Composition != null || Query.Length == 0) return;
+        // 검색창을 닫은 뒤 F3을 누르면 현재 문서에서 다시 찾고, 전체 강조는 켜지 않는다.
+        var results = Results ?? new SearchResults(Editor.Doc, Query, MatchCase, WholeWord);
+        int count = results.Matches.Length;
+        if (count == 0) return;
+        int i = results.FirstAtOrAfter(position);
         if (backward) i--;
-        var match = Results.Matches[(i + Total) % Total];
+        var match = results.Matches[(i + count) % count];
         Editor.Select(match.Start, match.End);
     }
 

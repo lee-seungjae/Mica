@@ -133,6 +133,14 @@ internal static class SourceEditing
         }
         key(PhysicalKey.KeyB, ctrl);
         Eq(editor.CanFormatInline, false, "소스에 서식 적용 차단");
+        editor.Select(0, 4);
+        key(PhysicalKey.Insert, ctrl);
+        Eq(window.Clipboard.GetTextAsync().GetAwaiter().GetResult(), "# 제주", "소스에서 Ctrl+Insert로 기호까지 복사");
+        editor.Move(0);
+        key(PhysicalKey.Insert, KeyModifiers.Shift);
+        Eq(editor.Doc.Text.StartsWith("# 제주# 제주"), true, "소스에서 Shift+Insert로 원문 붙여넣기");
+        key(PhysicalKey.KeyZ, ctrl);
+        editor.Move(0);
         key(PhysicalKey.KeyH, ctrl);
         window.Fill("QueryBox", "**");
         Eq(model.Search.Counter, "1 / 2", "원문의 서식 기호 찾기");

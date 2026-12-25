@@ -397,8 +397,9 @@ public sealed partial class EditorSurface
             return;
         }
         if (e.PhysicalKey is PhysicalKey.ShiftLeft or PhysicalKey.ShiftRight or PhysicalKey.ControlLeft or PhysicalKey.ControlRight) return;
-        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown)) preferredX = null;
-        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown or PhysicalKey.Home or PhysicalKey.End)) upstream = false;
+        bool vertical = e.PhysicalKey is PhysicalKey.ArrowUp or PhysicalKey.ArrowDown or PhysicalKey.PageUp or PhysicalKey.PageDown;
+        if (!vertical) preferredX = null;
+        if (!vertical && e.PhysicalKey is not (PhysicalKey.Home or PhysicalKey.End)) upstream = false;
         void Command(Action command)
         {
             e.PreventDefault();
@@ -421,7 +422,9 @@ public sealed partial class EditorSurface
             case PhysicalKey.KeyK when ctrl && !shift: Command(Model.EditLink); return;
             case PhysicalKey.KeyX when ctrl && shift: Command(() => Model.Toggle(Mark.Strike)); return;
             case PhysicalKey.KeyS when ctrl: Command(() => Model.SaveDocument(shift)); return;
+            case PhysicalKey.Insert when ctrl && !shift:
             case PhysicalKey.KeyC or PhysicalKey.KeyX when ctrl: Command(() => Model.Copy(e.PhysicalKey == PhysicalKey.KeyX)); return;
+            case PhysicalKey.Insert when e.Modifiers == KeyModifiers.Shift: Command(() => Model.Paste(false)); return;
             case PhysicalKey.KeyV when ctrl: Command(() => Model.Paste(shift)); return;
             case PhysicalKey.Backspace: Editor.Delete(true, byWord: ctrl); break;
             case PhysicalKey.Delete: Editor.Delete(false, byWord: ctrl); break;
@@ -451,6 +454,9 @@ public sealed partial class EditorSurface
                 break;
             case PhysicalKey.Home or PhysicalKey.End: MoveToEdge(e.PhysicalKey == PhysicalKey.End, ctrl, shift); break;
             case PhysicalKey.ArrowUp or PhysicalKey.ArrowDown: MoveVertical(e.PhysicalKey == PhysicalKey.ArrowDown, shift); break;
+            case PhysicalKey.PageUp or PhysicalKey.PageDown when !e.Modifiers.HasFlag(KeyModifiers.Alt):
+                MovePage(e.PhysicalKey == PhysicalKey.PageDown, shift);
+                break;
             default: return;
         }
         e.PreventDefault();

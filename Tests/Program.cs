@@ -540,11 +540,19 @@ RunDesktop((lifetime, window) =>
     Key(PhysicalKey.KeyV, ctrl);
     Eq(workspace.Editor.Doc.Text, "외부", "external Markdown replaces the selection");
     Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Bold, "external Markdown parsed");
+    Key(PhysicalKey.KeyA, ctrl);
+    Key(PhysicalKey.Insert, ctrl);
+    Eq(window.Clipboard.GetTextAsync().GetAwaiter().GetResult(), "외부", "Ctrl+Insert로 표시 글자 복사");
+    Key(PhysicalKey.End);
+    Key(PhysicalKey.Insert, KeyModifiers.Shift);
+    Eq(Markdown.Write(workspace.Editor.Doc), "**외부외부**", "Shift+Insert로 내부 서식을 유지해 붙여넣기");
+    Key(PhysicalKey.KeyZ, ctrl);
     files.Discard = false;
     Key(PhysicalKey.KeyW, ctrl);
     Eq(workspace.Editor.Doc.Text, "외부", "discard cancelled");
     files.Discard = true;
 
+    PageNavigation.Window(window, Open, Key, ctrl);
     Links.Window(window, Open, Key, ctrl);
     Search.Window(window, Open, Key, ctrl);
     WordEditing.Window(window, Open, Key, ctrl);

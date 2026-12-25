@@ -86,6 +86,10 @@ static class Search
         }
         open("**첫**날 첫날 첫날에");
         var editor = surface.Editor;
+        window.Model.Search.Query = "";
+        Press(PhysicalKey.F3);
+        Eq(window.Input("QueryBox").IsFocused, true, "검색어가 없으면 F3으로 찾기 열기");
+        Press(PhysicalKey.Escape);
         Press(PhysicalKey.KeyF, ctrl);
         Eq(window.Input("QueryBox").IsFocused, true, "첫 Ctrl+F 직후 입력 포커스");
         window.TextInput("첫날");
@@ -104,6 +108,15 @@ static class Search
         Eq(editor.Start, 6, "첫 결과에서 이전은 마지막으로 순환");
         Press(PhysicalKey.Enter);
         Eq(editor.Start, 0, "마지막 결과에서 다음은 첫 결과로 순환");
+        Press(PhysicalKey.F3, KeyModifiers.Shift);
+        Eq((editor.Start, window.Input("QueryBox").IsFocused), (6, true), "검색창에서 Shift+F3으로 이전 결과");
+        Press(PhysicalKey.Escape);
+        Press(PhysicalKey.F3);
+        Eq((editor.Start, window.Visible("FindBar")), (0, false), "검색창을 닫아도 F3으로 다음 결과");
+        Press(PhysicalKey.F3, KeyModifiers.Shift);
+        Eq(editor.Start, 6, "본문에서 Shift+F3으로 이전 결과");
+        Press(PhysicalKey.F3);
+        Press(PhysicalKey.KeyF, ctrl);
         Eq((window.Model.Dirty, editor.CanUndo), (false, false), "검색과 이동은 문서 변경에서 제외");
         Click(window.Get("WordButton"));
         Eq(window.Get("Counter").TextContent, "1 / 2", "단어 단위 버튼으로 즉시 갱신");
@@ -112,6 +125,9 @@ static class Search
         Press(PhysicalKey.Tab);
         Eq(window.Input("ReplacementBox").IsFocused, true, "Tab으로 바꿀 내용 입력");
         window.TextInput("다음");
+        Press(PhysicalKey.F3);
+        Eq((editor.Start, editor.Doc.Text), (3, "첫날 첫날 첫날에"), "바꾸기 입력란에서 F3은 이동만 수행");
+        Press(PhysicalKey.F3, KeyModifiers.Shift);
         Press(PhysicalKey.Enter);
         Eq(editor.Doc.Text, "다음 첫날 첫날에", "바꿀 내용에서 Enter로 한 곳 바꾸기");
         Eq((editor.Start, editor.End), (3, 5), "한 곳 바꾼 뒤 다음 결과 선택");
