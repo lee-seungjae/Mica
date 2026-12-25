@@ -38,6 +38,7 @@ static class NestedLists
 
         Indent();
         Enter();
+        DeleteParent();
         Numbers();
         Clipboard();
         ExternalPaste();
@@ -113,6 +114,59 @@ static class NestedLists
         after.Enter(after: true);
         after.Insert("본문");
         Check(after, "- 부모\n  - 자식\n    - 손자\n\n본문", 0, 1, 2, 0);
+    }
+
+    private static void DeleteParent()
+    {
+        const string source = "- 부모\n   - 자식\n     - 손자\n- 형제";
+        var doc = Markdown.ReadFile(source);
+        var edit = new Editor(doc);
+        edit.Move(2);
+        edit.Delete(false);
+        Check(edit, "- 부모자식\n  - 손자\n- 형제", 0, 1, 0);
+        Eq(edit.Caret, 2, "부모와 자식의 병합 지점에 캐럿 유지");
+        edit.Undo();
+        Eq((edit.Doc, edit.Caret), (doc, 2), "병합과 손자 승격을 한 번에 취소");
+        edit.Redo();
+        edit.Move(edit.Doc.Start(2) - 1);
+        edit.Enter();
+        edit.Insert("추가");
+        Check(edit, "- 부모자식\n  - 손자\n  - 추가\n- 형제", 0, 1, 1, 0);
+
+        foreach (string replacement in new[] { "", "교체" })
+        {
+            edit = new Editor(doc);
+            int anchor = doc.Start(2) - 1;
+            edit.Select(anchor, 0);
+            edit.Insert(replacement);
+            Check(edit, $"- {replacement}\n  - 손자\n- 형제", 0, 1, 0);
+            edit.Undo();
+            Eq((edit.Doc, edit.Anchor, edit.Caret), (doc, anchor, 0), "교체 취소로 원문과 역방향 선택 복원");
+        }
+
+        edit = new Editor(doc);
+        edit.Select(0, doc.Start(1));
+        edit.Delete(false);
+        Check(edit, "- 자식\n  - 손자\n- 형제", 0, 1, 0);
+        edit.Undo();
+        edit.Select(0, doc.Start(2));
+        edit.Delete(true);
+        Check(edit, "- 손자\n- 형제", 0, 0);
+
+        var branch = new Editor(Markdown.Read("- 앞\n- 부모\n  - [x] 자식\n    - 손자\n  - 둘째\n- 형제"));
+        branch.Select(branch.Doc.Start(1), branch.Doc.Start(2));
+        branch.Delete(false);
+        Check(branch, "- 앞\n- [x] 자식\n  - 손자\n- 둘째\n- 형제", 0, 0, 1, 0, 0);
+
+        var quote = new Editor(Markdown.Read("> - 부모\n>   5. 자식\n>   6. 둘째\n> - 형제"));
+        quote.Select(0, quote.Doc.Start(1));
+        quote.Delete(false);
+        Check(quote, "> 5. 자식\n> 6. 둘째\n> - 형제", 0, 0, 0);
+
+        var explicitEmpty = new Editor(Markdown.Read("- 부모\n  - 자식\n    - - 손자\n- 형제"));
+        explicitEmpty.Move(2);
+        explicitEmpty.Delete(false);
+        Check(explicitEmpty, "- 부모자식\n  - - 손자\n- 형제", 0, 2, 0);
     }
 
     private static void Numbers()

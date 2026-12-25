@@ -596,6 +596,14 @@ RunDesktop((lifetime, window) =>
     ClickAt(Center(window.Get("ParagraphButton")));
     Eq((window.Get("H1").IsDisabled, window.Get("Code").IsDisabled), (false, false), "후속 문단에서 제목과 코드 블록 허용");
     Key(PhysicalKey.Escape);
+    Open("- 부모\n   - 자식\n     - 손자\n- 형제");
+    var childX = workspace.GetTextBounds(workspace.Editor.Doc.Start(1)).X;
+    Key(PhysicalKey.End);
+    Key(PhysicalKey.Delete);
+    Eq(Markdown.Write(workspace.Editor.Doc), "- 부모자식\n  - 손자\n- 형제", "부모 끝에서 Delete로 자식 병합");
+    Eq(workspace.GetTextBounds(workspace.Editor.Doc.Start(1)).X, childX, "손자를 원래 자식 위치에 표시");
+    Key(PhysicalKey.KeyZ, ctrl);
+    Eq(workspace.GetTextBounds(workspace.Editor.Doc.Start(2)).X > childX, true, "실행 취소로 손자의 들여쓰기 복원");
     Open("1. [ ] 일\n2. [x] 이");
     var taskText = workspace.GetTextBounds(0);
     ClickAt(InEditor(new Point(taskText.X - 20, taskText.Center.Y)));

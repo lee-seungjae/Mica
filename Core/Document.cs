@@ -239,6 +239,33 @@ public sealed record Document
         return keep == b.Path.Shared() ? b : b with { Path = [.. b.Path[..keep], .. OpenAt(index)[keep..]] };
     }
 
+    // 삭제된 항목의 후속 문단은 그 글머리를 이어받지만, 자식 목록은 한 단계 올라온다.
+    // 여러 조상이 함께 사라지면 원래 경로의 인덱스를 쓸 수 있도록 안쪽부터 처리한다.
+    private void PromoteChildren(ImmutableList<Block>.Builder blocks, int old, int right, int keep)
+    {
+        var path = Blocks[old].Path;
+        int limit = Math.Min(path.Shared(), path.LastIndexOfKind(ContainerKind.List));
+        for (int level = limit - 1; level >= keep; level--)
+        {
+            if (path[level].Kind != ContainerKind.Item) continue;
+            int end = ContainerEnd(old, level);
+            int newEnd = right + (end - old);
+            for (int i = right; i < newEnd; i++)
+                blocks[i] = blocks[i] with { Path = blocks[i].Path.RemoveRange(level - 1, 2) };
+
+            // 승격한 목록과 원래 형제의 기호가 다를 수 있다. 같은 기호는 JoinLists에서 합친다.
+            if (end < Blocks.Count && Blocks[end].Path.Shared() == level)
+            {
+                var next = Blocks[end];
+                var marker = next.Markers.First(m => m.Level == level);
+                blocks[newEnd] = next with
+                {
+                    Path = next.Path.SetItem(level - 1, PathStep.ListStart(new(marker.Symbol, marker.Number)))
+                };
+            }
+        }
+    }
+
     public Document Change(int start, int count, params IEnumerable<Block> replacement)
     {
         var blocks = Blocks.ToBuilder();
@@ -260,7 +287,8 @@ public sealed record Document
             int old = start + count;
             var path = blocks[right].Path;
             int shared = path.Shared();
-            int keep = SurvivingPrefix(start, old);
+            int surviving = SurvivingPrefix(start, old);
+            int keep = surviving;
             for (int i = start; i < right && keep > 0; i++) keep = Math.Min(keep, blocks[i].Path.Shared());
             // 원래의 첫 블록이 그 자리에 남거나 그 단계에서 삽입한 경우에는 구간을 계속 잇는다.
             if (added > 0)
@@ -289,6 +317,7 @@ public sealed record Document
                     ContainerStart(old, keep) < start && added > 0)
                     open = open.SetItem(keep, PathStep.ListStart(list with { First = Blocks[old].Markers.First(m => m.Level == shared).Number }));
                 blocks[right] = blocks[right] with { Path = [.. path[..keep], .. open[keep..]] };
+                PromoteChildren(blocks, old, right, Math.Max(keep, surviving));
             }
         }
         if (blocks.Count == 0) blocks.Add(new(Kind.Body, Rich.Plain(""), ""));
