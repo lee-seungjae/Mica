@@ -18,6 +18,7 @@ static class BlockPaste
     {
         UnclosedFences();
         ParagraphBoundaries();
+        ListBoundaries();
 
         foreach (var (source, kind) in new[]
         {
@@ -73,6 +74,35 @@ static class BlockPaste
         code.Move(2);
         code.Paste("# 제목");
         Check(code, "```cs\nab# 제목cd\n```");
+    }
+
+    private static void ListBoundaries()
+    {
+        foreach (var (source, index, offset, clip, expected) in new[]
+        {
+            ("- [ ] 가\n- [ ] 나", 1, 0, "1. x\n", "- [ ] 가\n1. x\n- [ ] 나"),
+            ("- [ ] 가\n- [x] 나다\n- 라", 1, 1, "1. x", "- [ ] 가\n- [x] 나\n1. x\n- [x] 다\n- 라"),
+            ("- 가\n- 나", 1, 0, "1. x\n2. y\n", "- 가\n1. x\n2. y\n- 나"),
+            ("8. 가\n9. 나\n10. 다", 1, 0, "- x", "8. 가\n- x\n9. 나\n10. 다"),
+            ("> 7. 가\n> 7. [x] 나\n> 7. 다", 1, 0, "- x", "> 7. 가\n> - x\n> 8. [x] 나\n> 7. 다"),
+            ("8) 가\n9) 나", 1, 0, "1. x", "8) 가\n1. x\n9) 나"),
+            ("8) 가\n9) 나", 1, 0, "1) x", "8) 가\n9) x\n10) 나"),
+            ("- 부모\n  * 가\n  * [x] 나", 2, 0, "1. x\n   - y", "- 부모\n  * 가\n  1. x\n     - y\n  * [x] 나"),
+            ("- [ ] 가\n- [ ] 나", 0, 0, "1. x", "1. x\n- [ ] 가\n- [ ] 나"),
+            ("- [ ] 가\n- [ ] 나\n- [ ] 다", 1, 1, "1. x\n", "- [ ] 가\n- [ ] 나\n1. x\n- [ ] 다")
+        })
+        {
+            var original = Markdown.ReadFile(source);
+            var editor = new Editor(original);
+            int caret = original.Start(index) + offset;
+            editor.Move(caret);
+            editor.Paste(clip);
+            Check(editor, expected);
+            editor.Undo();
+            Eq((editor.Doc, editor.Caret), (original, caret), "목록 붙여넣기 한 번에 취소");
+            editor.Redo();
+            Eq(Markdown.Write(editor.Doc), expected, "붙여넣기 다시 실행 후 목록 경계 보존");
+        }
     }
 
     private static void UnclosedFences()

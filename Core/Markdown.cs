@@ -7,7 +7,7 @@ namespace Mica;
 public static partial class Markdown
 {
     private const string ListMarker =
-        @"(?:(?<bullet>[-*+])(?<gap>[ \t]+|$)(?:\[(?<task>[ xX])\](?:[ \t]+|$))?|(?<number>\d{1,9})[.)](?<gap>[ \t]+|$))";
+        @"(?:(?<bullet>[-*+])|(?<number>\d{1,9})[.)])(?<gap>[ \t]+|$)(?:\[(?<task>[ xX])\](?:[ \t]+|$))?";
     private static readonly Regex Prefix = new(
         @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|" + ListMarker + ")");
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
@@ -600,8 +600,9 @@ public static partial class Markdown
     }
 
     // 보존한 글머리의 공백 폭은 새로 추가한 문단과 표 행에도 적용한다.
-    private static void MeasureItems(Block b, string prefix, List<int> widths)
+    private static bool MeasureItems(Block b, string prefix, List<int> widths)
     {
+        bool sameStart = true;
         int cursor = 0, item = 0;
         foreach (var step in b.Path)
         {
@@ -618,6 +619,11 @@ public static partial class Markdown
             if (step.IsStart)
             {
                 var marker = ListPrefix.Match(prefix[cursor..]);
+                // 같은 번호를 반복한 원문도 목록이 나뉘면 새 첫 항목에는 실제 번호를 써야 한다.
+                // 인용이나 부모 글머리 뒤의 번호도 해당 깊이에서 비교한다.
+                var current = b.Markers[item];
+                if (b.Path[current.Level - 1].IsStart && marker.Groups["number"] is { Success: true } number &&
+                    int.Parse(number.Value) != current.Number) sameStart = false;
                 int width = marker.Success ? ContentColumn(marker, Columns(marker.Groups["indent"].ValueSpan)) : 2;
                 if (widths.Count == item) widths.Add(width);
                 else widths[item] = width;
@@ -631,6 +637,7 @@ public static partial class Markdown
             }
             item++;
         }
+        return sameStart;
     }
 
     private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths)
@@ -638,20 +645,20 @@ public static partial class Markdown
         if (b.Path.IsEmpty) { output.Append(value); return; }
         var (first, rest) = Prefixes(b, widths: widths);
         bool keep = b.Source != null && !b.Margins.IsEmpty && b.OriginalPrefix == Prefixes(b).First;
-        // 원문에 모든 번호가 1이어도 첫 항목을 복사해 새 목록을 시작하면 실제 번호를 써야 한다.
-        if (keep && b.IsList && b.Path[^2].IsStart && b.Marker is { Ordered: true } &&
-            ListPrefix.Match(b.Margins[0]).Groups["number"] is { Success: true } number &&
-            int.Parse(number.Value) != b.Number) keep = false;
-        if (!keep && b.Source != null && b.IsList && !b.Margins.IsEmpty && !b.Quoted &&
-            ListPrefix.Match(b.Margins[0]) is { Success: true } original && original.Groups["number"].Success &&
-            b.Marker is { Ordered: true })
-        {
-            var gap = original.Groups["gap"].Value;
-            first = first[..^1] + gap;
-        }
         if (b.Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true }))
         {
-            MeasureItems(b, keep ? b.Margins[0] : first, widths);
+            if (keep) keep = MeasureItems(b, b.Margins[0], widths);
+            if (!keep)
+            {
+                if (b.Source != null && b.IsList && !b.Margins.IsEmpty && !b.Quoted && b.Marker is { Ordered: true } &&
+                    ListPrefix.Match(b.Margins[0]) is { Success: true } original && original.Groups["number"].Success)
+                {
+                    // 번호 뒤 공백은 체크박스 앞에 있다. 들여쓰기는 새 경로에 맞춘다.
+                    var gap = ListPrefix.Match(first).Groups["gap"];
+                    if (gap.Success) first = first[..gap.Index] + original.Groups["gap"].Value + first[(gap.Index + gap.Length)..];
+                }
+                MeasureItems(b, first, widths);
+            }
             rest = Prefixes(b, widths: widths, levels: b.Path.Length).Following;
         }
         int i = 0;
@@ -739,7 +746,7 @@ public static partial class Markdown
 
     private static bool NeedsListGap(Block left, Block right) =>
         right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth) &&
-        (right.Kind == Kind.Number && right.Number != 1 || right.Length == 0 && right.Kind != Kind.Task);
+        (right.Marker is { Ordered: true, Number: not 1 } || right.Length == 0 && right.Kind != Kind.Task);
 
     // 빈 글머리와 첫 하위 블록 사이에 빈 줄을 넣으면 하위 블록이 항목 밖으로 나간다.
     internal static bool NeedsSingleBreak(Block left, Block right) =>

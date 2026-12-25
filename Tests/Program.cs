@@ -455,6 +455,8 @@ RunDesktop((lifetime, window) =>
 
     foreach (var (source, at, fragment, expected) in new[]
     {
+        ("- [ ] 가\n- [ ] 나", 2, "1. x\r\n", "- [ ] 가\n1. x\n- [ ] 나"),
+        ("- [ ] 가\n- [x] 나", 2, "1) [ ] 새 항목\n", "- [ ] 가\n1) [ ] 새 항목\n- [x] 나"),
         ("abcd", 2, "```cs\nvar x = 1;", $"ab\n\n{fence}\n\ncd"),
         ("# 제목\n다음", 2, "## 소제목\n본문", "# 제목\n\n## 소제목\n본문\n\n다음")
     })
@@ -471,8 +473,8 @@ RunDesktop((lifetime, window) =>
         Eq(Encoding.UTF8.GetString(pastedFile.ReadAllBytes()), expected, "붙여넣기 후 파일에 블록 경계 저장");
         window.Model.LoadFixture();
         Eq(workspace.Editor.Doc.Text, pasted.Text, "저장 전후에 각 문단의 글자 유지");
-        Eq(workspace.Editor.Doc.Blocks.Select(b => (b.Kind, b.Language)).SequenceEqual(
-            pasted.Blocks.Select(b => (b.Kind, b.Language))), true, "저장 전후에 블록 종류와 언어 유지");
+        Eq(workspace.Editor.Doc.Blocks.Select(b => (b.Kind, b.Language, b.Marker)).SequenceEqual(
+            pasted.Blocks.Select(b => (b.Kind, b.Language, b.Marker))), true, "저장 전후에 블록 종류와 언어, 목록 기호와 체크 상태 유지");
     }
 
     foreach (string prefix in new[] { "", "## ", "- ", "4) ", "- [x] ", "> " })
@@ -571,6 +573,12 @@ RunDesktop((lifetime, window) =>
     Eq(window.Get("ParagraphLabel").TextContent, "본문", "본문 변환 후 문단 스타일 표시");
     Key(PhysicalKey.KeyZ, ctrl);
     Eq(Markdown.Write(workspace.Editor.Doc), "- 하나\n- > - 둘", "한 번의 실행 취소로 중첩 목록 복원");
+    Open("1. [ ] 일\n2. [x] 이");
+    var taskText = workspace.GetTextBounds(0);
+    ClickAt(InEditor(new Point(taskText.X - 20, taskText.Center.Y)));
+    Eq(Markdown.Write(workspace.Editor.Doc), "1. [x] 일\n2. [x] 이", "번호 작업 항목의 체크박스 클릭");
+    Key(PhysicalKey.KeyZ, ctrl);
+    Eq(Markdown.Write(workspace.Editor.Doc), "1. [ ] 일\n2. [x] 이", "번호 작업 항목 체크 취소");
     Open("- 준비\n- [ ] 숙소\n- [ ] 교통");
     Eq(!window.Get("IndentButton").IsDisabled, false, "첫 항목은 들여쓰기 비활성화");
     Key(PhysicalKey.ArrowDown);

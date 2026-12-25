@@ -15,8 +15,48 @@ static class NumberedLists
         Eq(Numbers(reopened).SequenceEqual(numbers), true, "재열기 후 목록 번호");
     }
 
+    private static void OrderedTasks()
+    {
+        foreach (char symbol in ".)")
+        {
+            var typed = Type($"8{symbol} [x] 완료");
+            Eq((typed.Current.Kind, typed.Current.Done, Markdown.Write(typed.Doc)), (Kind.Task, true, $"8{symbol} [x] 완료"),
+                "직접 입력한 번호 작업 항목의 시작 번호와 구분자 유지");
+            string raw = $"8{symbol} [ ] 일\n9{symbol} [X] 이\n10{symbol} 삼";
+            var editor = new Editor(Markdown.ReadFile(raw));
+            var doc = editor.Doc;
+            Eq(doc.Text, "일\n이\n삼", "번호 작업 항목에서 체크 기호를 본문과 분리");
+            Eq(doc.Blocks.Select(b => (b.Kind, b.Number, b.Done)).SequenceEqual(
+                [(Kind.Task, 8, false), (Kind.Task, 9, true), (Kind.Number, 10, false)]), true, "작업 항목과 일반 항목의 연속 번호");
+            editor.Move(1);
+            editor.Insert("정");
+            Eq(Markdown.Write(editor.Doc), raw.Replace("일", "일정"), "번호 작업 항목 편집 시 체크 기호와 번호 유지");
+            editor.Check(0);
+            string saved = Markdown.Write(editor.Doc);
+            Eq(saved, raw.Replace("[ ] 일", "[x] 일정"), "체크 상태만 변경");
+            var reopened = Markdown.Read(saved);
+            Eq(reopened.Blocks.Select(b => b.Marker).SequenceEqual(editor.Doc.Blocks.Select(b => b.Marker)), true,
+                "번호와 체크 상태를 저장 후 복원");
+            editor.Undo();
+            editor.Undo();
+            Eq(editor.Doc, doc, "번호 작업 항목 변경 취소");
+            editor.Enter();
+            editor.Insert("추가");
+            Eq(Markdown.Write(editor.Doc), $"8{symbol} [ ] 일\n9{symbol} [ ] 추가\n10{symbol} [x] 이\n11{symbol} 삼",
+                "번호 작업 항목 다음에 빈 체크박스를 추가하고 뒤 번호 갱신");
+        }
+        var nested = new Editor(Markdown.Read("8. 부모\n   1) [ ] 자식\n9.   [x] 다음"));
+        nested.Move(2);
+        nested.Enter();
+        nested.Insert("추가");
+        Eq(Markdown.Write(nested.Doc), "8. 부모\n   1) [ ] 자식\n9. 추가\n10.   [x] 다음", "번호 변경 후 체크박스 앞 간격과 자식 항목 유지");
+        var plain = Markdown.Read("1. [x](https://example.org)\n2. [ ]본문\n3. \\[x\\] 문자");
+        Eq(plain.Blocks.All(b => b.Kind == Kind.Number), true, "링크와 일반 대괄호는 체크박스에서 제외");
+    }
+
     public static void Run()
     {
+        OrderedTasks();
         foreach (int start in new[] { 1, 5, 8 })
         {
             var editor = Type($"{start}. one");

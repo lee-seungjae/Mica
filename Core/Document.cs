@@ -120,14 +120,14 @@ public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source =
                ink.Image.Width == image.Width
             ? this with { Content = content } : Edit(content);
     }
-    internal Block As(Kind kind, bool done = false, int number = 1)
+    internal Block As(Kind kind, bool done = false, int number = 1, char delimiter = '.')
     {
         var path = Path;
         if (Leaf == Kind.Cell) path = path[..^1];
         if (kind is Kind.Bullet or Kind.Number or Kind.Task)
         {
             if (IsList) path = path[..^2];
-            path = [.. path, PathStep.ListStart(new(kind == Kind.Number ? '.' : '-', number)),
+            path = [.. path, PathStep.ListStart(new(kind == Kind.Number ? delimiter : '-', number)),
                 PathStep.Item(kind == Kind.Task ? done : null)];
             kind = Kind.Body;
         }

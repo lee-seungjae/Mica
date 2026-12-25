@@ -611,6 +611,15 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 if (i == j && !target.IsEmpty && !(first.IsList && paste.Blocks[0].IsList))
                     right = right with { Path = target.Continued() };
                 if (i < j) right = right with { Path = Doc.AfterRemoval(i + 1, j).Path };
+                // 남은 형제 항목은 원래 기호와 표시 번호로 다시 연다. 같은 기호라면
+                // JoinLists가 붙여넣은 목록과 합쳐서 번호를 이어 준다.
+                int shared = right.Path.Shared();
+                if (shared > 0 && right.Path[shared - 1].Kind == ContainerKind.List)
+                {
+                    var marker = last.Markers.First(m => m.Level == shared);
+                    var list = PathStep.ListStart(new(marker.Symbol, marker.Number));
+                    right = right with { Path = right.Path.SetItem(shared - 1, list) };
+                }
                 blocks.Add(Doc.Reconnect(j, right, blocks[^1]));
             }
         }
@@ -691,13 +700,19 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             "[] " or "[ ] " or "[x] " or "[X] " => Kind.Task,
             "```" when !value.HasImages => Kind.Code,
             "---" when row.Length == at => Kind.Rule,
-            _ when Regex.IsMatch(left, @"^\d{1,9}\. $") => Kind.Number,
+            _ when Regex.IsMatch(left, @"^\d{1,9}[.)] $") => Kind.Number,
             _ => null
         };
         if (kind.HasValue && row.Leaf == Kind.Body && !value.Styles.Take(at).Any(s => s.Has(Mark.Code)))
         {
-            var block = row.Edit(value.Tail(at)).As(kind.Value, left is "[x] " or "[X] ",
-                kind == Kind.Number ? int.Parse(left[..^2]) : 1);
+            var body = row.Edit(value.Tail(at));
+            bool done = left is "[x] " or "[X] ";
+            var block = kind switch
+            {
+                Kind.Number => body.As(Kind.Number, number: int.Parse(left[..^2]), delimiter: left[^2]),
+                Kind.Task when row.IsList => body with { Path = row.Path.SetItem(row.ItemLevel, PathStep.Item(done)) },
+                _ => body.As(kind.Value, done)
+            };
             if (row.IsList && kind is Kind.Number or Kind.Bullet)
                 block = block with { Path = [.. row.Path, .. block.Path[^2..]] };
             int pos = Caret - at;
