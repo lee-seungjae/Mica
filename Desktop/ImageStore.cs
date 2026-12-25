@@ -1,0 +1,214 @@
+using System.Collections.Immutable;
+using System.Runtime.InteropServices;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using SkiaSharp;
+
+namespace Mica;
+
+internal static class ImageStore
+{
+    internal static readonly string[] Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp"];
+    private const int MaxBytes = 64 * 1024 * 1024;
+
+    internal static bool Supported(string name) =>
+        Patterns.Contains("*" + Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
+
+    internal static string FailureMessage(DocumentImage image) =>
+        Uri.TryCreate(image.Target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? "외부 이미지 · 자동으로 불러오지 않습니다" : "이미지 파일을 열 수 없습니다";
+
+    // 문서에서 가져온 주소로 네트워크, 절대 경로, 다른 URI 스킴에 접근하지 않는다.
+    internal static string? Resolve(DocumentImage image, string? directory)
+    {
+        directory = image.Directory ?? directory;
+        if (string.IsNullOrEmpty(directory)) return null;
+        string relative = Uri.UnescapeDataString(image.Target.Split(['?', '#'], 2)[0]).Replace('\\', '/');
+        if (relative.StartsWith('/') || relative.Contains(':') || relative.Any(char.IsControl) ||
+            !Supported(relative)) return null;
+        return Path.GetFullPath(relative, directory);
+    }
+
+    internal static Document Bind(Document doc, string? directory)
+    {
+        if (directory == null || !doc.Blocks.Any(b => b.Image is { Directory: null, Data.IsEmpty: true })) return doc;
+        var blocks = doc.Blocks.ConvertAll(b => b.Image is { Directory: null, Data.IsEmpty: true } image
+            ? b with { Image = image with { Directory = directory } } : b);
+        return new(blocks, doc.NewLine, doc.Preamble);
+    }
+
+    private static async Task<byte[]> Read(Stream stream, CancellationToken token)
+    {
+        if (stream.CanSeek && stream.Length > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
+        using var data = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, token)) > 0)
+        {
+            if (data.Length + read > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
+            data.Write(buffer, 0, read);
+        }
+        return data.ToArray();
+    }
+
+    private static void CheckSize(int width, int height)
+    {
+        if ((long)width * height > 50_000_000)
+            throw new InvalidDataException("이미지가 5천만 픽셀을 넘습니다.");
+    }
+
+    private static Bitmap Decode(byte[] bytes)
+    {
+        // 압축된 파일이 작아도 디코딩한 크기는 클 수 있으므로 먼저 헤더를 확인한다.
+        using var codec = SKCodec.Create(new MemoryStream(bytes, false));
+        if (codec == null || codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg or
+            SKEncodedImageFormat.Gif or SKEncodedImageFormat.Webp or SKEncodedImageFormat.Bmp))
+            throw new InvalidDataException("지원하지 않거나 손상된 이미지입니다.");
+        CheckSize(codec.Info.Width, codec.Info.Height);
+        using var stream = new MemoryStream(bytes, false);
+        return new Bitmap(stream);
+    }
+
+    private static DocumentImage Pending(string name, byte[] bytes) =>
+        new(Path.GetFileNameWithoutExtension(name), "assets/" + Uri.EscapeDataString(name))
+        {
+            Data = ImmutableCollectionsMarshal.AsImmutableArray(bytes)
+        };
+
+    internal static async Task<DocumentImage> Import(IStorageFile file)
+    {
+        if (!Supported(file.Name)) throw new InvalidDataException("지원하지 않는 이미지 형식입니다.");
+        await using var input = await file.OpenReadAsync();
+        var data = await Read(input, default);
+        await Task.Run(() => Decode(data).Dispose());
+        return Pending(Path.GetFileName(file.Name), data);
+    }
+
+    internal static DocumentImage Screenshot(Bitmap bitmap)
+    {
+        CheckSize(bitmap.PixelSize.Width, bitmap.PixelSize.Height);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, PngBitmapEncoderOptions.Default);
+        if (stream.Length > MaxBytes) throw new InvalidDataException("이미지 파일이 64MB를 넘습니다.");
+        return Pending($"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png", stream.ToArray()) with { Alt = "스크린샷" };
+    }
+
+    internal static async Task<Bitmap> Load(DocumentImage image, string? directory, CancellationToken token = default)
+    {
+        byte[] data;
+        if (!image.Data.IsEmpty)
+            data = ImmutableCollectionsMarshal.AsArray(image.Data)!;
+        else
+        {
+            var path = Resolve(image, directory) ?? throw new FileNotFoundException();
+            await using var stream = File.OpenRead(path);
+            data = await Read(stream, token);
+        }
+        return await Task.Run(() => Decode(data), token);
+    }
+
+    // 먼저 필요한 이미지를 저장한다. 성공한 뒤에만 해당 상대 경로를 본문에 기록한다.
+    internal static async Task<Document> Prepare(Document doc, string? directory)
+    {
+        if (!doc.Blocks.Any(b => b.Image != null)) return doc;
+        var blocks = doc.Blocks.ToBuilder();
+        var paths = new Dictionary<DocumentImage, string>();
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var block = blocks[i];
+            if (block.Image is not { } image) continue;
+            var original = Resolve(image, null);
+            if (image.Data.IsEmpty && (image.Directory == directory || original == null || !File.Exists(original)))
+                continue;
+            if (directory == null) throw new IOException("이미지가 있는 문서는 로컬 폴더에 저장해 주세요.");
+            if (!paths.TryGetValue(image, out var target))
+            {
+                var bytes = image.Data;
+                if (bytes.IsEmpty)
+                {
+                    // 다른 이름으로 저장할 때는 실제 이미지인지 확인한 파일만 새 폴더에 복사한다.
+                    await using var input = File.OpenRead(original!);
+                    var data = await Read(input, default);
+                    await Task.Run(() => Decode(data).Dispose());
+                    bytes = ImmutableCollectionsMarshal.AsImmutableArray(data);
+                }
+                string name = Path.GetFileName(original ?? Uri.UnescapeDataString(image.Target));
+                target = await Store(directory, name, bytes);
+                paths.Add(image, target);
+            }
+            blocks[i] = block with
+            {
+                Source = target == image.Target ? block.Source : null,
+                Image = image with { Target = target, Data = [], Directory = directory }
+            };
+        }
+        return paths.Count == 0 ? doc : new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
+    }
+
+    private static string? FindExisting(string folder, string name, ImmutableArray<byte> data)
+    {
+        var bytes = ImmutableCollectionsMarshal.AsArray(data)!;
+        bool png = name.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+        using var original = png ? SKCodec.Create(new MemoryStream(bytes, false)) : null;
+        using var pixels = original == null ? null : new LazyBitmap(original);
+        foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
+        {
+            if (!Supported(file.Name) || file.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                file.Length > MaxBytes) continue;
+            try
+            {
+                if (file.Length == bytes.Length && bytes.AsSpan().SequenceEqual(File.ReadAllBytes(file.FullName)))
+                    return file.Name;
+                // 클립보드에서 다시 인코딩한 PNG에는 sRGB 정보가 추가될 수 있다.
+                // 정지 이미지의 크기와 방향을 먼저 확인하고, 실제 픽셀까지 같은 경우만 재사용한다.
+                if (original == null || !file.Extension.Equals(".png", StringComparison.OrdinalIgnoreCase)) continue;
+                using var candidate = SKCodec.Create(file.FullName);
+                if (candidate?.EncodedFormat != SKEncodedImageFormat.Png || original.EncodedFormat != SKEncodedImageFormat.Png ||
+                    candidate.Info.Size != original.Info.Size || candidate.EncodedOrigin != original.EncodedOrigin ||
+                    candidate.FrameCount > 1 || original.FrameCount > 1 ||
+                    candidate.Info.ColorSpace is { IsSrgb: false } || original.Info.ColorSpace is { IsSrgb: false }) continue;
+                using var bitmap = SKBitmap.Decode(candidate);
+                if (bitmap != null && pixels!.Value is { } source && bitmap.ColorType == source.ColorType &&
+                    bitmap.GetPixelSpan().SequenceEqual(source.GetPixelSpan())) return file.Name;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 다른 문서가 쓰는 중이거나 읽을 수 없는 파일은 재사용하지 않는다.
+            }
+        }
+        return null;
+    }
+
+    private sealed class LazyBitmap(SKCodec codec) : IDisposable
+    {
+        private SKBitmap? bitmap;
+        public SKBitmap? Value => bitmap ??= SKBitmap.Decode(codec);
+        public void Dispose() => bitmap?.Dispose();
+    }
+
+    private static async Task<string> Store(string directory, string name, ImmutableArray<byte> data)
+    {
+        string folder = Path.Combine(directory, "assets");
+        if (Path.GetFileName(name) != name || !Supported(name) || name.Contains(':') ||
+            (Directory.CreateDirectory(folder).Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("이미지를 저장할 폴더와 파일 이름을 확인해 주세요.");
+        static string Relative(string file) => "assets/" + Uri.EscapeDataString(file);
+        // 같은 이름이어도 내용이 다르면 별도 파일로 둔다. 다른 문서가 참조하는 파일은 건드리지 않는다.
+        var existing = await Task.Run(() => FindExisting(folder, name, data));
+        if (existing != null) return Relative(existing);
+        string temp = Path.Combine(folder, $".mica-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await stream.WriteAsync(data.AsMemory());
+            for (int n = 1; ; n++)
+            {
+                var candidate = n == 1 ? name : $"{Path.GetFileNameWithoutExtension(name)}-{n}{Path.GetExtension(name)}";
+                var path = Path.Combine(folder, candidate);
+                try { File.Move(temp, path); return Relative(candidate); }
+                catch (IOException) when (File.Exists(path) || Directory.Exists(path)) { }
+            }
+        }
+        finally { File.Delete(temp); }
+    }
+}

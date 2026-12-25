@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Mica;
 
-public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule }
+public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule, Image }
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
 
 public readonly record struct Ink(Mark Marks, string? Link = null)
@@ -34,11 +34,24 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
 // 같은 문단의 다른 줄을 편집해도 수정하지 않은 줄은 원문 그대로 보존한다.
 internal readonly record struct SourceLine(int Start, int Length, string Raw, string Eol);
 
+// 저장 전에는 원본 파일 바이트를 공유한다. 저장 후에는 문서를 옮기거나 실행 취소해도
+// 상대 경로의 기준을 잃지 않도록 해당 경로를 읽은 디렉터리를 기억한다.
+public sealed record DocumentImage(string Alt, string Target)
+{
+    public ImmutableArray<byte> Data { get; init; } = [];
+    public string? Directory { get; init; }
+    internal string Title { get; init; } = "";
+
+    // 개체 대체 문자는 이미지 앞뒤의 두 캐럿 위치를 구분할 때만 쓴다.
+    public Block AsBlock(string eol) => new(Kind.Image, Rich.Plain("\uFFFC"), eol) { Image = this };
+}
+
 // Eol에는 다음 블록까지의 줄바꿈과 빈 줄이 모두 들어 있다.
 public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source = null,
     bool Done = false, int Number = 1, string Language = "", int Depth = 0)
 {
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
+    public DocumentImage? Image { get; init; }
     internal string? UnclosedFence { get; init; }
     internal char NumberDelimiter { get; init; } = '.';
     // 원문에 모두 1을 쓴 목록도 있으므로 열었을 때의 표시 번호를 기준으로 변경 여부를 판단한다.
@@ -50,6 +63,7 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     public string Text => Content.Text;
     public int Length => Content.Length;
     public bool IsMermaid => Kind == Kind.Code && Language.Equals("mermaid", StringComparison.OrdinalIgnoreCase);
+    public bool IsFigure => Kind == Kind.Image || IsMermaid;
     public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
     public Block Edit(Rich value)
     {
@@ -105,6 +119,7 @@ internal sealed class ListPath
 public sealed record Document(ImmutableList<Block> Blocks, string NewLine, string Preamble = "")
 {
     public string Text { get; } = string.Join('\n', Blocks.Select(b => b.Text));
+    public string PlainText => string.Join('\n', Blocks.Select(b => b.Image?.Alt ?? b.Text));
     public int Start(int index) => Blocks.Take(index).Sum(b => b.Length + 1);
     public (int Index, int Offset) Locate(int position)
     {

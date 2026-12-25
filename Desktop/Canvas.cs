@@ -62,9 +62,9 @@ public sealed partial class EditorSurface
 
     private void DrawRow(Row r)
     {
-        if (r.Diagram is { } diagram)
+        if (r.Figure is { } figure)
         {
-            DrawDiagram(r, diagram);
+            DrawFigure(r, figure);
             return;
         }
         var b = r.Block;

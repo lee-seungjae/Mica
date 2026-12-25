@@ -21,7 +21,7 @@ public sealed class SearchResults
         int start = 0, index = 0;
         foreach (var block in source.Blocks)
         {
-            if (!block.IsMermaid && block.Kind != Kind.Rule)
+            if (!block.IsFigure && block.Kind != Kind.Rule)
             {
                 var text = block.Text;
                 int at = text.IndexOf(query, comparison);

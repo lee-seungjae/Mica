@@ -17,7 +17,7 @@ public sealed partial class EditorSurface
     private bool upstream;
     private double? preferredX;
     private sealed record LayoutEntry(double Width, TextLayout Layout, InlineCode? Code);
-    private sealed record Row(Block Block, LayoutEntry Entry, int Start, double X, double Y, double Width, DiagramSlot? Diagram)
+    private sealed record Row(Block Block, LayoutEntry Entry, int Start, double X, double Y, double Width, FigureSlot? Figure)
     {
         public TextLayout Layout => Entry.Layout;
         private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
@@ -30,16 +30,16 @@ public sealed partial class EditorSurface
             return Entry.Code?.Source(index, character: true) ?? index;
         }
 
-        public double Height => Diagram == null ? Layout.Height :
-            Diagram.Error != null ? Layout.Height + 50 : Diagram.Ratio > 0 ? Math.Ceiling(Width * Diagram.Ratio) : 62;
+        public double Height => Figure == null ? Layout.Height :
+            Figure.Error != null ? Layout.Height + 50 : Figure.Ratio > 0 ? Math.Ceiling(Width * Figure.Ratio) : 62;
         public double Bottom => Y + Height;
         public Rect Box => new(X, Y, Width, Height);
-        public int LineAt(int offset, bool trailing) => Diagram != null ? 0 :
+        public int LineAt(int offset, bool trailing) => Figure != null ? 0 :
             Layout.GetLineIndexFromCharacterIndex(Display(Math.Clamp(offset - Start, 0, Block.Length)), trailing);
 
         public Rect Caret(int offset, bool trailing = false)
         {
-            if (Diagram != null) return new Rect(offset <= Start ? X : X + Width, Y, 1.8, Math.Min(Height, 28));
+            if (Figure != null) return new Rect(offset <= Start ? X : X + Width, Y, 1.8, Math.Min(Height, 28));
             var index = LineAt(offset, trailing);
             var lines = Layout.TextLines;
             var line = lines[index];
@@ -53,7 +53,7 @@ public sealed partial class EditorSurface
         {
             int from = Math.Max(0, a - Start), to = Math.Min(b - Start, Block.Length);
             if (from >= to) yield break;
-            if (Diagram != null) { yield return Box; yield break; }
+            if (Figure != null) { yield return Box; yield break; }
             int first = Display(from);
             foreach (var rect in Layout.HitTestTextRange(first, Display(to) - first))
                 yield return rect.Translate(new Vector(X, Y));
@@ -65,7 +65,7 @@ public sealed partial class EditorSurface
 
         public int HitLine(int index, double x, out bool trailing)
         {
-            if (Diagram != null)
+            if (Figure != null)
             {
                 trailing = false;
                 return x < Box.Center.X ? Start : Start + Block.Length;
@@ -137,9 +137,11 @@ public sealed partial class EditorSurface
         }
         var style = StyleFor(block, default);
         var (display, overrides, code) = PrepareText(block, style.FontRenderingEmSize);
-        if (block.IsMermaid)
+        if (block.Image is { } image)
+            display = figures[block].Error == null ? "" : image.Alt;
+        else if (block.IsMermaid)
         {
-            if (diagrams[block].Error == null) display = "";
+            if (figures[block].Error == null) display = "";
             else if (display.Length > 50000) display = display[..1000] + "…";
         }
         var layout = new TextLayout(display, style.Typeface, style.FontRenderingEmSize, style.ForegroundBrush,
@@ -170,16 +172,17 @@ public sealed partial class EditorSurface
         int pos = 0;
         foreach (var block in Editor.Doc.Blocks)
         {
-            bool panel = block.Kind is Kind.Quote or Kind.Code;
-            var diagram = SlotFor(block);
+            bool panel = block.Kind is Kind.Quote or Kind.Code or Kind.Image;
+            var figure = SlotFor(block);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
             double indent = block.IsList ? Math.Min(31 + 28d * block.Depth, Math.Max(31, width - 100))
-                : panel && diagram == null ? 19 : 0;
-            double w = Math.Max(40, width - indent - (panel && diagram == null ? 19 : 0));
-            var layout = Layout(block, diagram == null ? w : Math.Max(20, w - 24));
+                : panel && figure == null ? 19 : 0;
+            double w = Math.Max(40, width - indent - (panel && figure == null ? 19 : 0));
+            if (figure != null) w = Math.Min(w, figure.NaturalWidth);
+            var layout = Layout(block, figure == null ? w : Math.Max(20, w - 24));
             if (panel) y += 14;
             if (IsHeading(block) && pos > 0) y += 20;
-            rows.Add(new(block, layout, pos, x + indent, y, w, diagram));
+            rows.Add(new(block, layout, pos, x + indent, y, w, figure));
             y += Math.Ceiling(rows[^1].Height) + (panel ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10);
             pos += block.Length + 1;
         }
@@ -187,7 +190,7 @@ public sealed partial class EditorSurface
         double offset = scroll;
         // 세로로 긴 도표의 아래쪽을 더블클릭해도 첫 클릭이 스크롤을 옮기지 않게 한다.
         var active = rows[Editor.Row];
-        if (reveal && !(active.Diagram != null && active.Y < viewport.Bottom + offset && active.Bottom > offset))
+        if (reveal && !(active.Figure != null && active.Y < viewport.Bottom + offset && active.Bottom > offset))
         {
             var caret = active.Caret(Editor.Caret, upstream);
             if (caret.Bottom - offset > viewport.Bottom - 15) offset = caret.Bottom - viewport.Bottom + 15;
@@ -205,8 +208,8 @@ public sealed partial class EditorSurface
             for (int i = 0; i < rows.Count; i++) rows[i] = rows[i] with { Y = rows[i].Y - offset };
         // 멀어진 그림은 높이만 유지한다. 다시 보이면 디스크 캐시에서 읽는다.
         foreach (var row in rows)
-            if (row.Diagram != null && (row.Bottom < -size.Height || row.Y > size.Height * 2))
-                row.Diagram.Dispose();
+            if (row.Figure != null && (row.Bottom < -size.Height || row.Y > size.Height * 2))
+                row.Figure.Dispose();
         arranged = Editor.Doc;
         arrangedSize = size;
         reveal = false;
@@ -246,7 +249,7 @@ public sealed partial class EditorSurface
     private (int Start, int End) HitRange(Point point, bool paragraph)
     {
         var row = NearestRow(point);
-        if (paragraph || row.Diagram != null) return (row.Start, row.Start + row.Block.Length);
+        if (paragraph || row.Figure != null) return (row.Start, row.Start + row.Block.Length);
         // 글자의 오른쪽 절반도 같은 단어에 속한다. 캐럿의 반올림된 위치를 쓰지 않는다.
         int offset = Math.Clamp(row.CharacterAt(point, out _), 0, row.Block.Length);
         return Editor.WordAt(row.Start + offset);
@@ -270,7 +273,7 @@ public sealed partial class EditorSurface
         double x = preferredX ??= GetCaretRect().X;
         int step = down ? 1 : -1;
         int line = row.LineAt(Editor.Caret, upstream) + step;
-        if (row.Diagram != null || line < 0 || line >= row.Layout.TextLines.Count)
+        if (row.Figure != null || line < 0 || line >= row.Layout.TextLines.Count)
         {
             index += step;
             if (index < 0 || index >= rows.Count) return;
@@ -287,7 +290,7 @@ public sealed partial class EditorSurface
         var row = rows[Editor.Row];
         var line = row.Layout.TextLines[row.LineAt(Editor.Caret, upstream)];
         int target = document ? (end ? Length : 0) :
-            row.Start + (row.Diagram != null ? (end ? row.Block.Length : 0) : (end ? row.EndOf(line) : row.StartOf(line)));
+            row.Start + (row.Figure != null ? (end ? row.Block.Length : 0) : (end ? row.EndOf(line) : row.StartOf(line)));
         bool trailing = !document && end && line.NewLineLength == 0 && target < row.Start + row.Block.Length;
         MoveVisualCaret(target, extend, trailing);
     }

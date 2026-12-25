@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.TextInput;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 
 namespace Mica;
 
@@ -27,6 +28,9 @@ public sealed partial class EditorSurface : Control
     {
         Focusable = true;
         ClipToBounds = true;
+        DragDrop.SetAllowDrop(this, true);
+        DragDrop.AddDragOverHandler(this, DragImages);
+        DragDrop.AddDropHandler(this, DropImages);
         TextInputOptions.SetMultiline(this, true);
         TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
         ime = new ImeClient(this);
@@ -54,8 +58,8 @@ public sealed partial class EditorSurface : Control
 
     internal void ReleaseResources()
     {
-        foreach (var slot in diagrams.Values) slot.Dispose();
-        diagrams.Clear();
+        foreach (var slot in figures.Values) slot.Dispose();
+        figures.Clear();
         DiagramRenderer.Dispose();
         ClearLayoutCache();
         textCursor.Dispose();
@@ -86,7 +90,7 @@ public sealed partial class EditorSurface : Control
         }
         if (!ReferenceEquals(arranged, Editor.Doc))
         {
-            PruneDiagrams();
+            PruneFigures();
             ResetNavigation();
         }
         Refresh();
@@ -158,7 +162,7 @@ public sealed partial class EditorSurface : Control
         {
             if (row.Y > point.Y) break;
             if (row.Bottom <= point.Y) continue;
-            if (row.Diagram != null) return null;
+            if (row.Figure != null) return null;
             int index = row.CharacterAt(point, out bool inside);
             return inside && (uint)index < (uint)row.Block.Length ? row.Block.Content.Styles[index].Link : null;
         }
@@ -185,6 +189,26 @@ public sealed partial class EditorSurface : Control
         if (pointer?.Captured == this) pointer.Capture(null);
     }
 
+    private IStorageFile[] DroppedFiles(DragEventArgs e) => Model.Busy ? [] :
+        e.DataTransfer.TryGetFiles()?.OfType<IStorageFile>().Where(file => ImageStore.Supported(file.Name)).ToArray() ?? [];
+
+    private void DragImages(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = DroppedFiles(e).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void DropImages(object? sender, DragEventArgs e)
+    {
+        var files = DroppedFiles(e);
+        e.DragEffects = files.Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+        if (files.Length == 0) return;
+        Focus();
+        ime.Finish();
+        Model.DropImages(files, Hit(e.GetPosition(this), out _));
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (Model.Busy || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
@@ -193,12 +217,16 @@ public sealed partial class EditorSurface : Control
         ime.Finish();
         preferredX = null;
         var point = e.GetPosition(this);
-        if (DiagramAt(point) is int index)
+        if (FigureAt(point) is int index)
         {
             var row = rows[index];
             Editor.Select(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Editor.Anchor : row.Start, row.Start + row.Block.Length);
             e.Handled = true;
-            if (e.ClickCount == 2) DiagramRequested?.Invoke();
+            if (e.ClickCount == 2)
+            {
+                if (row.Block.Image != null) Model.ImageCommand();
+                else DiagramRequested?.Invoke();
+            }
             return;
         }
         pressedPointer = e.Pointer;
@@ -244,7 +272,7 @@ public sealed partial class EditorSurface : Control
         }
         var link = LinkAt(point);
         ShowLinkHint(link);
-        Cursor = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null || DiagramAt(point) != null
+        Cursor = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null || FigureAt(point) != null
             ? handCursor : textCursor;
     }
 
@@ -305,6 +333,9 @@ public sealed partial class EditorSurface : Control
                 Editor.BeginImeReplacement();
                 break;
             case Key.Delete: Editor.Delete(false, byWord: ctrl); break;
+            case Key.F2 when Editor.Current.Image != null:
+            case Key.Enter when !ctrl && !shift && Editor.Current.Image != null && Editor.HasSelection:
+                Command(Model.ImageCommand); return;
             case Key.F2 when Editor.Current.IsMermaid:
             case Key.Enter when !ctrl && !shift && Editor.Current.IsMermaid:
                 Command(() => DiagramRequested?.Invoke()); return;

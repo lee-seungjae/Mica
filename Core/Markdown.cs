@@ -13,6 +13,9 @@ public static class Markdown
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}|~{3,})(.*)$");
     private static readonly Regex Rule = new(@"^ {0,3}(-{3,}|\*{3,}|_{3,})[ \t]*$");
+    private static readonly Regex ImageLine = new(
+        """^ {0,3}!\[(?<alt>(?:\\.|[^\]\\])*)\]\([ \t]*(?:<(?<path>[^<>]+)>|(?<path>(?:\\.|[^\s()\\]|\([^()]*\))+))(?<title>[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?[ \t]*\)[ \t]*$""",
+        RegexOptions.NonBacktracking);
     private static readonly Regex LinkDestination = new(
         @"\G\((?:<(?<url>[^<>\n]+)>|(?<url>(?:[^()\n]|\([^()\n]*\))+))\)");
     private const string Escapable = @"\`*_~[]#>-+.!()|<&";
@@ -91,6 +94,12 @@ public static class Markdown
                 block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
                     { UnclosedFence = end == count ? marker : null };
                 i = Math.Min(end, count - 1);
+            }
+            else if (ImageLine.Match(raw) is { Success: true } image)
+            {
+                string alt = Regex.Replace(image.Groups["alt"].Value, @"\\([\\\[\]*_`~<&])", "$1");
+                block = new DocumentImage(alt, image.Groups["path"].Value)
+                    { Title = image.Groups["title"].Value }.AsBlock("");
             }
             else if (Rule.IsMatch(raw))
                 block = new(Kind.Rule, Rich.Plain(""), "");
@@ -190,6 +199,7 @@ public static class Markdown
 
     private static bool Continues(Kind kind, string current, string next, int column = 2)
     {
+        if (ImageLine.IsMatch(next)) return false;
         if (kind == Kind.Quote) return Prefix.Match(next).Groups["quote"].Success;
         if (kind is Kind.Bullet or Kind.Task or Kind.Number)
         {
@@ -395,6 +405,8 @@ public static class Markdown
 
     private static bool NeedsParagraphGap(Block left, Block right, ListPath path)
     {
+        if (left.Kind == Kind.Image || right.Kind == Kind.Image)
+            return left.Source == null || right.Source == null;
         // 내어쓰기만으로 기존 형제가 새 부모와 자식이 될 수 있다. 원래 붙어 있던 원문만 예외로 둔다.
         if (NeedsListGap(left, right))
             return !right.OriginalTightStart || left.Source == null || right.Source == null || right.OriginalNumber != right.Number ||
@@ -444,6 +456,12 @@ public static class Markdown
     private static string Serialize(Block b, string nl, int indent = 0, int column = 0)
     {
         if (b.Source is { } source) return source;
+        if (b.Image is { } image)
+        {
+            var alt = Regex.Replace(image.Alt.ReplaceLineEndings(" "), @"[\\\[\]*_`~<&]", @"\$0");
+            var path = image.Target.Any(char.IsWhiteSpace) ? $"<{image.Target}>" : image.Target;
+            return $"![{alt}]({path}{image.Title})";
+        }
         if (b.Kind == Kind.Rule) return "---";
         if (b.Kind == Kind.Code)
         {

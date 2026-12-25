@@ -24,6 +24,13 @@ public sealed partial class MainWindow : Window
         Model.LinkRequested += ShowLinkEditor;
         Model.EditorChanged += CloseLinkEditor;
         Surface.DiagramRequested += ShowDiagram;
+        Model.ImageRequested += () => Model.EditImage(async image =>
+        {
+            var dialog = new ImageDialog(image, Model.ImageDirectory, Model.Dialogs);
+            var result = await dialog.ShowDialog<DocumentImage?>(this);
+            Surface.Focus();
+            return result;
+        });
         Model.Search.FocusEditor += () => Surface.Focus();
         Model.Search.ResultsChanged += UpdateSearch;
         FindBar.SizeChanged += (_, _) => UpdateSearch();

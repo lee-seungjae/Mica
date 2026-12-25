@@ -51,7 +51,7 @@ public sealed class SearchViewModel : INotifyPropertyChanged
     {
         origin = Editor.Start;
         ShowReplace = replace;
-        if (useSelection && Editor.HasSelection && !Editor.Current.IsMermaid &&
+        if (useSelection && Editor.HasSelection && !Editor.Current.IsFigure &&
             !Editor.Doc.Text.AsSpan(Editor.Start, Editor.End - Editor.Start).Contains('\n'))
             Query = Editor.SelectedText;
         IsOpen = true;

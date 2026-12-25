@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Platform.Storage;
 
 namespace Mica;
 
@@ -53,6 +54,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     }
 
     internal IDocumentDialogs Dialogs { get; set; }
+    internal string? ImageDirectory => file?.Directory;
     public SearchViewModel Search { get; }
     internal IClipboard? Clipboard { get; set; }
     internal Func<Uri, Task<bool>> LaunchUri { get; set; }
@@ -64,8 +66,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     {
         get
         {
+            if (Editor.Current.Image != null && Editor.End - Editor.Start == 1 && Editor.Start == Editor.Doc.Start(Editor.Row))
+                return "이미지 선택";
             var text = Editor.HasSelection ? Editor.SelectedText : Editor.Doc.Text;
-            return (text.Length - text.Count(c => c == '\n')).ToString("N0") + (Editor.HasSelection ? "자 선택" : "자");
+            return (text.Length - text.Count(c => c is '\n' or '\uFFFC')).ToString("N0") + (Editor.HasSelection ? "자 선택" : "자");
         }
     }
     public bool CanUndo => Editor.CanUndo;
@@ -85,6 +89,32 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool Quote => Editor.Current.Kind == Kind.Quote;
     public string ParagraphStyle => Editor.Current.IsMermaid ? "Mermaid" : Title(Editor.Current.Kind);
     public string DiagramAction => Editor.Current.IsMermaid ? "Mermaid 편집" : "Mermaid 삽입";
+    public string ImageAction => Editor.Current.Image != null ? "이미지 편집" : "이미지 삽입";
+    internal event Action? ImageRequested;
+
+    public void ImageCommand()
+    {
+        if (Editor.Current.Image != null) ImageRequested?.Invoke();
+        else Run(async () => await InsertFiles(await Dialogs.PickImages(true)));
+    }
+
+    internal void EditImage(Func<DocumentImage, Task<DocumentImage?>> dialog) => Run(async () =>
+    {
+        if (Editor.Current.Image is { } image && await dialog(image) is { } result)
+            Editor.EditImage(result);
+    });
+
+    internal void DropImages(IReadOnlyList<IStorageFile> files, int position) =>
+        Run(() => InsertFiles(files, position));
+
+    private async Task InsertFiles(IReadOnlyList<IStorageFile> files, int? position = null)
+    {
+        if (files.Count == 0) return;
+        var images = new List<DocumentImage>();
+        foreach (var image in files) images.Add(await ImageStore.Import(image));
+        if (position.HasValue) Editor.Move(position.Value);
+        Editor.InsertImages(images);
+    }
     internal void EditDiagram(Func<string, Task<string?>> dialog) => Run(async () =>
     {
         var block = Editor.Current;
@@ -100,6 +130,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         Kind.Number => "번호 목록",
         Kind.Code => "코드 블록",
         Kind.Rule => "구분선",
+        Kind.Image => "이미지",
         _ => "인용문"
     };
 
@@ -208,7 +239,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private void Load(DocumentFile? target, string text)
     {
         bom = text.StartsWith('\uFEFF');
-        var document = Markdown.Read(bom ? text[1..] : text);
+        var document = ImageStore.Bind(Markdown.Read(bom ? text[1..] : text), target?.Directory);
         SetFile(target, document);
         Editor = new Editor(document);
     }
@@ -237,7 +268,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         if (target == null) return;
         try
         {
-            var snapshot = Editor.Doc;
+            var original = Editor.Doc;
+            var bound = ImageStore.Bind(original, ImageDirectory ?? target.Directory);
+            var snapshot = await ImageStore.Prepare(bound, target.Directory);
             var data = Utf8.GetBytes((bom ? "\uFEFF" : "") + Markdown.Write(snapshot));
             await using (var stream = await target.OpenWriteAsync())
             {
@@ -245,6 +278,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
                 if (stream.CanSeek && stream.Length > data.Length) stream.SetLength(data.Length);
             }
             SetFile(target, snapshot);
+            Editor.AcceptImagePaths(original, snapshot);
             status = "저장 완료";
             Changed(nameof(FileName));
             Changed(nameof(Dirty));
@@ -257,12 +291,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         if (!Editor.HasSelection || Clipboard is not { } clipboard) return;
         Run(async () =>
         {
-            var item = DataTransferItem.CreateText(Editor.SelectedText);
-            item.Set(Fragment, Editor.CopySelection());
+            var fragment = ImageStore.Bind(Editor.CopySelection(), ImageDirectory);
+            var item = DataTransferItem.CreateText(fragment.PlainText);
+            item.Set(Fragment, fragment);
+            if (fragment.Blocks is [{ Image: { } image }])
+            {
+                // 파일을 찾을 수 없어도 대체 텍스트와 내부 이미지 참조는 복사한다.
+                try { item.SetBitmap(await ImageStore.Load(image, ImageDirectory)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+            }
             var data = new DataTransfer();
             data.Add(item);
             await clipboard.SetDataAsync(data);
-            if (cut) Editor.Insert("");
+            if (cut) Editor.Delete(false);
         });
     }
 
@@ -272,6 +313,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         if (!plain && await clipboard.TryGetInProcessDataAsync() is { } local &&
             await local.TryGetValueAsync(Fragment) is { } fragment)
             Editor.Paste(fragment);
+        else if (!plain && await clipboard.TryGetFilesAsync() is { Length: > 0 } files &&
+            files.OfType<IStorageFile>().Where(f => ImageStore.Supported(f.Name)).ToArray() is { Length: > 0 } images)
+            await InsertFiles(images);
+        else if (!plain && await clipboard.TryGetBitmapAsync() is { } bitmap)
+        {
+            using (bitmap) Editor.InsertImages([ImageStore.Screenshot(bitmap)]);
+        }
         else if (await clipboard.TryGetTextAsync() is { Length: > 0 } text)
         {
             if (plain) Editor.Insert(text, false);
