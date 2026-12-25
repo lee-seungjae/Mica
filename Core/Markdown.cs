@@ -122,6 +122,15 @@ public static class Markdown
             !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
     }
 
+    // GFM에서 밑줄 묶음의 바깥쪽은 줄 경계, 공백, 구두점 또는 기호여야 한다.
+    // 여는 쪽과 닫는 쪽 모두 같은 기준을 쓰며 별표는 단어 안에서도 허용한다.
+    internal static bool UnderscoreBoundary(string text, int outside)
+    {
+        if ((uint)outside >= (uint)text.Length) return true;
+        if (outside > 0 && char.IsSurrogatePair(text, outside - 1)) outside--;
+        return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) || char.IsSymbol(text, outside);
+    }
+
     // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
     public static Rich Parse(string text, Ink parent = default, int depth = 0)
     {
@@ -168,6 +177,14 @@ public static class Markdown
             {
                 int n = 1;
                 while (i + n < text.Length && text[i + n] == c) n++;
+                if (c == '_' && !UnderscoreBoundary(text, i - 1))
+                {
+                    // 두 번째 밑줄부터 다시 여는 기호로 해석하지 않도록 묶음 전체를 넘긴다.
+                    value.Append('_', n);
+                    for (int k = 0; k < n; k++) styles.Add(parent);
+                    i += n;
+                    continue;
+                }
                 int width = c == '`' ? n : Math.Min(n, c == '~' ? 2 : 3);
                 if (c == '~' && width < 2) width = 0;
                 bool found = false;
@@ -232,8 +249,18 @@ public static class Markdown
             }
             if (text[j] != token[0] || !text.AsSpan(j).StartsWith(token, StringComparison.Ordinal)) continue;
             if (token[0] == '<') return j;
-            if (char.IsWhiteSpace(text[j - 1])) continue;
             int end = j + token.Length;
+            if (token[0] == '_')
+            {
+                int runEnd = end;
+                while (runEnd < text.Length && text[runEnd] == '_') runEnd++;
+                if (char.IsWhiteSpace(text[j - 1]) || !UnderscoreBoundary(text, runEnd))
+                {
+                    j = runEnd - 1;
+                    continue;
+                }
+            }
+            if (char.IsWhiteSpace(text[j - 1])) continue;
             if (token.Length == 1 && end < text.Length && text[end] == token[0]) { j++; continue; }
             if (token.Length == 2 && end < text.Length && text[end] == token[0] &&
                 text.AsSpan(start, j - start).Contains(token[0])) return j + 1;
@@ -433,6 +460,18 @@ public static class Markdown
                 for (int i = 0; i < s.Length; i++)
                 {
                     char c = s[i];
+                    // 식별자 안의 밑줄 묶음은 서식을 열거나 닫을 수 없으므로 원문 그대로 쓴다.
+                    if (c == '_' && !UnderscoreBoundary(s, i - 1))
+                    {
+                        int end = i + 1;
+                        while (end < s.Length && s[end] == '_') end++;
+                        if (!UnderscoreBoundary(s, end))
+                        {
+                            output.Append(s, i, end - i);
+                            i = end - 1;
+                            continue;
+                        }
+                    }
                     if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i))) ||
                         (c == '&' && s.AsSpan(i).StartsWith("&nbsp;"))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c)) output.Append('\\');

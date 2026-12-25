@@ -96,6 +96,7 @@ static class Checks
         whitespace.Select(0, 5);
         whitespace.Toggle(Mark.Italic);
         Eq(Markdown.Read(Markdown.Write(whitespace.Doc)).Text, "단어 강조", "multiple marks");
+        Underscores();
         InlineRoundTrips();
         var literal = Type("# ");
         literal.Undo();
@@ -129,6 +130,60 @@ static class Checks
         Eq(Markdown.Write(multiple.Doc), "**하abc**\n\n**def**", "multi-line format");
         multiple.Undo();
         Eq(Markdown.Write(multiple.Doc), "하abc\n\ndef", "undo multi-line format");
+    }
+
+    private static void Underscores()
+    {
+        static void CheckText(Rich rich, string text, string label)
+        {
+            Eq(rich.Text, text, label);
+            Eq(rich.Styles.All(s => s.Marks == Mark.Plain), true, $"{label} 평문 유지");
+        }
+
+        foreach (var name in new[] { "snake_case_name", "a__b__c", "a___b___c", "단어_강조_단어",
+            "이름__번호__끝", "1_a_2", "v2_한글_3", "a_b_c_d", "e\u0301_값_끝" })
+        {
+            var typed = Type(name);
+            CheckText(typed.Current.Content, name, $"직접 입력 {name}");
+            CheckText(Markdown.Read(name).Blocks[0].Content, name, $"파일 열기 {name}");
+            var saved = Markdown.Write(typed.Doc);
+            Eq(saved, name, "식별자 안의 밑줄을 저장할 때 역슬래시를 추가하지 않음");
+            CheckText(Markdown.Read(saved).Blocks[0].Content, name, $"재열기 {name}");
+        }
+
+        foreach (var source in new[] { "_italic_뒤", "__bold__9", "앞_italic_", "1__bold__" })
+            CheckText(Markdown.Parse(source), source, $"한쪽 경계만 유효한 경우 {source}");
+
+        var middle = Type("_italic뒤");
+        middle.Move(7);
+        middle.Insert("_");
+        CheckText(middle.Current.Content, "_italic_뒤", "캐럿 오른쪽 글자 확인");
+
+        foreach (var (source, visible, start, length, mark) in new[]
+        {
+            ("_italic_", "italic", 0, 6, Mark.Italic),
+            ("(_italic_)", "(italic)", 1, 6, Mark.Italic),
+            ("__bold__", "bold", 0, 4, Mark.Bold),
+            ("👋_한글_!", "👋한글!", 2, 2, Mark.Italic),
+            ("snake_case_name _ok_", "snake_case_name ok", 16, 2, Mark.Italic),
+            ("a_b __ok__", "a_b ok", 4, 2, Mark.Bold),
+            ("a*b*c", "abc", 1, 1, Mark.Italic),
+            ("a**b**c", "abc", 1, 1, Mark.Bold)
+        })
+        {
+            var typed = Type(source);
+            foreach (var doc in new[] { typed.Doc, Markdown.Read(source), Markdown.Read(Markdown.Write(typed.Doc)) })
+            {
+                Eq(doc.Text, visible, $"서식 기호 해석 {source}");
+                Eq(doc.Blocks[0].Content.Styles.Select(s => s.Marks).SequenceEqual(Enumerable.Range(0, visible.Length)
+                    .Select(i => i >= start && i < start + length ? mark : Mark.Plain)), true, $"서식 범위 {source}");
+            }
+        }
+
+        var nested = Markdown.Read("_snake_case_name_ __a__b__c__");
+        Eq(nested.Text, "snake_case_name a__b__c", "식별자 내부 밑줄은 바깥 서식을 닫지 않음");
+        Eq(nested.Blocks[0].Content.Styles[5].Marks, Mark.Italic, "식별자 전체 기울임");
+        Eq(nested.Blocks[0].Content.Styles[^2].Marks, Mark.Bold, "식별자 전체 굵게");
     }
 
     private static void InlineRoundTrips()

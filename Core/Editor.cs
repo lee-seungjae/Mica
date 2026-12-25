@@ -243,7 +243,36 @@ public sealed class Editor(Document initial)
     }
 
     private static readonly Regex InlineEnd = new(
-        @"(?<token>\*\*|__|~~|`|(?<!\*)\*(?!\*)|(?<!_)_(?!_))(?<body>\S(?:.*?\S)?)\k<token>$");
+        @"(?<token>\*\*|~~|`|(?<!\*)\*(?!\*))(?<body>\S(?:.*?\S)?)\k<token>$");
+
+    private static (int Start, string Token)? InlineShortcut(string text, int at)
+    {
+        if (text[at - 1] != '_')
+        {
+            var match = InlineEnd.Match(text, 0, at);
+            if (!match.Success) return null;
+            var token = match.Groups["token"].Value;
+            return match.Groups["body"].Value.Contains(token) ? null : (match.Index, token);
+        }
+
+        // 캐럿 오른쪽에 이미 있는 글자도 닫는 밑줄의 단어 경계 판정에 포함한다.
+        if (!Markdown.UnderscoreBoundary(text, at) || (at < text.Length && text[at] == '_')) return null;
+        int close = at - 1;
+        while (close > 0 && text[close - 1] == '_') close--;
+        if (at - close > 2 || close == 0 || char.IsWhiteSpace(text[close - 1])) return null;
+
+        // 식별자 안의 밑줄은 건너뛰고 같은 줄에서 가장 가까운 여는 기호를 찾는다.
+        for (int i = close - 1; i >= 0 && text[i] != '\n'; i--)
+        {
+            if (text[i] != '_') continue;
+            int end = i + 1;
+            while (i > 0 && text[i - 1] == '_') i--;
+            if (end - i == at - close && !char.IsWhiteSpace(text[end]) && Markdown.UnderscoreBoundary(text, i - 1))
+                return (i, text[close..at]);
+        }
+        return null;
+    }
+
     private void InputRule()
     {
         var (i, at) = Doc.Locate(Caret);
@@ -284,15 +313,13 @@ public sealed class Editor(Document initial)
             return;
         }
         if (left[^1] is not ('*' or '_' or '~' or '`')) return;
-        var m = InlineEnd.Match(left);
-        if (!m.Success || (m.Index > 0 && left[m.Index - 1] == '\\')) return;
-        string token = m.Groups["token"].Value;
-        var body = m.Groups["body"];
-        if (body.Value.Contains(token) || (token.Length == 1 && body.Value.StartsWith(token))) return;
+        if (InlineShortcut(row.Text, at) is not { } shortcut) return;
+        var (open, token) = shortcut;
+        if (open > 0 && left[open - 1] == '\\') return;
         var flag = token switch { "**" or "__" => Mark.Bold, "~~" => Mark.Strike, "`" => Mark.Code, _ => Mark.Italic };
-        var middle = value.Slice(body.Index, body.Length);
+        var middle = value.Slice(open + token.Length, at - open - token.Length * 2);
         middle = middle with { Styles = [.. middle.Styles.Select(s => s.Set(flag, true))] };
-        var result = value.Slice(0, m.Index) + middle + value.Tail(at);
+        var result = value.Slice(0, open) + middle + value.Tail(at);
         int next = Caret - token.Length * 2;
         Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, Style));
     }

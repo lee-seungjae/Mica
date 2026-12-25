@@ -222,6 +222,27 @@ Eq(window.StatusLabel.Text, "저장 완료", "saved status binding");
 Key(PhysicalKey.S, ctrl);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n\n**본문**", "save file");
 
+foreach (var (key, expected, mark) in new[]
+{
+    (PhysicalKey.I, "a*b*c", Mark.Italic),
+    (PhysicalKey.B, "a**b**c", Mark.Bold)
+})
+{
+    Key(PhysicalKey.N, ctrl);
+    Text("abc");
+    ime.Selection = new TextSelection(1, 2);
+    Key(key, ctrl);
+    var file = new MemoryFile("word.md", "");
+    files.NextSave = file;
+    Key(PhysicalKey.S, ctrl);
+    Eq(Encoding.UTF8.GetString(file.ReadAllBytes()), expected, "단어 안의 서식은 별표로 저장");
+    files.NextOpen = file;
+    Key(PhysicalKey.O, ctrl);
+    Eq(workspace.Editor.Doc.Text, "abc", "단어 일부에 적용한 서식 재열기");
+    Eq(workspace.Editor.Current.Content.Styles.Select(s => s.Marks).SequenceEqual([Mark.Plain, mark, Mark.Plain]),
+        true, "가운데 글자에만 서식 유지");
+}
+
 foreach (var (key, modifiers, mark) in new[]
 {
     (PhysicalKey.I, ctrl, Mark.Italic),
