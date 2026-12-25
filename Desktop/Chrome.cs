@@ -1,20 +1,19 @@
-using AwAUI;
-using AwAUI.Graphics;
-using AwAUI.Graphics.Text;
-using AwAUI.Text;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 
 namespace Mica;
 
 public sealed partial class Workspace
 {
-    private sealed record Button(string Id, Rect Bounds, Action Action);
+    private sealed record Button(string Id, Rect Bounds, Action? Action);
     private readonly List<Button> buttons = [];
-    private void Round(Rect box, float radius, Color color) => dc.FillRoundRect(new RoundRect(box, radius), color);
-    private void Line(float x1, float y1, float x2, float y2, Color color, float width = 1) =>
-        dc.DrawLine(new Point(x1, y1), new Point(x2, y2), color, new Stroke(width));
+    private void Round(Rect box, double radius, IBrush color) => dc.DrawRectangle(color, null, box, radius, radius);
+    private void Line(double x1, double y1, double x2, double y2, IBrush color, double width = 1) =>
+        dc.DrawLine(new Pen(color, width), new Point(x1, y1), new Point(x2, y2));
     private void CheckBox(Rect rect, bool done)
     {
-        if (!done) dc.StrokeRoundRect(new RoundRect(rect, 4), C("91A29F"), new Stroke(1.5f));
+        if (!done) dc.DrawRectangle(null, new Pen(C("91A29F"), 1.5), rect, 4, 4);
         else
         {
             Round(rect, 4, Accent);
@@ -22,21 +21,25 @@ public sealed partial class Workspace
             Line(rect.X + 7, rect.Y + 13, rect.X + 14, rect.Y + 5, Paper, 2);
         }
     }
-    private void Label(string text, float x, float y, float size, Color color, bool bold = false, bool center = false, bool italic = false)
+    private readonly Dictionary<(string Text, double Size, IBrush Brush, bool Bold), TextLayout> labels = [];
+
+    private void ClearLabels()
     {
-        var t = engine.CreateLayout(text, new ParagraphStyle
+        foreach (var label in labels.Values) label.Dispose();
+        labels.Clear();
+    }
+
+    private void Label(string text, double x, double y, double size, IBrush color, bool bold = false, bool center = false)
+    {
+        var key = (text, size, color, bold);
+        if (!labels.TryGetValue(key, out var t))
         {
-            TextStyle = new TextStyle
-            {
-                FontSize = size,
-                Color = color,
-                FontFamilies = Fonts,
-                Locale = "ko",
-                FontWeight = bold ? FontWeight.Bold : FontWeight.Normal,
-                FontStyle = italic ? FontStyle.Italic : FontStyle.Normal
-            }
-        });
-        t.Paint(dc, new Point(MathF.Round(x - (center ? t.Width / 2 : 0)), MathF.Round(y - t.Height / 2)));
+            // Filenames and counts vary. Bound the cache even during long edits.
+            if (labels.Count >= 128) ClearLabels();
+            var face = new Typeface(Fonts, weight: bold ? FontWeight.Bold : FontWeight.Normal);
+            labels[key] = t = new TextLayout(text, face, size, color);
+        }
+        t.Draw(dc, new Point(Math.Round(x - (center ? t.Width / 2 : 0)), Math.Round(y - t.Height / 2)));
     }
 
     private static string Title(Kind kind) => kind switch
@@ -50,9 +53,9 @@ public sealed partial class Workspace
         Kind.Rule => "구분선",
         _ => "인용문"
     };
-    private void Icon(string id, Point p, Color color)
+    private void Icon(string id, Point p, IBrush color)
     {
-        void Path(params float[] v)
+        void Path(params double[] v)
         {
             for (int i = 2; i < v.Length; i += 2)
                 Line(p.X + v[i - 2], p.Y + v[i - 1], p.X + v[i], p.Y + v[i + 1], color, 1.65f);
@@ -71,7 +74,7 @@ public sealed partial class Workspace
             case "I": Path(-1, -6, 6, -6); Path(-6, 6, 1, 6); Path(3, -6, -3, 6); break;
             case "S": Label("S", p.X, p.Y, 16, color, false, true); Path(-7, 0, 7, 0); break;
             case "code": Path(-5, -5, -10, 0, -5, 5); Path(5, -5, 10, 0, 5, 5); Path(-2, 8, 2, -8); break;
-            case "task": dc.StrokeRoundRect(new RoundRect(new(p.X - 7, p.Y - 7, 14, 14), 3), color, new Stroke(1.5f)); Path(-4, 0, -1, 3, 4, -3); break;
+            case "task": dc.DrawRectangle(null, new Pen(color, 1.5), new Rect(p.X - 7, p.Y - 7, 14, 14), 3, 3); Path(-4, 0, -1, 3, 4, -3); break;
             case "quote":
                 for (int k = -7; k < 5; k += 9)
                 {
@@ -84,7 +87,7 @@ public sealed partial class Workspace
                 {
                     int y = i * 6 - 6;
                     Path(-3, y, 9, y);
-                    if (id == "bullet") dc.FillCircle(new(p.X - 8, p.Y + y), 1.6f, color);
+                    if (id == "bullet") Circle(new(p.X - 8, p.Y + y), 1.6f, color);
                     else Label((i + 1).ToString(), p.X - 8, p.Y + y, 7, color, true, true);
                 }
                 break;
@@ -93,7 +96,7 @@ public sealed partial class Workspace
     private string hint = "";
     private void Tool(string id, Rect rect, string help, Action action, bool active = false, bool disabled = false)
     {
-        buttons.Add(new(id, rect, action));
+        buttons.Add(new(id, rect, disabled ? null : action));
         if (hover == id) hint = help;
         if (active || hover == id && !disabled) Round(rect, 6, active ? C("D9F0E9") : C("ECF0EE"));
         var color = disabled ? C("B6C0BD") : active ? Accent : C("3D4C4D");
@@ -107,8 +110,8 @@ public sealed partial class Workspace
     private void Chrome(Rect box)
     {
         hint = "";
-        float left = box.X, right = box.Right, top = box.Top, y = top + 29;
-        dc.FillRect(new(left, top, box.Width, 58), Paper);
+        double left = box.X, right = box.Right, top = box.Top, y = top + 29;
+        Fill(new(left, top, box.Width, 58), Paper);
         Round(new(left + 23, y - 15, 30, 30), 9, Accent);
         Line(left + 30, y + 7, left + 30, y - 6, Paper, 2.4f);
         Line(left + 29, y - 6, left + 39, y + 3, Paper, 2.4f);
@@ -116,10 +119,8 @@ public sealed partial class Workspace
         Line(left + 46, y - 6, left + 46, y + 7, Paper, 2.4f);
         Label("Mica", left + 62, y, 19, InkColor, true);
         Line(left + 124, y - 9, left + 124, y + 9, Border);
-        dc.Save();
-        dc.ClipRect(new(left + 135, top, right - left - 330, 58));
-        Label(name + (Dirty ? "  •" : ""), left + 144, y, 14, Dirty ? Accent : InkColor);
-        dc.Restore();
+        using (dc.PushClip(new Rect(left + 135, top, right - left - 330, 58)))
+            Label(name + (Dirty ? "  •" : ""), left + 144, y, 14, Dirty ? Accent : InkColor);
         Tool("new", new(right - 195, y - 16, 34, 32), "새 문서   Ctrl+N", New);
         Tool("open", new(right - 155, y - 16, 34, 32), "파일 열기   Ctrl+O", Open);
         var save = new Rect(right - 105, y - 17, 82, 34);
@@ -128,9 +129,9 @@ public sealed partial class Workspace
         Icon("save", new(save.Left + 21, y), Paper);
         Label("저장", save.Left + 39, y, 14, Paper, true);
 
-        float u = Math.Min(41, (box.Width - 164) / 10), x = MathF.Round(box.Center.X - (u * 10 + 155) / 2);
+        double u = Math.Min(41, (box.Width - 164) / 10), x = Math.Round(box.Center.X - (u * 10 + 155) / 2);
         y += 54;
-        dc.FillRect(new(left, top + 58, box.Width, 50), C("F8FAF9"));
+        Fill(new(left, top + 58, box.Width, 50), C("F8FAF9"));
         Line(left, top + 58, right, top + 58, Border);
         Line(left, top + 108, right, top + 108, Border);
         void Item(string id, string desc, Action command, bool active = false, bool muted = false)
@@ -151,7 +152,7 @@ public sealed partial class Workspace
         Item("undo", "실행 취소   Ctrl+Z", Editor.Undo, false, !Editor.CanUndo);
         Item("redo", "다시 실행   Ctrl+Shift+Z", Editor.Redo, false, !Editor.CanRedo);
         Sep();
-        float menuX = x;
+        double menuX = x;
         Tool("kind", new(x, y - 16, 104, 32), "문단 스타일", () => menu = true, menu);
         x += 104;
         Sep();
@@ -165,15 +166,13 @@ public sealed partial class Workspace
         BlockTool("task", Kind.Task);
         BlockTool("quote", Kind.Quote);
 
-        float foot = viewport.Bottom;
-        dc.FillRect(new(left, foot, box.Width, 35), C("FAFBFA"));
+        double foot = viewport.Bottom;
+        Fill(new(left, foot, box.Width, 35), C("FAFBFA"));
         Line(left, foot, right, foot, Border);
-        dc.FillCircle(new(left + 28, foot + 17), 3.5f, Dirty ? C("D19442") : Accent);
+        Circle(new(left + 28, foot + 17), 3.5f, Dirty ? C("D19442") : Accent);
         string message = hint != "" ? hint : status != "" ? status : Dirty ? "변경 사항 있음" : file == null ? "새 문서" : "저장됨";
-        dc.Save();
-        dc.ClipRect(new(left, foot, box.Width - 255, 35));
-        Label(message, left + 41, foot + 17, 12, Muted);
-        dc.Restore();
+        using (dc.PushClip(new Rect(left, foot, box.Width - 255, 35)))
+            Label(message, left + 41, foot + 17, 12, Muted);
         string count = (Editor.HasSelection ? Editor.SelectedText : Editor.Doc.Text).Replace("\n", "").Length.ToString("N0");
         Label(count + (Editor.HasSelection ? "자 선택" : "자"), right - 228, foot + 17, 12, Muted);
         Label("UTF-8", right - 146, foot + 17, 12, Muted);
@@ -181,11 +180,10 @@ public sealed partial class Workspace
         Label("Markdown", right - 82, foot + 17, 12, Muted);
         if (!menu) return;
         Kind[] kinds = [Kind.Body, Kind.H1, Kind.H2, Kind.H3, Kind.H4, Kind.H5, Kind.H6, Kind.Code];
-        float h = Math.Min(34, (box.Height - 158) / kinds.Length);
-        var popup = new RoundRect(new(menuX, top + 104, 148, h * kinds.Length + 12), 10);
-        dc.DrawBoxShadow(popup, new BoxShadow(0, 5, 16, 0, C("143C3922")));
-        dc.FillRoundRect(popup, Paper);
-        dc.StrokeRoundRect(popup, Border, new Stroke(1));
+        double h = Math.Min(34, (box.Height - 158) / kinds.Length);
+        var popup = new Rect(menuX, top + 104, 148, h * kinds.Length + 12);
+        var shadow = new BoxShadow { OffsetY = 5, Blur = 16, Color = Color.Parse("#22143C39") };
+        dc.DrawRectangle(Paper, new Pen(Border), popup, 10, 10, new BoxShadows(shadow));
         for (int j = 0; j < kinds.Length; j++)
         {
             var k = kinds[j];

@@ -1,45 +1,52 @@
-using AwAUI;
-using AwAUI.Headless;
-using AwAUI.Imaging;
-using AwAUI.Platform;
-using AwAUI.Render;
-using AwAUI.Text;
-using AwAUI.UI;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Input.TextInput;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Mica;
 using static Checks;
-using System.Text;
 
 Checks.Run();
 Paragraphs.Run();
 
-var platform = new HeadlessPlatform();
-using var renderer = new SoftwareRenderBackend();
-var fonts = new FontCollection();
-fonts.SystemFonts = new DirectorySystemFontProvider(
-    OperatingSystem.IsLinux() ? ["/usr/share/fonts"] :
-    OperatingSystem.IsWindows() ? [Environment.GetFolderPath(Environment.SpecialFolder.Fonts)] :
-    ["/System/Library/Fonts", "/Library/Fonts"]);
-var workspace = new Workspace();
-using var host = AwApp.CreateHost(platform, new WindowOptions { Title = "Mica", Size = new Size(1040, 820) },
-    renderer, new DefaultTextEngine(fonts), workspace);
-var window = (HeadlessWindow)host.Window;
-void Frames() { for (int i = 0; i < 4; i++) platform.RunFrame(); }
-Frames();
-if (args.Length > 0) PngCodec.Save(window.Framebuffer!, args[0]);
-void Key(PhysicalKey key, KeyModifiers mods = KeyModifiers.None)
+AppBuilder.Configure<App>().UseSkia()
+    .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+    .SetupWithClassicDesktopLifetime([]);
+if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } window } lifetime
+    || window.Content is not Workspace workspace)
+    throw new Exception("Mica window missing");
+window.Show();
+Dispatcher.UIThread.RunJobs();
+var files = new TestDialogs();
+workspace.Dialogs = files;
+var request = new TextInputMethodClientRequestedEventArgs { RoutedEvent = InputElement.TextInputMethodClientRequestedEvent };
+workspace.RaiseEvent(request);
+var ime = request.Client ?? throw new Exception("Missing IME client");
+var ctrl = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
+if (args.Length > 0)
 {
-    window.SendKey(new RawKeyEvent(RawKeyEventType.Down, key, mods, false, 0, TimeSpan.Zero));
-    window.SendKey(new RawKeyEvent(RawKeyEventType.Up, key, mods, false, 0, TimeSpan.Zero));
-    Frames();
+    using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Missing frame");
+    frame.Save(args[0], PngBitmapEncoderOptions.Default);
 }
-void Pointer(RawPointerEventType type, int x, int y)
+
+void Key(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
 {
-    window.SendPointer(new RawPointerEvent(type, PointerType.Mouse, 1, new Point(x, y),
-        type == RawPointerEventType.Move ? PointerButtons.None : PointerButtons.Left,
-        type == RawPointerEventType.Up ? PointerButtons.None : PointerButtons.Left, KeyModifiers.None, TimeSpan.Zero));
-    Frames();
+    window.KeyPressQwerty(key, modifiers);
+    window.KeyReleaseQwerty(key, modifiers);
 }
-Eq(window.TextInput!.Client == workspace, true, "surface focus");
+
+void Text(string s) => window.KeyTextInput(s);
+void Open(string source)
+{
+    files.NextOpen = new MemoryFile("test.md", source);
+    Key(PhysicalKey.O, ctrl);
+}
+
+Eq(workspace.IsFocused, true, "surface focus");
 // Walk the opening heading, its subtitle, the next heading and its paragraph.
 for (int i = 1; i <= 3; i++)
 {
@@ -51,53 +58,52 @@ for (int i = 2; i >= 0; i--)
     Key(PhysicalKey.ArrowUp);
     Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(i), $"sample up to row {i}");
 }
-var task = workspace.GetTextBounds(TextInputRange.Caret(workspace.Editor.Doc.Start(8)));
-Pointer(RawPointerEventType.Down, (int)task.X - 20, (int)task.Center.Y);
-Pointer(RawPointerEventType.Up, (int)task.X - 20, (int)task.Center.Y);
+var task = workspace.GetTextBounds(workspace.Editor.Doc.Start(8));
+window.MouseDown(new Point((int)task.X - 20, (int)task.Center.Y), MouseButton.Left);
+window.MouseUp(new Point((int)task.X - 20, (int)task.Center.Y), MouseButton.Left);
 Eq(workspace.Editor.Doc.Blocks[8].Done, true, "check task");
-Key(PhysicalKey.KeyZ, KeyModifiers.Control);
+Key(PhysicalKey.Z, ctrl);
 Eq(workspace.Editor.Doc.Blocks[8].Done, false, "uncheck");
-var word = workspace.GetTextBounds(new(0, 2));
-Pointer(RawPointerEventType.Down, (int)word.X, (int)word.Center.Y);
-Pointer(RawPointerEventType.Move, (int)word.Right, (int)word.Center.Y);
-Pointer(RawPointerEventType.Up, (int)word.Right, (int)word.Center.Y);
+var word = workspace.GetTextBounds(0, 2);
+window.MouseDown(new Point((int)word.X, (int)word.Center.Y), MouseButton.Left);
+window.MouseMove(new Point((int)word.Right, (int)word.Center.Y));
+window.MouseUp(new Point((int)word.Right, (int)word.Center.Y), MouseButton.Left);
 Eq(workspace.Editor.SelectedText, "제주", "drag");
-Key(PhysicalKey.KeyN, KeyModifiers.Control);
+Key(PhysicalKey.N, ctrl);
 Eq(workspace.Length, 0, "new file");
-void Text(string s) { window.SendText(s); Frames(); }
 Text("#"); Text(" ");
 Eq(workspace.Editor.Current.Kind, Kind.H1, "live heading");
-window.HeadlessTextInput.Compose("ㅎ");
-window.HeadlessTextInput.Compose("하");
-Frames();
+ime.SetPreeditText("ㅎ", 1);
+ime.SetPreeditText("하", 1);
+Dispatcher.UIThread.RunJobs();
 Eq(workspace.Editor.Doc.Text, "하", "preedit");
-window.HeadlessTextInput.CommitComposition("한");
-Frames();
+Text("한");
+ime.SetPreeditText(null, null);
+Dispatcher.UIThread.RunJobs();
 Eq(workspace.Editor.Doc.Text, "한", "IME commit");
 Key(PhysicalKey.Enter);
 Text("**"); Text("본문"); Text("**");
 Eq(workspace.Editor.Doc.Text, "한\n본문", "live shortcut");
-var files = platform.HeadlessStorageProvider;
-var output = files.CreateFile("test.md", "");
-files.EnqueueSaveFile(output);
-Key(PhysicalKey.KeyS, KeyModifiers.Control);
+var output = new MemoryFile("test.md", "");
+files.NextSave = output;
+Key(PhysicalKey.S, ctrl);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n\n**본문**", "save file");
 
-Key(PhysicalKey.KeyN, KeyModifiers.Control);
+Key(PhysicalKey.N, ctrl);
 Text("첫 줄");
 var firstLine = workspace.GetCaretRect();
-Key(PhysicalKey.Enter, KeyModifiers.Shift);
+Key(PhysicalKey.Enter, RawInputModifiers.Shift);
 Eq(workspace.Editor.Row, 0, "live hard break");
 Eq(workspace.GetCaretRect().Top > firstLine.Top, true, "caret moves to empty continuation");
 Text("다음 줄");
 Key(PhysicalKey.Enter);
 Key(PhysicalKey.Enter);
 Text("끝");
-files.EnqueueSaveFile(output);
-Key(PhysicalKey.KeyS, KeyModifiers.Control | KeyModifiers.Shift);
+files.NextSave = output;
+Key(PhysicalKey.S, ctrl | RawInputModifiers.Shift);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "첫 줄  \n다음 줄\n\n&nbsp;\n\n끝", "save paragraph and hard breaks");
-files.EnqueueOpenFile(output);
-Key(PhysicalKey.KeyO, KeyModifiers.Control);
+files.NextOpen = output;
+Key(PhysicalKey.O, ctrl);
 Eq(workspace.Editor.Doc.Text, "첫 줄\n다음 줄\n\n끝", "reopen without markup");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Row, 0, "down stays inside paragraph");
@@ -106,59 +112,53 @@ Eq(workspace.Editor.Row, 1, "down reaches intentionally empty paragraph");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Row, 2, "down leaves empty paragraph");
 
-void Wheel(float delta, WheelDeltaMode mode)
-{
-    window.SendPointer(RawPointerEvent.CreateWheel(new Point(500, 400), 0, delta, mode,
-        mode == WheelDeltaMode.Pixel, ScrollPhase.None, ScrollPhase.None,
-        PointerButtons.None, KeyModifiers.None, TimeSpan.Zero));
-    Frames();
-}
+void Wheel(double steps) => window.MouseWheel(new Point(500, 400), new Vector(0, steps));
 string navigation = "# 제목\n본문\n\n&nbsp;\n\n&nbsp;\n\n다음 문단\n\n" + string.Join("\n\n", Enumerable.Repeat("긴 문서", 40));
-files.EnqueueOpenFile(files.CreateFile("navigation.md", navigation));
-Key(PhysicalKey.KeyO, KeyModifiers.Control);
-float top = workspace.GetCaretRect().Y;
-// Raw wheel events are positive upwards and already use logical pixels.
-Wheel(-48, WheelDeltaMode.Line);
+Open(navigation);
+double top = workspace.GetCaretRect().Y;
+// One wheel step is 48 logical pixels. Trackpads may send fractions.
+Wheel(-1);
 Eq(workspace.GetCaretRect().Y, top - 48, "wheel down scrolls once by the supplied distance");
-Wheel(48, WheelDeltaMode.Line);
+Wheel(1);
 Eq(workspace.GetCaretRect().Y, top, "wheel up returns to top");
-Wheel(-12.5f, WheelDeltaMode.Pixel);
+Wheel(-12.5 / 48);
 Eq(workspace.GetCaretRect().Y, top - 12.5f, "trackpad down");
-Wheel(20, WheelDeltaMode.Pixel);
+Wheel(20d / 48);
 Eq(workspace.GetCaretRect().Y, top, "trackpad up stops at top");
 Eq(workspace.Editor.Caret, 0, "scrolling leaves the caret in place");
 for (int i = 1; i <= 4; i++)
 {
-    Key(PhysicalKey.ArrowDown, KeyModifiers.Shift);
+    Key(PhysicalKey.ArrowDown, RawInputModifiers.Shift);
     Eq(workspace.Editor.Anchor, 0, "Shift+Down preserves the selection anchor");
     Eq(workspace.Editor.Row, i, "Shift+Down crosses consecutive empty rows");
 }
 Eq(workspace.Editor.SelectedText, "제목\n본문\n\n\n", "selection through empty rows");
-workspace.Selection = TextInputRange.Caret(workspace.Editor.Doc.Start(1) + 1);
-Frames();
+int offset = workspace.Editor.Doc.Start(1) + 1;
+ime.Selection = new TextSelection(offset, offset);
+Dispatcher.UIThread.RunJobs();
 for (int i = 0; i < 3; i++) Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(4) + 1, "restore column after empty rows");
 
-files.EnqueueOpenFile(files.CreateFile("notes.md", "\uFEFF#   제목\r\n__내용__\r\n*  끝"));
-Key(PhysicalKey.KeyO, KeyModifiers.Control);
+Open("\uFEFF#   제목\r\n__내용__\r\n*  끝");
 Eq(workspace.Editor.Doc.Text, "제목\n내용\n끝", "open file");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Row, 1, "move to next row");
 Text("새 ");
-files.EnqueueSaveFile(output);
-Key(PhysicalKey.KeyS, KeyModifiers.Control | KeyModifiers.Shift);
+files.NextSave = output;
+Key(PhysicalKey.S, ctrl | RawInputModifiers.Shift);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "\uFEFF#   제목\r\n**새 내용**\r\n*  끝", "save as preserves BOM and source");
 Key(PhysicalKey.Home);
-Key(PhysicalKey.End, KeyModifiers.Shift);
-Key(PhysicalKey.KeyC, KeyModifiers.Control);
-Eq(platform.HeadlessClipboard.Text, "새 내용", "copy omits formatting");
-Key(PhysicalKey.KeyB, KeyModifiers.Control);
+Key(PhysicalKey.End, RawInputModifiers.Shift);
+Key(PhysicalKey.C, ctrl);
+Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "새 내용", "copy omits formatting");
+Key(PhysicalKey.B, ctrl);
 Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Plain, "toggle selected bold off");
-Key(PhysicalKey.KeyZ, KeyModifiers.Control);
+Key(PhysicalKey.Z, ctrl);
 Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Bold, "restore bold");
-Key(PhysicalKey.End, KeyModifiers.Control);
-Key(PhysicalKey.KeyV, KeyModifiers.Control);
+Key(PhysicalKey.End, ctrl);
+Key(PhysicalKey.V, ctrl);
 Eq(workspace.Editor.Current.Text, "끝새 내용", "paste");
+Eq(workspace.Editor.Current.Content.Styles[^1].Marks, Mark.Bold, "local paste keeps bold");
 Key(PhysicalKey.Enter);
 Text(new string('가', 160));
 var wrapped = workspace.GetCaretRect();
@@ -168,4 +168,72 @@ Key(PhysicalKey.ArrowDown);
 Eq(workspace.GetCaretRect(), wrapped, "down returns to the same column on the last wrapped line");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Caret, workspace.Length, "down at document end stays in place");
+
+Open("**서울**\n\n[제주](https://example.com)");
+Key(PhysicalKey.A, ctrl);
+Key(PhysicalKey.X, ctrl);
+Eq(workspace.Editor.Doc.Text, "", "cut across paragraphs");
+Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "서울\n제주", "external clipboard text");
+Key(PhysicalKey.N, ctrl);
+Key(PhysicalKey.V, ctrl);
+Eq(Markdown.Write(workspace.Editor.Doc), "**서울**\n\n[제주](https://example.com)", "rich paste preserves links");
+Key(PhysicalKey.Z, ctrl);
+Eq(workspace.Editor.Doc.Text, "", "undo rich paste");
+Key(PhysicalKey.V, ctrl | RawInputModifiers.Shift);
+Eq(Markdown.Write(workspace.Editor.Doc), "서울\n\n제주", "plain paste drops formatting");
+window.Clipboard!.SetTextAsync("**외부**").GetAwaiter().GetResult();
+Key(PhysicalKey.A, ctrl);
+Key(PhysicalKey.V, ctrl);
+Eq(workspace.Editor.Doc.Text, "외부", "external Markdown replaces the selection");
+Eq(workspace.Editor.Current.Content.Styles[0].Marks, Mark.Bold, "external Markdown parsed");
+files.Discard = false;
+Key(PhysicalKey.N, ctrl);
+Eq(workspace.Editor.Doc.Text, "외부", "discard cancelled");
+files.Discard = true;
+
+// Replay the same edits with and without retained line layouts.
+var baseline = Replay(false).ToArray();
+Eq(baseline[0].Selection, new TextSelection(2, 2), "click at the end of a bold run");
+Eq(baseline[1].Markdown.StartsWith("**한** 문단"), true, "Backspace removes a letter at the bold boundary");
+Eq(Replay(true).SequenceEqual(baseline), true, "layout cache is transparent to editing");
+IEnumerable<(string Markdown, TextSelection Selection, Rect Caret, (int, int)? Composition)> Replay(bool clear)
+{
+    Open("**한글** 문단\n\n&nbsp;\n\n" + new string('나', 100));
+    void Click(Point point)
+    {
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+    }
+    // Move the previous click away so fast replays never become a double-click.
+    Click(workspace.GetTextBounds(workspace.Editor.Doc.Start(1)).Center);
+    var point = workspace.GetTextBounds(2).Center;
+    Action[] steps =
+    [
+        () => Click(point), () => Key(PhysicalKey.Backspace), () => Key(PhysicalKey.Z, ctrl),
+        () => Key(PhysicalKey.ArrowDown), () => Key(PhysicalKey.ArrowDown),
+        () => Key(PhysicalKey.End), () => Key(PhysicalKey.ArrowDown, RawInputModifiers.Shift),
+        () => ime.SetPreeditText("ㅎ", 1), () => Text("한"),
+        () => Key(PhysicalKey.Z, ctrl), () => Key(PhysicalKey.Y, ctrl)
+    ];
+    foreach (var step in steps)
+    {
+        if (clear) workspace.ClearLayoutCache();
+        step();
+        yield return (Markdown.Write(workspace.Editor.Doc), ime.Selection, ime.CursorRectangle, workspace.Editor.Composition);
+    }
+}
+
+Composition.Run(window, workspace, ime, Open, Key, ctrl);
+workspace.Dialogs = new DocumentDialogs();
+var original = workspace.Editor.Doc;
+Key(PhysicalKey.N, ctrl);
+var dialog = lifetime.Windows.Single(w => w != window);
+dialog.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+Dispatcher.UIThread.RunJobs();
+Eq(dialog.IsVisible, false, "Escape cancels the discard dialog");
+Eq(workspace.Editor.Doc, original, "cancel leaves unsaved changes intact");
+workspace.Dialogs = files;
+window.Close();
+Dispatcher.UIThread.RunJobs();
+Eq(window.IsVisible, false, "close after discarding changes");
 Console.WriteLine($"{Checks.Count} checks passed");

@@ -110,6 +110,12 @@ static class Checks
         paste.Move(1);
         paste.Paste("**중간**");
         Eq(Markdown.Write(paste.Doc), "앞**중간**뒤", "paste in context");
+        var partial = new Editor(Markdown.Read("# 앞**가운데**뒤"));
+        partial.Select(1, 4);
+        var destination = Type("본문");
+        destination.Move(0);
+        destination.Paste(partial.CopySelection());
+        Eq(Markdown.Write(destination.Doc), "**가운데**본문", "a partial heading carries inline styles only");
         var blank = new Editor(Markdown.Read("&nbsp;\n\n#   Head"));
         blank.Delete(false);
         Eq(Markdown.Write(blank.Doc), "#   Head", "delete blank line");

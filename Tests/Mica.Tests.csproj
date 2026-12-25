@@ -2,6 +2,6 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Desktop/Mica.csproj" />
-    <PackageReference Include="AwAUI.Headless" Version="0.3.20" />
+    <PackageReference Include="Avalonia.Headless" Version="[12.2.2]" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,202 @@
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Utilities;
+
+namespace Mica;
+
+public sealed partial class Workspace
+{
+    internal static readonly FontFamily Fonts = new(
+        "Pretendard, Malgun Gothic, Apple SD Gothic Neo, Noto Sans CJK KR, Segoe UI, DejaVu Sans");
+    private static readonly FontFamily Mono = new(
+        "Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, " + Fonts.Name);
+    private static readonly IBrush BodyInk = C("354244"), CodeInk = C("975336"), DoneInk = C("86918E");
+
+    // A soft wrap gives one document offset two visual positions. Keep the
+    // leading/trailing choice out of the document and out of the undo stack.
+    private bool upstream;
+    private double? preferredX;
+    private sealed record Row(Block Block, TextLayout Layout, int Start, double X, double Y, double Width)
+    {
+        public double Bottom => Y + Layout.Height;
+        public int LineAt(int offset, bool trailing) =>
+            Layout.GetLineIndexFromCharacterIndex(Math.Clamp(offset - Start, 0, Block.Length), trailing);
+
+        public Rect Caret(int offset, bool trailing = false)
+        {
+            var index = LineAt(offset, trailing);
+            var lines = Layout.TextLines;
+            var line = lines[index];
+            double top = Y;
+            for (int i = 0; i < index; i++) top += lines[i].Height;
+            var x = line.GetDistanceFromCharacterHit(new CharacterHit(offset - Start));
+            return new Rect(X + x, top, 1.8, line.Height);
+        }
+
+        public IEnumerable<Rect> Boxes(int a, int b)
+        {
+            int from = Math.Max(0, a - Start), to = Math.Min(b - Start, Block.Length);
+            if (from >= to) yield break;
+            foreach (var rect in Layout.HitTestTextRange(from, to - from))
+                yield return rect.Translate(new Vector(X, Y));
+        }
+
+        public int EndOf(TextLine line) =>
+            Math.Min(Block.Length, line.FirstTextSourceIndex + line.Length - line.NewLineLength);
+
+        public int HitLine(int index, double x, out bool trailing)
+        {
+            var line = Layout.TextLines[index];
+            var hit = line.GetCharacterHitFromDistance(x - X);
+            int pos = Math.Min(hit.FirstCharacterIndex + hit.TrailingLength, EndOf(line));
+            trailing = index + 1 < Layout.TextLines.Count && pos == Layout.TextLines[index + 1].FirstTextSourceIndex;
+            return Start + pos;
+        }
+    }
+
+    private readonly List<Row> rows = [];
+    private readonly Dictionary<Block, (double Width, TextLayout Layout)> cache = new(ReferenceEqualityComparer.Instance);
+    private Document? arranged;
+    private Size arrangedSize;
+    private Rect viewport;
+    private double scroll, maxScroll;
+    private bool reveal = true;
+
+    private static bool IsHeading(Block b) => b.Kind is >= Kind.H1 and <= Kind.H6;
+    private static GenericTextRunProperties StyleFor(Block b, Ink ink)
+    {
+        bool code = b.Kind == Kind.Code || ink.Has(Mark.Code);
+        double size = b.Kind switch
+        {
+            Kind.H1 => 34, Kind.H2 => 23, Kind.H3 => 20,
+            Kind.H4 => 18, Kind.H5 => 16, Kind.H6 => 15,
+            _ => code ? 15 : 17
+        };
+        var face = new Typeface(code ? Mono : Fonts, ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
+            IsHeading(b) || ink.Has(Mark.Bold) ? FontWeight.Bold : FontWeight.Normal);
+        var brush = ink.Link != null || b.Kind == Kind.Quote ? Accent :
+            b.Done ? DoneInk : code ? CodeInk : IsHeading(b) ? InkColor : BodyInk;
+        return new GenericTextRunProperties(face, size, foregroundBrush: brush,
+            textDecorations: b.Done || ink.Has(Mark.Strike) ? TextDecorations.Strikethrough :
+                ink.Link != null ? TextDecorations.Underline : null);
+    }
+
+    private TextLayout Layout(Block block, double width)
+    {
+        if (cache.TryGetValue(block, out var entry))
+        {
+            if (entry.Width == width) return entry.Layout;
+            entry.Layout.Dispose();
+        }
+        var style = StyleFor(block, default);
+        var overrides = new List<ValueSpan<TextRunProperties>>();
+        foreach (var (start, end, ink) in block.Content.Runs())
+            if (ink != default) overrides.Add(new(start, end - start, StyleFor(block, ink)));
+        var layout = new TextLayout(block.Text, style.Typeface, style.FontRenderingEmSize, style.ForegroundBrush,
+            textWrapping: TextWrapping.Wrap, maxWidth: width, textDecorations: style.TextDecorations,
+            lineHeight: style.FontRenderingEmSize * (IsHeading(block) ? 1.4 : 1.72), textStyleOverrides: overrides);
+        cache[block] = (width, layout);
+        return layout;
+    }
+
+    internal void ClearLayoutCache()
+    {
+        foreach (var entry in cache.Values) entry.Layout.Dispose();
+        cache.Clear();
+        rows.Clear();
+        arranged = null;
+    }
+
+    // Layout must be available to the IME and keyboard before the next paint.
+    private void EnsureRows()
+    {
+        var size = Bounds.Size;
+        if (ReferenceEquals(arranged, Editor.Doc) && arrangedSize == size && !reveal) return;
+        if (cache.Count > Editor.Doc.Blocks.Count * 2 + 30) ClearLayoutCache();
+        viewport = new Rect(0, 108, size.Width, Math.Max(1, size.Height - 143));
+        double width = Math.Max(40, Math.Min(710, viewport.Width - 88));
+        double x = Math.Round(viewport.Center.X - width / 2);
+        double y = viewport.Top + 39;
+        rows.Clear();
+        int pos = 0;
+        foreach (var block in Editor.Doc.Blocks)
+        {
+            bool panel = block.Kind is Kind.Quote or Kind.Code;
+            double indent = block.IsList ? 31 : panel ? 19 : 0;
+            double w = Math.Max(40, width - indent - (panel ? 19 : 0));
+            var layout = Layout(block, w);
+            if (panel) y += 14;
+            if (IsHeading(block) && pos > 0) y += 20;
+            rows.Add(new(block, layout, pos, x + indent, y, w));
+            y += Math.Ceiling(layout.Height) + (panel ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10);
+            pos += block.Length + 1;
+        }
+        maxScroll = Math.Max(0, y + 80 - viewport.Bottom);
+        if (reveal)
+        {
+            var caret = rows[Editor.Row].Caret(Editor.Caret, upstream);
+            if (caret.Bottom - scroll > viewport.Bottom - 15) scroll = caret.Bottom - viewport.Bottom + 15;
+            if (caret.Top - scroll < viewport.Top + 15) scroll = caret.Top - viewport.Top - 15;
+        }
+        scroll = Math.Clamp(scroll, 0, maxScroll);
+        if (scroll != 0)
+            for (int i = 0; i < rows.Count; i++) rows[i] = rows[i] with { Y = rows[i].Y - scroll };
+        arranged = Editor.Doc;
+        arrangedSize = size;
+        reveal = false;
+    }
+
+    public Rect GetCaretRect()
+    {
+        EnsureRows();
+        return rows[Editor.Row].Caret(Editor.Caret, upstream);
+    }
+
+    internal Rect GetTextBounds(int start, int length = 0)
+    {
+        EnsureRows();
+        var row = rows[Editor.Doc.Locate(start).Index];
+        return row.Boxes(start, start + length).FirstOrDefault(row.Caret(start));
+    }
+
+    private int Hit(Point point)
+    {
+        EnsureRows();
+        var row = rows.MinBy(r => Math.Max(0, Math.Max(r.Y - point.Y, point.Y - r.Bottom)))!;
+        var lines = row.Layout.TextLines;
+        double y = point.Y - row.Y;
+        int index = 0;
+        while (index + 1 < lines.Count && y >= lines[index].Height) y -= lines[index++].Height;
+        return row.HitLine(index, point.X, out upstream);
+    }
+
+    private void MoveVertical(bool down, bool extend)
+    {
+        EnsureRows();
+        int index = Editor.Row;
+        var row = rows[index];
+        double x = preferredX ??= GetCaretRect().X;
+        int step = down ? 1 : -1;
+        int line = row.LineAt(Editor.Caret, upstream) + step;
+        if (line < 0 || line >= row.Layout.TextLines.Count)
+        {
+            index += step;
+            if (index < 0 || index >= rows.Count) return;
+            row = rows[index];
+            line = down ? 0 : row.Layout.TextLines.Count - 1;
+        }
+        Editor.Move(row.HitLine(line, x, out upstream), extend);
+    }
+
+    private void MoveToEdge(bool end, bool document, bool extend)
+    {
+        EnsureRows();
+        var row = rows[Editor.Row];
+        var line = row.Layout.TextLines[row.LineAt(Editor.Caret, upstream)];
+        int target = document ? (end ? Length : 0) :
+            row.Start + (end ? row.EndOf(line) : line.FirstTextSourceIndex);
+        upstream = !document && end && line.NewLineLength == 0 && target < row.Start + row.Block.Length;
+        Editor.Move(target, extend);
+    }
+}

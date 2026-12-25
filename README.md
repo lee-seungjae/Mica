@@ -4,20 +4,18 @@ Mica는 마크다운을 몰라도 쓸 수 있는 데스크톱 워드프로세서
 
 [여섯 가지 제품 원칙](docs/product-pillars.md) · [편집기 아키텍처](docs/architecture.md) · [GitHub에서 개행과 빈 줄 비교하기](docs/github-line-breaks.md)
 
-현재 버전은 AwAUI로 만든 시제품입니다. 첫 화면의 여행 기록은 편집 가능한 예제입니다. 새 글은 오른쪽 위의 + 버튼이나 Ctrl+N으로 시작합니다.
+현재 버전은 Avalonia 12.2.2로 만든 시제품입니다. 첫 화면의 여행 기록은 편집 가능한 예제입니다. 새 글은 오른쪽 위의 + 버튼이나 Ctrl+N으로 시작합니다.
 
 ## 실행
 
-Windows x64 배포본은 압축을 풀고 `Mica.exe`를 실행합니다. Linux x64 배포본은 데스크톱 세션에서 압축을 풀고 `./Mica`를 실행합니다. 각 배포본에는 .NET 10 런타임이 들어 있습니다. 글꼴은 운영체제의 글꼴을 사용합니다. Linux에서는 Noto Sans CJK KR을 권장합니다. 그래픽 드라이버와 문제가 있으면 `--software` 옵션을 사용할 수 있습니다.
-
-소스 빌드에는 .NET 10 SDK와 NuGet 연결이 필요합니다. 프로젝트 폴더에서 다음 명령을 실행하세요.
+저장소 루트에서 .NET 10 SDK로 실행합니다. 첫 실행 시 NuGet 패키지를 내려받습니다. 글꼴은 운영체제의 글꼴을 사용합니다. Linux에서는 Noto Sans CJK KR을 권장합니다. 그래픽 드라이버와 문제가 있으면 `dotnet run --project Desktop -- --software`로 실행할 수 있습니다.
 
 ```sh
 dotnet run --project Desktop
 dotnet run --project Tests -- preview.png
 ```
 
-두 번째 명령은 문서 모델을 검사하고 AwAUI 헤드리스 창에 입력 이벤트를 전달합니다. 이미지 경로 인자를 생략하면 검증만 수행합니다.
+두 번째 명령은 문서 모델을 검사하고 Avalonia 헤드리스 창에서 편집 동작과 한글 조합 이벤트 순서를 검증합니다. 이미지 경로 인자를 생략하면 검증만 수행합니다.
 
 ## 입력과 편집
 
@@ -29,8 +27,8 @@ dotnet run --project Tests -- preview.png
 | `**굵게**`, `*기울임*`, `~~취소선~~`, 백틱으로 둘러싼 텍스트 | 닫는 기호를 입력하면 서식 적용 |
 | Ctrl+B, Ctrl+I, Ctrl+Shift+X, Ctrl+E | 굵게, 기울임, 취소선, 인라인 코드 |
 | Ctrl+Z, Ctrl+Shift+Z | 실행 취소, 다시 실행 |
-| Ctrl+C, Ctrl+X | 보이는 글자를 복사, 잘라내기 |
-| Ctrl+V, Ctrl+Shift+V | 마크다운 해석, 일반 텍스트 붙여넣기 |
+| Ctrl+C, Ctrl+X | 복사, 잘라내기. 다른 앱에는 보이는 글자만 전달 |
+| Ctrl+V, Ctrl+Shift+V | 같은 Mica 창에서 복사한 서식 유지 또는 외부 마크다운 해석, 일반 텍스트 붙여넣기 |
 | Enter, Shift+Enter | 새 문단, 문단 안 줄바꿈 |
 | Ctrl+Enter | 코드 블록 등 현재 블록 다음에 본문 삽입 |
 | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | 새 문서, 열기, 저장, 다른 이름으로 저장 |
@@ -42,10 +40,10 @@ dotnet run --project Tests -- preview.png
 ## 문서 및 파일
 
 - `Core`에서 각 블록은 보이는 텍스트, 서식, 원문과 줄 끝 문자를 보관합니다. 선택 영역과 IME 위치는 화면의 텍스트에 대한 UTF-16 오프셋입니다. 단축키와 마크다운 변환은 이 모델을 사용합니다.
-- `Desktop`에서 AwAUI의 DrawingSurface와 TextLayout으로 직접 그립니다. 클릭과 드래그, 커서, 조합 위치를 계산할 때도 같은 레이아웃을 사용합니다.
+- `Desktop`에서 하나의 Avalonia `Control`에 문서 모델로부터 계산한 `TextLayout`을 그립니다. 클릭과 드래그, 커서, 조합 위치를 계산할 때도 같은 레이아웃을 사용합니다.
 - UTF-8 파일을 읽고 씁니다. 수정하지 않은 줄은 공백, 구분 기호, 줄바꿈을 유지합니다. UTF-8 BOM이 있으면 보존합니다. 수정한 줄은 내용을 다시 마크다운으로 만듭니다. 여러 줄의 코드 블록은 하나의 단위입니다.
 - 일반 문단에서 단순 개행은 같은 문단으로 이어 읽고 연속된 빈 줄은 한 번의 문단 구분으로 표시합니다. 원래 파일의 빈 줄 수는 보존합니다.
 - 표, 이미지, 중첩 목록, 복잡하게 겹치는 인라인 서식 등 전체 CommonMark/GFM 구문을 지원하지 않습니다. 미지원 구문은 보이는 문자로 남을 수 있고 해당 줄을 수정하면 이스케이프 처리 등으로 의미가 바뀔 수 있습니다. 중요한 문서는 사본으로 시험하세요.
 - 수동 저장 방식입니다. 다른 앱이 파일을 동시에 수정하는 경우 충돌을 감지하지 않습니다. 헤드리스 테스트는 OS별 실제 한글 입력기와 파일 대화상자 검증을 대신하지 않습니다.
 
-AwAUI 0.3.20의 라이선스는 AwAUI-LICENSE.txt에 있습니다.
+Avalonia 12.2.2의 [MIT 라이선스](Avalonia-LICENSE.txt)를 참고하세요.

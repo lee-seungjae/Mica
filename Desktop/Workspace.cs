@@ -1,12 +1,13 @@
-using AwAUI;
-using AwAUI.Platform;
-using AwAUI.UI;
-using AwAUI.Text;
-using System.Text;
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.TextInput;
+using Avalonia.Media;
 
 namespace Mica;
 
-public sealed partial class Workspace : Component, ITextInputClient
+public sealed partial class Workspace : Control
 {
     public const string Sample = """
         # 제주, 느린 여행의 기록
@@ -23,312 +24,226 @@ public sealed partial class Workspace : Component, ITextInputClient
         - [ ] 필름 한 롤 더 사기
         """;
     public Editor Editor { get; private set; } = new(Markdown.Read(Sample));
-    private Document saved;
-    private StorageFile? file;
-    private string name = "제주 여행.md", status = "";
-    private bool bom, busy, dragging, reveal = true, menu;
-    private readonly Ref<Element> surface = new();
-    private int revision;
-    private float scroll, maxScroll;
-    private (float X, TextAffinity Affinity)? vertical;
+    public int Length => Editor.Doc.Text.Length;
+    private readonly ImeClient ime;
+    private readonly Cursor textCursor = new(StandardCursorType.Ibeam);
+    private readonly Cursor handCursor = new(StandardCursorType.Hand);
+    private bool dragging, menu;
     private string? hover;
-    private bool Dirty => Editor.Doc != saved;
-    public Workspace() => saved = Editor.Doc;
 
-    protected override Node Build() => new DrawingSurface(Draw)
+    public Workspace()
     {
-        Style = "width:100%;height:100%;display:block;outline:none;",
-        TabIndex = 0,
-        Ref = surface,
-        TextInputClient = this,
-        PaintVersion = revision,
-        OnPointerDown = Down,
-        OnPointerMove = MovePointer,
-        OnPointerUp = e => { dragging = false; e.CurrentTarget?.ReleasePointerCapture(e.PointerId); },
-        OnPointerCancel = _ => dragging = false,
-        OnPointerLeave = _ => { hover = null; Refresh(false); },
-        OnKeyDown = HandleKey,
-        OnWheel = e =>
+        saved = Editor.Doc;
+        Focusable = true;
+        ClipToBounds = true;
+        TextInputOptions.SetMultiline(this, true);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
+        ime = new ImeClient(this);
+        TextInputMethodClientRequested += (_, e) => e.Client = ime;
+        PointerCaptureLost += (_, _) => dragging = false;
+        PointerExited += (_, _) => { hover = null; InvalidateVisual(); };
+        GotFocus += (_, _) => InvalidateVisual();
+        LostFocus += (_, _) =>
         {
-            // AwAUI dispatches viewport deltas in logical pixels, including line-mode wheels.
-            scroll = Math.Clamp(scroll + e.DeltaY, 0, maxScroll);
-            menu = false;
-            e.PreventDefault();
-            Refresh(false);
-        },
-        OnFocus = _ => Refresh(false),
-        OnBlur = _ => { Editor.FinishComposition(); dragging = false; Refresh(false); }
-    };
+            dragging = menu = false;
+            ime.Finish();
+        };
+        SizeChanged += (_, _) =>
+        {
+            arranged = null;
+            upstream = false;
+            ime.Notify();
+        };
+    }
 
-    protected override void OnMount()
+    internal void ReleaseResources()
     {
-        if (HostWindow is { } window) window.ClosingRequested += Closing;
-        surface.Current?.Focus();
-    }
-    protected override void OnUnmount()
-    {
-        if (HostWindow is { } window) window.ClosingRequested -= Closing;
-    }
-    private bool discard;
-    private void Closing(WindowClosingEventArgs e)
-    {
-        if (discard || !Dirty && !busy) return;
-        e.Cancel = true;
-        if (!busy) Run(async () =>
-        {
-            if (await ConfirmDiscard())
-            {
-                discard = true;
-                HostWindow?.Close();
-            }
-        });
+        ClearLayoutCache();
+        ClearLabels();
+        textCursor.Dispose();
+        handCursor.Dispose();
+        file?.Dispose();
     }
 
     private void Refresh(bool follow = true)
     {
         reveal |= follow;
-        revision++;
-        if (surface.Current is DrawingSurfaceElement canvas) canvas.InvalidatePaint();
-        else if (IsMounted) Invalidate();
-        if (follow) Platform.Owner?.TextInput?.NotifyStateChanged();
+        InvalidateVisual();
+        ime.Notify();
     }
 
-    private void Down(PointerEvent e)
+    internal void InputChanged()
     {
-        if (busy || e.Button != PointerButtons.Left) return;
-        surface.Current?.Focus();
-        Editor.FinishComposition();
-        vertical = null;
+        preferredX = null;
+        upstream = menu = false;
         status = "";
-        var hit = buttons.LastOrDefault(b => b.Bounds.Contains(e.Position));
+        Refresh();
+    }
+
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        if (busy || e.Text is not { Length: > 0 } text) return;
+        Editor.Insert(text);
+        InputChanged();
+        e.Handled = true;
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        EnsureRows();
+        // Avalonia reports positive steps upwards, including fractional trackpad steps.
+        scroll = Math.Clamp(scroll - e.Delta.Y * 48, 0, maxScroll);
+        arranged = null;
+        menu = false;
+        e.Handled = true;
+        Refresh(false);
+    }
+
+    private Button? ButtonAt(Point point) =>
+        buttons.LastOrDefault(b => b.Bounds.Contains(point) && (!b.Id.StartsWith("task") || viewport.Contains(point)));
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (busy || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        Focus();
+        ime.Finish();
+        preferredX = null;
+        upstream = false;
+        status = "";
+        var point = e.GetPosition(this);
+        var hit = ButtonAt(point);
         bool open = menu;
         menu = false;
         if (hit != null)
         {
-            hit.Action();
+            hit.Action?.Invoke();
             if (hit.Id == "kind" && open) menu = false;
         }
-        else if (viewport.Contains(e.Position) && rows.Count > 0)
+        else if (viewport.Contains(point))
         {
-            int pos = Hit(e.Position);
-            Editor.Move(pos, e.Modifiers.HasFlag(KeyModifiers.Shift));
-            if (e.ClickCount >= 2)
-            {
-                var row = rows[Editor.Row];
-                var word = row.Layout.GetWordAt(pos - row.Start);
-                Editor.Select(row.Start + word.Start, row.Start + word.End);
-            }
+            int pos = Hit(point);
+            Editor.Move(pos, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            if (e.ClickCount >= 2) SelectWord(pos);
             else
             {
                 dragging = true;
-                e.CurrentTarget?.SetPointerCapture(e.PointerId);
+                e.Pointer.Capture(this);
             }
         }
+        e.Handled = true;
         Refresh();
     }
 
-    private void MovePointer(PointerEvent e)
+    protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (dragging && e.Buttons.HasFlag(PointerButtons.Left))
+        var point = e.GetPosition(this);
+        if (dragging && Editor.Composition == null)
         {
-            Editor.Move(Hit(e.Position), true);
+            Editor.Move(Hit(point), true);
             Refresh();
             return;
         }
-        string? id = buttons.LastOrDefault(b => b.Bounds.Contains(e.Position))?.Id;
-        if (hover != id) { hover = id; Refresh(false); }
+        string? id = ButtonAt(point)?.Id;
+        Cursor = id != null ? handCursor : viewport.Contains(point) ? textCursor : null;
+        if (hover != id) { hover = id; InvalidateVisual(); }
     }
 
-    private void HandleKey(KeyEvent e)
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (busy || e.IsComposing || Editor.Composition != null) return;
-        bool shift = e.Modifiers.HasFlag(KeyModifiers.Shift);
-        bool ctrl = e.HasPrimaryModifier;
-        status = "";
-        if (menu) menu = false;
-        if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown or PhysicalKey.ShiftLeft or PhysicalKey.ShiftRight))
-            vertical = null;
-        switch (e.PhysicalKey)
+        if (!dragging) return;
+        dragging = false;
+        e.Pointer.Capture(null);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (busy) return;
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        bool ctrl = e.KeyModifiers.HasFlag(OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control)
+                    && !e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        if (Editor.Composition != null)
         {
-            case PhysicalKey.KeyA when ctrl: Editor.Select(0, Length); break;
-            case PhysicalKey.KeyZ when ctrl && !shift: Editor.Undo(); break;
-            case PhysicalKey.KeyZ or PhysicalKey.KeyY when ctrl: Editor.Redo(); break;
-            case PhysicalKey.KeyB when ctrl: Editor.Toggle(Mark.Bold); break;
-            case PhysicalKey.KeyI when ctrl: Editor.Toggle(Mark.Italic); break;
-            case PhysicalKey.KeyE when ctrl: Editor.Toggle(Mark.Code); break;
-            case PhysicalKey.KeyX when ctrl && shift: Editor.Toggle(Mark.Strike); break;
-            case PhysicalKey.KeyS when ctrl: Save(shift); break;
-            case PhysicalKey.KeyO when ctrl: Open(); break;
-            case PhysicalKey.KeyN when ctrl: New(); break;
-            case PhysicalKey.KeyC or PhysicalKey.KeyX when ctrl:
-                if (Editor.HasSelection) Run(async () =>
-                {
-                    if (await Platform.Clipboard.SetTextAsync(Editor.SelectedText) && e.PhysicalKey == PhysicalKey.KeyX)
-                        Editor.Insert("");
-                });
+            if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.X or Key.Z or Key.Y) e.Handled = true;
+            return;
+        }
+        if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
+        status = "";
+        menu = false;
+        if (e.Key is not (Key.Up or Key.Down)) preferredX = null;
+        if (e.Key is not (Key.Up or Key.Down or Key.Home or Key.End)) upstream = false;
+        switch (e.Key)
+        {
+            case Key.A when ctrl: Editor.Select(0, Length); break;
+            case Key.Z when ctrl && !shift: Editor.Undo(); break;
+            case Key.Z or Key.Y when ctrl: Editor.Redo(); break;
+            case Key.B when ctrl: Editor.Toggle(Mark.Bold); break;
+            case Key.I when ctrl: Editor.Toggle(Mark.Italic); break;
+            case Key.E when ctrl: Editor.Toggle(Mark.Code); break;
+            case Key.X when ctrl && shift: Editor.Toggle(Mark.Strike); break;
+            case Key.S when ctrl: Save(shift); break;
+            case Key.O when ctrl: Open(); break;
+            case Key.N when ctrl: New(); break;
+            case Key.C or Key.X when ctrl: Copy(e.Key == Key.X); break;
+            case Key.V when ctrl: Paste(shift); break;
+            case Key.Back: Editor.Delete(true); break;
+            case Key.Delete when ime.ExpectingSelectionDelete && Editor.HasSelection:
+                Editor.BeginImeReplacement();
                 break;
-            case PhysicalKey.KeyV when ctrl:
-                Run(async () =>
-                {
-                    if (await Platform.Clipboard.GetTextAsync() is not { Length: > 0 } text) return;
-                    if (shift) Editor.Insert(text, false);
-                    else Editor.Paste(text);
-                });
-                break;
-            case PhysicalKey.Backspace: Editor.Delete(true); break;
-            case PhysicalKey.Delete: Editor.Delete(false); break;
-            case PhysicalKey.NumpadEnter or PhysicalKey.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
-            case PhysicalKey.Tab when Editor.Current.Kind == Kind.Code: Editor.Insert("    "); break;
-            case PhysicalKey.Escape: Editor.Move(Editor.Caret); break;
-            case PhysicalKey.ArrowLeft or PhysicalKey.ArrowRight:
-                bool right = e.PhysicalKey == PhysicalKey.ArrowRight;
+            case Key.Delete: Editor.Delete(false); break;
+            case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
+            case Key.Tab when Editor.Current.Kind == Kind.Code: Editor.Insert("    "); break;
+            case Key.Escape: Editor.Move(Editor.Caret); break;
+            case Key.Left or Key.Right:
+                bool right = e.Key == Key.Right;
                 if (!shift && Editor.HasSelection) Editor.Move(right ? Editor.End : Editor.Start);
-                else if (ctrl && Editor.Row < rows.Count)
-                {
-                    var line = rows[Editor.Row];
-                    int pos = line.Layout.Move(new(Editor.Caret - line.Start), right ? CaretMove.WordEnd : CaretMove.WordStart).Offset;
-                    Editor.Move(line.Start + pos == Editor.Caret ? Editor.Step(right) : line.Start + pos, shift);
-                }
-                else Editor.Move(Editor.Step(right), shift);
+                else Editor.Move(ctrl ? WordEdge(right) : Editor.Step(right), shift);
                 break;
-            case PhysicalKey.Home or PhysicalKey.End:
-                bool end = e.PhysicalKey == PhysicalKey.End;
-                if (ctrl) Editor.Move(end ? Length : 0, shift);
-                else if (Editor.Row < rows.Count)
-                {
-                    var line = rows[Editor.Row];
-                    Editor.Move(line.Start + line.Layout.Move(new(Editor.Caret - line.Start), end ? CaretMove.LineEnd : CaretMove.LineStart).Offset, shift);
-                }
-                break;
-            case PhysicalKey.ArrowUp or PhysicalKey.ArrowDown:
-                MoveVertical(e.PhysicalKey == PhysicalKey.ArrowDown, shift);
-                break;
+            case Key.Home or Key.End: MoveToEdge(e.Key == Key.End, ctrl, shift); break;
+            case Key.Up or Key.Down: MoveVertical(e.Key == Key.Down, shift); break;
             default: return;
         }
-        e.PreventDefault();
+        e.Handled = true;
         Refresh();
     }
 
-    private void MoveVertical(bool down, bool extend)
-    {
-        int index = Editor.Row;
-        if (index >= rows.Count) return;
-        var row = rows[index];
-        var caret = GetCaretRect();
-        float x = vertical?.X ?? caret.X;
+    // Walk grapheme boundaries, including combining marks and joined emoji.
+    private static int WordClass(string text, int i) =>
+        char.IsWhiteSpace(text, i) ? 0 : char.IsLetterOrDigit(text, i) || text[i] == '_' ? 1 : 2;
 
-        // Pick the adjacent visual line directly. A global pointer hit test can
-        // resolve back to the same block when a compact blank line overlaps it.
-        int line = 0;
-        while (line + 1 < row.Layout.LineCount && row.Layout.GetLine(line + 1).Top <= caret.Center.Y - row.Y)
-            line++;
-        int step = down ? 1 : -1;
-        line += step;
-        if (line < 0 || line >= row.Layout.LineCount)
+    private void SelectWord(int position)
+    {
+        var block = Editor.Current;
+        if (block.Length == 0) return;
+        var start = Editor.Doc.Start(Editor.Row);
+        var offsets = StringInfo.ParseCombiningCharacters(block.Text);
+        int index = Array.BinarySearch(offsets, position - start);
+        if (index < 0) index = Math.Max(0, ~index - 1);
+        int kind = WordClass(block.Text, offsets[index]);
+        int from = index, to = index + 1;
+        while (from > 0 && WordClass(block.Text, offsets[from - 1]) == kind) from--;
+        while (to < offsets.Length && WordClass(block.Text, offsets[to]) == kind) to++;
+        Editor.Select(start + offsets[from], start + (to < offsets.Length ? offsets[to] : block.Length));
+    }
+
+    private int WordEdge(bool right)
+    {
+        int start = Editor.Doc.Start(Editor.Row);
+        var text = Editor.Current.Text;
+        int pos = Editor.Caret - start;
+        if (right ? pos == text.Length : pos == 0) return Editor.Step(right);
+        var offsets = StringInfo.ParseCombiningCharacters(text);
+        int i = Array.BinarySearch(offsets, pos);
+        if (i < 0) i = ~i;
+        if (!right) i--;
+        int step = right ? 1 : -1;
+        bool Within() => i >= 0 && i < offsets.Length;
+        while (Within() && WordClass(text, offsets[i]) == 0) i += step;
+        if (Within())
         {
-            index += step;
-            if (index < 0 || index >= rows.Count) return;
-            row = rows[index];
-            line = down ? 0 : row.Layout.LineCount - 1;
+            int kind = WordClass(text, offsets[i]);
+            while (Within() && WordClass(text, offsets[i]) == kind) i += step;
         }
-        var pos = row.Layout.HitTestLine(line, x - row.X);
-        vertical = (x, pos.Affinity);
-        Editor.Move(row.Start + Math.Min(pos.Offset, row.Block.Length), extend);
-    }
-
-    private async void Run(Func<Task> action)
-    {
-        if (busy) return;
-        busy = true;
-        try { await action(); }
-        catch (Exception ex) { status = "오류  " + ex.Message; }
-        finally { busy = false; if (IsMounted) Refresh(); }
-    }
-    private Task<bool> ConfirmDiscard() => !Dirty ? Task.FromResult(true) :
-        Platform.Dialogs.ConfirmAsync("저장하지 않은 변경 사항", "변경 사항을 버릴까요?", "버리기", "취소", true);
-
-    private FilePickerOptions OptionsFor(string title) => new()
-    {
-        Title = title,
-        DefaultExtension = "md",
-        SuggestedFileName = name,
-        Owner = Platform.Owner,
-        FileTypes = { new FilePickerFileType("Markdown") { Patterns = { "*.md", "*.markdown" } } }
-    };
-    private void Load(StorageFile? target, string text, bool hasBom)
-    {
-        Editor = new(Markdown.Read(text));
-        file = target;
-        name = file?.Name ?? "제목 없음.md";
-        bom = hasBom;
-        saved = Editor.Doc;
-        scroll = 0;
-    }
-    private void New() => Run(async () => { if (await ConfirmDiscard()) Load(null, "", false); });
-    private void Open() => Run(async () =>
-    {
-        if (!await ConfirmDiscard()) return;
-        if (await Platform.Files.OpenFileAsync(OptionsFor("열기")) is not { } target) return;
-        await using var stream = await target.OpenReadAsync();
-        using var reader = new StreamReader(stream, new UTF8Encoding(false, true), false);
-        string text = await reader.ReadToEndAsync();
-        bool hasBom = text.StartsWith('\uFEFF');
-        Load(target, hasBom ? text[1..] : text, hasBom);
-    });
-    private void Save(bool saveAs = false) => Run(async () =>
-    {
-        var target = saveAs ? null : file;
-        target ??= await Platform.Files.SaveFileAsync(OptionsFor("저장"));
-        if (target == null) return;
-        var snapshot = Editor.Doc;
-        var data = new UTF8Encoding(false, true).GetBytes((bom ? "\uFEFF" : "") + Markdown.Write(snapshot));
-        await using (var stream = await target.OpenWriteAsync())
-        {
-            if (stream.CanSeek) stream.SetLength(0);
-            await stream.WriteAsync(data);
-        }
-        file = target;
-        name = target.Name;
-        saved = snapshot;
-        status = "저장 완료";
-    });
-
-    public TextInputOptions Options => new(multiline: true, autoCorrect: false);
-    public int Length => Editor.Doc.Text.Length;
-    public TextInputRange Selection
-    {
-        get => new(Editor.Start, Editor.End);
-        set { vertical = null; Editor.Select(value.Start, value.End); Refresh(); }
-    }
-    public TextInputRange? Composition => Editor.Composition is { } c ? new(c.Start, c.End) : null;
-    public string GetText(TextInputRange range)
-    {
-        var r = range.Clamp(Length);
-        return Editor.Doc.Text[r.Start..r.End];
-    }
-    public void SetComposition(string text, TextInputRange selection)
-    {
-        if (busy) return;
-        vertical = null;
-        Editor.Compose(text, selection.Start, selection.End);
-        Refresh();
-    }
-    public void Commit(string text)
-    {
-        if (busy) return;
-        status = "";
-        vertical = null;
-        menu = false;
-        Editor.Insert(text);
-        Refresh();
-    }
-    public void ReplaceRange(TextInputRange range, string text)
-    {
-        if (busy) return;
-        vertical = null;
-        Editor.FinishComposition();
-        Editor.Select(range.Start, range.End);
-        Editor.Insert(text);
-        Refresh();
+        if (!right) i++;
+        return start + (i == offsets.Length ? text.Length : offsets[i]);
     }
 }

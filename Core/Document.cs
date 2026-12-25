@@ -11,7 +11,7 @@ public readonly record struct Ink(Mark Marks, string? Link = null)
     public Ink Set(Mark flag, bool on) => this with { Marks = on ? Marks | flag : Marks & ~flag };
 }
 
-// UTF-16 offsets match AwAUI's text layout and input client. No delimiter offsets.
+// UTF-16 offsets match .NET strings and the text input client. No delimiter offsets.
 public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
 {
     public static Rich Plain(string text, Ink ink = default) =>

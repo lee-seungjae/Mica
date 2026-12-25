@@ -145,20 +145,45 @@ public sealed class Editor(Document initial)
         if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
     }
 
+    // A clipboard fragment carries only the visible selection and its styles.
+    // Source ranges belong to the original file and must not travel with it.
+    public Document CopySelection()
+    {
+        var (first, from) = Doc.Locate(Start);
+        var (last, to) = Doc.Locate(End);
+        var blocks = ImmutableList.CreateBuilder<Block>();
+        for (int i = first; i <= last; i++)
+        {
+            var block = Doc.Blocks[i];
+            int a = i == first ? from : 0, b = i == last ? to : block.Length;
+            // A partial word from a heading or task must not restyle the destination paragraph.
+            if (first == last && (a != 0 || b != block.Length)) block = block.As(Kind.Body);
+            blocks.Add(block with
+            {
+                Content = block.Content.Slice(a, b - a), Source = null, Lines = [],
+                Eol = i == last ? "" : block.IsList ? Doc.NewLine : ParagraphGap
+            });
+        }
+        return new Document(blocks.ToImmutable(), Doc.NewLine);
+    }
+
     public void Paste(string text)
+    {
+        if (Doc.Blocks[Doc.Locate(Start).Index].Kind == Kind.Code) { Insert(text, false); return; }
+        var paste = Markdown.Read(text);
+        if (paste.Blocks.Count == 1 && paste.Blocks[0].Kind == Kind.Body && paste.Text == text)
+            Insert(text, false);
+        else Paste(paste);
+    }
+
+    public void Paste(Document paste)
     {
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
         var last = Doc.Blocks[j];
-        if (first.Kind == Kind.Code) { Insert(text, false); return; }
-        var paste = Markdown.Read(text);
+        if (first.Kind == Kind.Code) { Insert(paste.Text, false); return; }
         var blocks = paste.Blocks.ToBuilder();
-        if (blocks.Count == 1 && blocks[0].Kind == Kind.Body && paste.Text == text)
-        {
-            Insert(text, false);
-            return;
-        }
         if (a > 0 || blocks[0].Kind == Kind.Body && first.Kind is not (Kind.Rule or Kind.Body))
             blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
         if (b < last.Length)
