@@ -77,6 +77,20 @@ static class Composition
         Key(PhysicalKey.Y, ctrl);
         Expect("한");
 
+        open("");
+        Start();
+        Preedit();
+        Commit("한");
+        Start();
+        ime.SetPreeditText("ㄱ", 1);
+        ime.SetPreeditText("글", 1);
+        Commit("글");
+        Expect("한글");
+        Key(PhysicalKey.Z, ctrl);
+        Expect("");
+        Key(PhysicalKey.Y, ctrl);
+        Expect("한글");
+
         Reset();
         Start();
         Preedit();

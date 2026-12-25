@@ -30,6 +30,8 @@ BlockPaste.Run();
 Links.Model();
 WordEditing.Model();
 Formatting.Model();
+Deletion.Run();
+TypingHistory.Model();
 Notifications.Model();
 
 AppBuilder.Configure<App>().UseSkia()
@@ -502,6 +504,7 @@ files.Discard = true;
 Links.Window(window, Open, Key, ctrl);
 WordEditing.Window(window, Open, Key, ctrl);
 Formatting.Window(window, Open, Key, ctrl);
+TypingHistory.Window(window, Open, Key, ctrl);
 Notifications.Window(window, ime);
 Open("```\ncode\n```");
 ClickAt(Center(window.BoldButton));

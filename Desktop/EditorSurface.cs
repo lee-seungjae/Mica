@@ -41,6 +41,7 @@ public sealed partial class EditorSurface : Control
         {
             CancelPointer();
             ime.Finish();
+            Editor.EndTyping();
             InvalidateVisual();
         };
         SizeChanged += (_, _) =>
@@ -65,6 +66,7 @@ public sealed partial class EditorSurface : Control
     {
         CancelPointer();
         ime.Finish();
+        Editor.EndTyping();
         ResetNavigation();
     }
 

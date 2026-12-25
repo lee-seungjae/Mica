@@ -4,9 +4,18 @@ using System.Text.RegularExpressions;
 
 namespace Mica;
 
-public sealed class Editor(Document initial)
+public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
 {
-    private record State(Document Doc, int Anchor, int Caret, Mark? Pending = null, Ink? ImeReplacement = null)
+    // 직접 켜거나 끈 속성만 고정한다. 예를 들어 굵은 글자 사이에서 기울임을 켜고
+    // 왼쪽 글자를 지우면 기울임은 남고 굵기는 새 경계에서 다시 결정된다.
+    private readonly record struct TypingMarks(Mark On, Mark Off)
+    {
+        public Mark Resolve(Mark inherited) => (inherited | On) & ~Off;
+        public TypingMarks Set(Mark mark, bool on) =>
+            on ? new(On | mark, Off & ~mark) : new(On & ~mark, Off | mark);
+    }
+
+    private record State(Document Doc, int Anchor, int Caret, TypingMarks Pending = default, Ink? ImeReplacement = null)
     {
         // 선택을 지운 직후의 임시 서식은 실행 취소나 다시 실행으로 되살리지 않는다.
         public State WithoutImeReplacement() => ImeReplacement == null ? this : this with { ImeReplacement = null };
@@ -54,6 +63,8 @@ public sealed class Editor(Document initial)
 
     private readonly LinkedList<State> undo = new();
     private readonly Stack<State> redo = new();
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+    private (State After, long Timestamp)? typing;
     private State? beforeComposition;
 
     public Document Doc => Snapshot.Doc;
@@ -92,7 +103,7 @@ public sealed class Editor(Document initial)
             // 직접 켠 서식은 커서를 옮길 때까지 우선하지만 링크 주소는 항상 양옆에서 구한다.
             var left = at > 0 ? styles[at - 1] : default;
             var right = at < line.Length ? styles[at] : default;
-            return new(state.Pending ?? (left.Marks & right.Marks), left.Link == right.Link ? left.Link : null);
+            return new(state.Pending.Resolve(left.Marks & right.Marks), left.Link == right.Link ? left.Link : null);
         }
     }
 
@@ -131,36 +142,94 @@ public sealed class Editor(Document initial)
         else Paste(new Document([diagram], Doc.NewLine));
     }
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
-    private void Apply(State next)
+    public void EndTyping() => typing = null;
+
+    private void Apply(State next, bool typed = false)
     {
         if (next == Snapshot) return;
-        undo.AddLast(Snapshot.WithoutImeReplacement());
-        if (undo.Count > 256) undo.RemoveFirst();
+        // 직전 입력이 남긴 상태에서 그대로 이어 쓸 때만 첫 글자 직전의 기록을 공유한다.
+        // 커서를 옮겼다가 돌아오면 새 상태이고, 조합 미리보기를 걷어 내면 원래 상태다.
+        long now = typed ? clock.GetTimestamp() : 0;
+        bool continued = typed && typing is { } last && ReferenceEquals(last.After, Snapshot) &&
+            clock.GetElapsedTime(last.Timestamp, now) < TimeSpan.FromSeconds(1);
+        if (!continued)
+        {
+            undo.AddLast(Snapshot.WithoutImeReplacement());
+            if (undo.Count > 256) undo.RemoveFirst();
+        }
+        typing = typed ? (next, now) : null;
         redo.Clear();
         Snapshot = next;
     }
     public void Undo()
     {
+        EndTyping();
         if (undo.Last is not { } old) return;
         redo.Push(Snapshot.WithoutImeReplacement());
         undo.RemoveLast();
         Snapshot = old.Value;
     }
-    public void Redo() { if (redo.TryPop(out var next)) { undo.AddLast(Snapshot); Snapshot = next; } }
+    public void Redo()
+    {
+        EndTyping();
+        if (!redo.TryPop(out var next)) return;
+        undo.AddLast(Snapshot);
+        Snapshot = next;
+    }
 
     private string ParagraphGap => Doc.NewLine + Doc.NewLine;
 
-    private State Replace(string text, bool lineBreak = false)
+    private State DeleteAcrossCode(int i, int a, int j, int b, int from)
     {
-        var (i, a) = Doc.Locate(Start);
-        var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
         var last = Doc.Blocks[j];
-        if (text.Length == 0 && i < j && a == 0 && b == 0)
-            return new(Doc.Change(i, j - i, []), Start, Start);
-        if (text.Length == 0 && i < j && a == first.Length && b == last.Length)
-            return new(Doc.Change(i, j - i + 1, first with { Eol = last.Eol }), Start, Start);
-        int insertion = Start;
+        int count = j - i + 1;
+        // 코드 옆의 빈 본문은 지울 수 있지만 경계만 지워서 코드와 본문을 합치지는 않는다.
+        if (a == first.Length && b == 0 && j == i + 1)
+        {
+            if (first is { Kind: Kind.Body, Length: 0 }) return new(Doc.Change(i, 1, []), from, from);
+            if (last is { Kind: Kind.Body, Length: 0 })
+                return new(Doc.Change(i, 2, first with { Eol = last.Eol }), from, from);
+            return Snapshot;
+        }
+
+        // 선택 밖에 남은 조각은 각자의 블록 종류와 언어를 유지한다.
+        var left = a == first.Length ? first : a == 0 ? null : first.Edit(first.Content.Slice(0, a));
+        var right = b == 0 ? last : b == last.Length ? null : last.Edit(last.Content.Tail(b));
+        if (left == null)
+            return new(Doc.Change(i, count, right ?? new Block(Kind.Body, Rich.Plain(""), last.Eol)), from, from);
+        if (right == null) return new(Doc.Change(i, count, left with { Eol = last.Eol }), from, from);
+        return new(Doc.Change(i, count, left, right), from, from);
+    }
+
+    private State Replace(string text, bool lineBreak = false) => Replace(Start, End, text, lineBreak);
+
+    private State Replace(int from, int to, string text, bool lineBreak = false)
+    {
+        var doc = Doc;
+        var (i, a) = doc.Locate(from);
+        var (j, b) = doc.Locate(to);
+        var first = doc.Blocks[i];
+        var last = doc.Blocks[j];
+        if (i < j && !first.IsMermaid && !last.IsMermaid && (first.Kind == Kind.Code || last.Kind == Kind.Code))
+        {
+            // 일반 입력도 IME의 선택 교체와 같이 삭제 후 남은 블록에 입력한다.
+            // 중간 문서는 화면이나 실행 취소 기록에 따로 노출하지 않는다.
+            var deleted = DeleteAcrossCode(i, a, j, b, from);
+            if (text.Length == 0) return deleted;
+            doc = deleted.Doc;
+            (i, a) = doc.Locate(from);
+            (j, b) = (i, a);
+            first = last = doc.Blocks[i];
+        }
+        else if (text.Length == 0 && i < j)
+        {
+            if (a == 0 && b == 0)
+                return new(doc.Change(i, j - i, []), from, from);
+            if (a == first.Length && b == last.Length)
+                return new(doc.Change(i, j - i + 1, first with { Eol = last.Eol }), from, from);
+        }
+        int insertion = from;
         // 선택 범위가 그림 경계에서 시작하거나 끝나면 범위 밖의 그림을 합치지 않는다.
         if (i < j && first.IsMermaid && a == first.Length)
         {
@@ -168,32 +237,32 @@ public sealed class Editor(Document initial)
             {
                 if (text.Length == 0) return Snapshot;
                 var between = new Block(Kind.Body, Rich.Plain(text), ParagraphGap);
-                int end = End + text.Length;
-                return new(Doc.Change(j, 0, between), end, end);
+                int end = to + text.Length;
+                return new(doc.Change(j, 0, between), end, end);
             }
-            first = Doc.Blocks[++i];
+            first = doc.Blocks[++i];
             insertion++;
             a = 0;
         }
         if (i < j && last.IsMermaid && b == 0)
         {
-            last = Doc.Blocks[--j];
+            last = doc.Blocks[--j];
             b = last.Length;
         }
-        if (first.IsMermaid && !HasSelection && first.Length > 0)
+        if (first.IsMermaid && from == to && first.Length > 0)
         {
             // 그림 앞뒤에 입력한 글은 별도 문단에 둔다.
             var body = new Block(Kind.Body, Rich.Plain(text), a == 0 ? ParagraphGap : first.Eol);
-            var doc = a == 0 ? Doc.Change(i, 0, body)
-                : Doc.Change(i, 1, first with { Eol = ParagraphGap }, body);
-            int at = Start + (a == 0 ? 0 : 1) + text.Length;
+            doc = a == 0 ? doc.Change(i, 0, body)
+                : doc.Change(i, 1, first with { Eol = ParagraphGap }, body);
+            int at = from + (a == 0 ? 0 : 1) + text.Length;
             return new(doc, at, at);
         }
         if (first.IsMermaid) first = first.As(Kind.Body);
         var prefix = first.Content.Slice(0, a);
         var suffix = last.Content.Tail(b);
         if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
-        var ink = lineBreak || first.Kind == Kind.Code ? default : Style;
+        var ink = text.Length == 0 || lineBreak || first.Kind == Kind.Code ? default : Style;
         string[] lines = lineBreak || first.Kind == Kind.Code ? [text] : text.Split('\n');
         var blocks = new List<Block>();
         for (int k = 0; k < lines.Length; k++)
@@ -204,10 +273,10 @@ public sealed class Editor(Document initial)
             if (final) content += suffix;
             var row = k == 0 ? first : first.IsList || first.Kind == Kind.Quote ?
                 first with { Done = false } : first.As(Kind.Body);
-            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? Doc.NewLine : ParagraphGap });
+            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? doc.NewLine : ParagraphGap });
         }
         int pos = insertion + text.Length;
-        return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? Snapshot.Pending : null);
+        return new(doc.Change(i, j - i + 1, blocks), pos, pos, i == j ? Snapshot.Pending : default);
     }
 
     // 일부 IME는 조합 문자를 보내기 전에 선택 영역부터 삭제한다. 조합을 취소해도
@@ -215,7 +284,10 @@ public sealed class Editor(Document initial)
     public void BeginImeReplacement()
     {
         if (!HasSelection || Composition != null) return;
-        Apply(Replace("") with { ImeReplacement = Style });
+        var deleted = Replace("");
+        // 보호된 블록 경계만 선택했다면 조합을 취소해도 되돌릴 삭제가 없다.
+        if (ReferenceEquals(deleted, Snapshot)) return;
+        Apply(deleted with { ImeReplacement = Style });
     }
 
     public void EndImeReplacement() => Snapshot = Snapshot.WithoutImeReplacement();
@@ -250,10 +322,11 @@ public sealed class Editor(Document initial)
         CancelComposition();
         if (text == "" && !HasSelection) return;
         text = text.ReplaceLineEndings("\n");
+        bool typed = shortcuts && text.Length > 0 && !text.Contains('\n');
         var next = Replace(text);
         if (Snapshot.ImeReplacement != null) Snapshot = next;
-        else Apply(next);
-        if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
+        else Apply(next, typed && !HasSelection);
+        if (typed) InputRule();
     }
 
     // 클립보드에는 선택한 내용과 서식만 담는다.
@@ -410,7 +483,10 @@ public sealed class Editor(Document initial)
         var result = value.Slice(0, open) + middle + value.Tail(at);
         int next = Caret - token.Length * 2;
         // 닫는 기호를 입력하던 서식으로 돌아간다. 변환한 글자의 서식은 이어받지 않는다.
-        Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, value.Styles[at - 1].Marks));
+        var previous = value.Styles[at - 1].Marks;
+        var shared = at < value.Length ? middle.Styles[^1].Marks & value.Styles[at].Marks : Mark.Plain;
+        var pending = Snapshot.Pending.Set(previous & ~shared, true).Set(shared & ~previous, false);
+        Apply(new(Doc.Change(i, 1, row.Edit(result)), next, next, pending));
     }
 
     public bool CanFormatInline => HasSelection ? FormattableRanges().Any() : Current.Kind != Kind.Code;
@@ -475,7 +551,7 @@ public sealed class Editor(Document initial)
         bool on = !Style.Has(mark);
         if (!HasSelection)
         {
-            if (CanFormatInline) Snapshot = Snapshot with { Pending = Style.Set(mark, on).Marks };
+            if (CanFormatInline) Snapshot = Snapshot with { Pending = Snapshot.Pending.Set(mark, on) };
             return;
         }
         var blocks = Doc.Blocks.ToBuilder();
@@ -523,7 +599,7 @@ public sealed class Editor(Document initial)
         {
             // 줄바꿈 자체에는 서식을 저장하지 않고 다음 입력에만 본문 서식을 이어 준다.
             var marks = Style.Marks & (Mark.Bold | Mark.Italic | Mark.Strike);
-            Apply(Replace("\n", lineBreak: true) with { Pending = marks });
+            Apply(Replace("\n", lineBreak: true) with { Pending = new(marks, Mark.Plain) });
             return;
         }
         if (!HasSelection && row.Length == 0 && (row.IsList || row.Kind == Kind.Quote))
@@ -550,7 +626,7 @@ public sealed class Editor(Document initial)
             else if (at == 0 && !row.IsList)
                 next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), ParagraphGap), row) };
         }
-        Apply(next with { Pending = null });
+        Apply(next with { Pending = default });
     }
 
     public (int Start, int End) WordAt(int position)
@@ -581,15 +657,17 @@ public sealed class Editor(Document initial)
     }
     public void Delete(bool backward, bool byWord = false)
     {
-        if (Current.IsMermaid && (!HasSelection || Start == Doc.Start(Row) && End == Start + Current.Length))
+        var (row, offset) = Doc.Locate(Caret);
+        var current = Doc.Blocks[row];
+        int start = Caret - offset;
+        if (current.IsMermaid && (!HasSelection || Start == start && End == start + current.Length))
         {
-            int row = Row;
-            if (!HasSelection && Current.Length > 0)
+            if (!HasSelection && current.Length > 0)
             {
-                Select(Doc.Start(row), Doc.Start(row) + Current.Length);
+                Select(start, start + current.Length);
                 return;
             }
-            if (Doc.Blocks.Count == 1) Apply(new(Doc.Change(0, 1, new Block(Kind.Body, Rich.Plain(""), Current.Eol)), 0, 0));
+            if (Doc.Blocks.Count == 1) Apply(new(Doc.Change(0, 1, new Block(Kind.Body, Rich.Plain(""), current.Eol)), 0, 0));
             else
             {
                 var doc = Doc.Change(row, 1, []);
@@ -598,26 +676,22 @@ public sealed class Editor(Document initial)
             }
             return;
         }
-        if (!HasSelection && (backward && Caret == Doc.Start(Row) && Row > 0 && Doc.Blocks[Row - 1].IsMermaid ||
-            !backward && Caret == Doc.Start(Row) + Current.Length && Row + 1 < Doc.Blocks.Count && Doc.Blocks[Row + 1].IsMermaid))
+        if (HasSelection) { Insert(""); return; }
+        if (backward && offset == 0 && row > 0 && Doc.Blocks[row - 1].IsMermaid ||
+            !backward && offset == current.Length && row + 1 < Doc.Blocks.Count && Doc.Blocks[row + 1].IsMermaid)
         {
-            int index = Row + (backward ? -1 : 1), at = Doc.Start(index);
+            int index = row + (backward ? -1 : 1), at = Doc.Start(index);
             Select(at, at + Doc.Blocks[index].Length);
             return;
         }
-        if (!byWord && !HasSelection && backward && Doc.Locate(Caret).Offset == 0 && Current.Kind != Kind.Body)
+        if (!byWord && backward && offset == 0 &&
+            current.Kind != Kind.Body && (current.Kind != Kind.Code || current.Length == 0))
         {
             SetKind(Kind.Body);
             return;
         }
-        if (HasSelection) { Insert(""); return; }
         int target = Step(!backward, byWord);
         if (target == Caret) return;
-        using var batch = new ChangeBatch(this);
-        var old = Snapshot;
-        Select(Caret, target);
-        var next = Replace("");
-        Snapshot = old;
-        Apply(next);
+        Apply(Replace(Math.Min(Caret, target), Math.Max(Caret, target), ""));
     }
 }
