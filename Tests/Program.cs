@@ -16,6 +16,7 @@ using static Checks;
 Checks.Run();
 Paragraphs.Run();
 NumberedLists.Run();
+BlockPaste.Run();
 Notifications.Model();
 
 AppBuilder.Configure<App>().UseSkia()
@@ -387,6 +388,32 @@ Key(PhysicalKey.ArrowDown);
 Eq(workspace.GetCaretRect(), wrapped, "down returns to the same column on the last wrapped line");
 Key(PhysicalKey.ArrowDown);
 Eq(workspace.Editor.Caret, workspace.Length, "down at document end stays in place");
+
+Key(PhysicalKey.N, ctrl);
+Text("abcd");
+Key(PhysicalKey.ArrowLeft);
+Key(PhysicalKey.ArrowLeft);
+const string fence = "```cs\nvar x = 1;\n```";
+window.Clipboard!.SetTextAsync(fence).GetAwaiter().GetResult();
+Key(PhysicalKey.V, ctrl);
+Eq(workspace.Editor.Doc.Text, "ab\nvar x = 1;\ncd", "외부 코드 블록을 문단 사이에 삽입");
+Eq(workspace.Editor.Doc.Blocks[1].Language, "cs", "붙여넣은 코드 언어 유지");
+Eq(Markdown.Write(workspace.Editor.Doc), $"ab\n\n{fence}\n\ncd", "코드 펜스 보존");
+Key(PhysicalKey.Z, ctrl);
+Eq(workspace.Editor.Doc.Text, "abcd", "코드 블록 붙여넣기 취소");
+
+const string bullets = "- one\n- two\n- three";
+Open(bullets);
+Key(PhysicalKey.A, ctrl);
+Key(PhysicalKey.C, ctrl);
+Key(PhysicalKey.N, ctrl);
+Text("para");
+Key(PhysicalKey.ArrowLeft);
+Key(PhysicalKey.ArrowLeft);
+Key(PhysicalKey.V, ctrl);
+Eq(Markdown.Write(workspace.Editor.Doc), $"pa\n\n{bullets}\n\nra", "내부 복사한 목록의 첫 항목과 마지막 항목 유지");
+Text("X");
+Eq(workspace.Editor.Current.Text, "Xra", "붙여넣기 직후 입력은 뒷문단으로");
 
 Open("**서울**\n\n[제주](https://example.com)");
 Key(PhysicalKey.A, ctrl);

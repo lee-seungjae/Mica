@@ -228,18 +228,39 @@ public sealed class Editor(Document initial)
         var first = Doc.Blocks[i];
         var last = Doc.Blocks[j];
         if (first.Kind == Kind.Code) { Insert(paste.Text, false); return; }
+
+        Block Before(Block left, Block right) =>
+            left with { Eol = left.IsList && right.IsList ? Doc.NewLine : ParagraphGap };
+
+        // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         var blocks = paste.Blocks.ToBuilder();
-        if (a > 0 || blocks[0].Kind == Kind.Body && first.Kind is not (Kind.Rule or Kind.Body))
-            blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
+        if (paste.Blocks[0].Kind == Kind.Body)
+        {
+            if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
+                blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
+        }
+        else if (a > 0)
+        {
+            var left = a == first.Length ? first : first.Edit(first.Content.Slice(0, a));
+            blocks.Insert(0, Before(left, blocks[0]));
+        }
         if (b < last.Length)
         {
             var tail = blocks[^1];
-            if (tail.Kind == Kind.Rule) tail = tail.As(Kind.Body);
-            blocks[^1] = tail.Edit(tail.Content + last.Content.Tail(b));
+            if (paste.Blocks[^1].Kind == Kind.Body)
+                blocks[^1] = tail.Edit(tail.Content + last.Content.Tail(b));
+            else
+            {
+                var right = b == 0 ? last : last.Edit(last.Content.Tail(b));
+                blocks[^1] = Before(tail, right);
+                blocks.Add(right);
+            }
         }
         blocks[^1] = blocks[^1] with { Eol = last.Eol };
-        int pos = Start + paste.Text.Length;
-        Apply(new(Doc.Change(i, j - i + 1, blocks), pos, pos));
+        var next = Doc.Change(i, j - i + 1, blocks);
+        // 새 블록 경계까지 지나서, 선택 영역 뒤에 남아 있던 글자 바로 앞에 놓는다.
+        int pos = next.Text.Length - (Doc.Text.Length - End);
+        Apply(new(next, pos, pos));
     }
 
     private static readonly Regex InlineEnd = new(
