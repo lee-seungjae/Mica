@@ -96,6 +96,11 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     public bool CanRedo => Editor.CanRedo;
     public bool CanFormatInline => Editor.CanFormatInline;
     public bool CanIndent => Editor.CanIndent();
+    public bool LooseList => Editor.IsLooseList;
+    public bool CanToggleListSpacing => Editor.CanToggleListSpacing;
+    public string ListSpacingHint => !CanToggleListSpacing && LooseList && Editor.Composition == null
+        ? "GitHub에서는 항목 안의 문단이나 표 구조 때문에 이 목록이 넓게 표시됩니다."
+        : "목록 간격 넓게";
     public bool CanOutdent => Editor.CanIndent(outdent: true);
     public bool CanEditLink => Editor.CanEditLink;
     public bool Linked => (Editor.HasSelection ? Editor.CurrentLink : Editor.Style.Link) != null;
@@ -186,6 +191,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     public void Redo() => Edit(Editor.Redo);
     public void Toggle(Mark mark) => Edit(() => Editor.Toggle(mark));
     public void Indent() => Edit(() => Editor.Indent());
+    public void ToggleListSpacing() => Edit(Editor.ToggleListSpacing);
     public void Outdent() => Edit(() => Editor.Indent(outdent: true));
     public void SetStyle(Kind kind) => Edit(() => Editor.SetKind(kind));
     public void ToggleBlock(Kind kind) => Edit(() =>

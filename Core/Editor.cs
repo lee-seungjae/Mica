@@ -327,7 +327,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (final) content += suffix;
             var row = k == 0 ? first : first.IsList ? Sibling(first) :
                 new Block(Kind.Body, Rich.Plain(""), "") { Path = first.Path.Continued() };
-            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? doc.NewLine : ParagraphGap });
+            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? ListItemGap(i) : ParagraphGap });
         }
         int pos = insertion + text.Length;
         return new(doc.Change(i, j - i + 1, blocks), pos, pos, i == j ? Snapshot.Pending : default);
@@ -414,6 +414,12 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 path = path.SetItem(0, PathStep.ListStart(info with { First = head.Markers.First(m => m.Level == cut + 1).Number }));
             return path;
         }
+        string CopiedGap(int i)
+        {
+            if (i == last) return "";
+            bool wide = Spacing.Before[i + 1]?.Loose ?? !Doc.Blocks[i].IsList;
+            return wide ? ParagraphGap : Doc.NewLine;
+        }
         TableRange? table = null;
         bool fullTable = false;
         for (int i = first; i <= last; i++)
@@ -433,7 +439,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 {
                     bool rowEnd = cell.Column == table.Value.Columns - 1;
                     blocks.Add(block with { Source = null, Path = Fragment(i), Divider = null, Extra = null,
-                        Eol = i == last || !rowEnd ? "" : i + 1 == table.Value.End ? ParagraphGap : Doc.NewLine });
+                        Eol = !rowEnd || i == last ? "" : i + 1 == table.Value.End ? CopiedGap(i) : Doc.NewLine });
                     continue;
                 }
                 // 표 일부만 복사할 때에는 선택한 셀의 서식을 유지한 채 열 사이를 탭으로 잇는다.
@@ -453,7 +459,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 Content = block.Content.Slice(a, b - a), Source = null, Lines = [],
                 Path = first == last && (a != 0 || b != block.Length) ? [] :
                     Doc.Blocks[i].Cell != null ? Fragment(i)[..^1] : Fragment(i),
-                Eol = i == last ? "" : block.IsList ? Doc.NewLine : ParagraphGap
+                Eol = CopiedGap(i)
             });
         }
         return new Document(blocks.ToImmutable(), Doc.NewLine)
@@ -852,6 +858,14 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             }
             else blocks.Add(block.As(kind));
         }
+        // 여러 문단을 한꺼번에 목록으로 만들 때 문단 구분용 빈 줄은 물려받지 않는다.
+        if (kind is Kind.Number or Kind.Task or Kind.Bullet && selected.All(b => !b.InList))
+        {
+            for (int i = 0; i + 1 < blocks.Count; i++)
+                if (blocks[i].IsList && blocks[i + 1].IsList && blocks[i + 1].Path.Shared() == blocks[i].ItemLevel - 1)
+                    blocks[i] = blocks[i] with { Eol = Doc.NewLine };
+        }
+
         // 바꾼 항목의 자손을 지난 다음 형제도 원래 글머리로 다시 시작한다.
         var tail = Doc.Blocks[last];
         if (tail.IsList && kind is Kind.Number or Kind.Task or Kind.Bullet)
@@ -936,9 +950,10 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         var (index, at) = Doc.Locate(Caret);
         var item = Doc.Blocks[index];
+        string gap = ListItemGap(index);
         if (at == 0)
         {
-            var blank = item.Edit(Rich.Plain("")) with { Eol = Doc.NewLine,
+            var blank = item.Edit(Rich.Plain("")) with { Eol = gap,
                 Path = item.Path.SetItem(item.ItemLevel, PathStep.Item(item.Marker?.Done != null ? false : null)) };
             var nextItem = item with { Path = [.. item.Path[..^1].Continued(), item.Path[^1]] };
             Apply(new(Doc.Change(index, 1, blank, nextItem), Caret + 1, Caret + 1));
@@ -949,7 +964,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var branch = Doc.Blocks.GetRange(index, end - index).ToBuilder();
         if (at < item.Length) branch[0] = item.Edit(item.Content.Slice(0, at));
         var sibling = Sibling(item.Edit(item.Content.Tail(at))) with { Eol = branch[^1].Eol };
-        branch[^1] = branch[^1] with { Eol = Doc.NewLine };
+        branch[^1] = branch[^1] with { Eol = gap };
         branch.Add(sibling);
         var next = Doc.Change(index, end - index, branch);
         int pos = next.Start(end);

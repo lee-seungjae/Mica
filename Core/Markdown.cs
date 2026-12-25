@@ -651,8 +651,7 @@ public static partial class Markdown
             var right = doc.Blocks[i + 1];
             string gap = left.Eol.Length == 0 ? doc.NewLine : left.Eol;
             bool single = gap is "\n" or "\r\n" or "\r";
-            if (left.IsList && left.Length == 0 && right.Path.Shared() >= left.Path.Length &&
-                right.Path.Length > left.Path.Length) gap = doc.NewLine;
+            if (NeedsSingleBreak(left, right)) gap = doc.NewLine;
             else if (single && NeedsParagraphGap(left, right)) gap += gap;
 
             // 구분용 빈 줄은 양쪽에 공통인 인용 안에 놓는다. 별개의 인용 사이에서는 완전히 비운다.
@@ -680,7 +679,12 @@ public static partial class Markdown
         right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth) &&
         (right.Kind == Kind.Number && right.Number != 1 || right.Length == 0 && right.Kind != Kind.Task);
 
-    private static bool NeedsParagraphGap(Block left, Block right)
+    // 빈 글머리와 첫 하위 블록 사이에 빈 줄을 넣으면 하위 블록이 항목 밖으로 나간다.
+    internal static bool NeedsSingleBreak(Block left, Block right) =>
+        left.IsList && left.Length == 0 && right.Path.Shared() >= left.Path.Length &&
+        right.Path.Length > left.Path.Length;
+
+    internal static bool NeedsParagraphGap(Block left, Block right)
     {
         if (left.Cell != null && right.Cell is { Header: false }) return false;
         if (left.Cell != null && right.Cell is { First: true }) return true;

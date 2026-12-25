@@ -76,7 +76,7 @@ static class NumberedLists
         loose.Move(3);
         loose.Enter();
         loose.Insert("new");
-        Check(loose, "5. one\n6. new\n\n7. two\n\n8. three", 5, 6, 7, 8);
+        Check(loose, "5. one\n\n6. new\n\n7. two\n\n8. three", 5, 6, 7, 8);
         loose.Undo();
         loose.Undo();
         Check(loose, repeated, 5, 6, 7);

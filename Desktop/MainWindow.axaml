@@ -68,7 +68,7 @@
     </Grid>
 
     <Border Grid.Row="1" Background="#F8FAF9" BorderBrush="{StaticResource Hairline}" BorderThickness="0,1">
-      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,*,*,17,*,*,*,*,*,*" MaxWidth="729" Margin="4,0"
+      <Grid ColumnDefinitions="*,*,17,104,17,*,*,*,*,*,*,*,17,*,*,*,*,*,*,*" MaxWidth="767" Margin="4,0"
             VerticalAlignment="Center" IsEnabled="{Binding !Busy}">
         <Button Grid.Column="0" Name="UndoButton" Classes="tool" Command="{Binding Undo}" IsEnabled="{Binding CanUndo}"
                 AutomationProperties.Name="실행 취소" ToolTip.Tip="실행 취소   Ctrl+Z">
@@ -165,7 +165,12 @@
                 AutomationProperties.Name="목록 들여쓰기" ToolTip.Tip="목록 들여쓰기   Tab">
           <Path Classes="icon" StrokeLineCap="Round" Data="M4 5H20 M11 10H20 M11 14H20 M4 19H20 M4 9L7 12L4 15" />
         </Button>
-        <ToggleButton Grid.Column="18" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="18" Name="ListSpacingButton" Classes="tool" Command="{Binding ToggleListSpacing}"
+                      IsEnabled="{Binding CanToggleListSpacing}" IsChecked="{Binding LooseList, Mode=OneWay}"
+                      AutomationProperties.Name="목록 간격 넓게" ToolTip.Tip="{Binding ListSpacingHint}" ToolTip.ShowOnDisabled="True">
+          <Path Classes="icon" StrokeLineCap="Round" Data="M5 4V20 M2 7L5 4L8 7 M2 17L5 20L8 17 M11 5H21 M11 12H21 M11 19H21" />
+        </ToggleButton>
+        <ToggleButton Grid.Column="19" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Quote}" IsChecked="{Binding Quote, Mode=OneWay}"
                       AutomationProperties.Name="인용문" ToolTip.Tip="인용문">
           <Path Classes="icon" StrokeThickness="0" Fill="{Binding $parent[Button].Foreground}"

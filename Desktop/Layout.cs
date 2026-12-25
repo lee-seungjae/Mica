@@ -233,6 +233,7 @@ public sealed partial class EditorSurface
         {
             var block = Editor.Doc.Blocks[index];
             var (left, available) = ContainerBounds(index, x, width);
+            if (Editor.ListGapBefore(index) == ListGap.Loose) y += 16;
             if (block.Path.Any(s => s is { Kind: ContainerKind.Quote, IsStart: true })) y += 14;
             if (block.Cell != null)
             {
@@ -250,7 +251,11 @@ public sealed partial class EditorSurface
             if (panel) y += 14;
             if (IsHeading(block) && pos > 0) y += 20;
             rows.Add(new(block, layout, pos, left + indent, y, w, figure));
-            y += Math.Ceiling(rows[^1].Height) + (panel || block.Quoted ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10);
+            // 목록 안에서는 다음 블록 앞에 목록 간격만 둔다. 목록을 벗어날 때는 원래 문단 여백을 쓴다.
+            bool listBoundary = block.Leaf == Kind.Body && block.Path is [.., { Kind: ContainerKind.Item }] &&
+                index + 1 < Editor.Doc.Blocks.Count && Editor.ListGapBefore(index + 1) != ListGap.None;
+            double margin = listBoundary ? 0 : panel || block.Quoted ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10;
+            y += Math.Ceiling(rows[^1].Height) + margin;
             pos += block.Length + 1;
         }
         double maximum = Math.Max(0, y + 80 - viewport.Bottom);
