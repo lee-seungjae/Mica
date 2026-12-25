@@ -291,8 +291,10 @@ public static partial class Markdown
         return WithOriginalPrefixes(new(blocks.ToImmutable(), newline, preamble));
     }
 
+    // GFM에서 한 줄짜리 img 태그는 표를 끝내지만 이미 시작된 문단은 끊지 않는다.
     private static bool Interrupts(string text) =>
-        Prefix.IsMatch(text) || Fence.IsMatch(text) || Rule.IsMatch(text) || TableBoundary.IsMatch(text);
+        Prefix.IsMatch(text) || Fence.IsMatch(text) || Rule.IsMatch(text) ||
+        TableBoundary.IsMatch(text) && !IsImageLine(text);
 
     private static bool Continues(string current, string next) => !Interrupts(next) &&
         !current.TrimStart(' ', '\t').StartsWith('|') && !next.TrimStart(' ', '\t').StartsWith('|') &&
@@ -698,6 +700,11 @@ public static partial class Markdown
         if (left.Cell != null && right.Cell is { Header: false }) return false;
         if (left.Cell != null && right.Cell is { First: true }) return true;
         if (left.Cell != null || right.Cell != null) return left.Source == null || right.Source == null;
+        // 독립된 img 태그로 시작한 HTML 블록이 같은 컨테이너의 다음 제목이나 목록을 삼키지 않게 한다.
+        if (left.IsImageParagraph && right.Path.Shared() == left.Path.Length &&
+            (left.Source == null || right.Source == null) &&
+            (left.Source != null ? IsImageLine(left.Source) :
+                left.Content.Styles[0] is { Image.Width: not null, Link: null, Marks: Mark.Plain })) return true;
         if (NeedsListGap(left, right))
             return !right.OriginalTightStart || left.Source == null || right.Source == null ||
                 right.OriginalPrefix != Prefixes(right).First;
@@ -745,7 +752,7 @@ public static partial class Markdown
             start = line.Start + line.Length + (line.Eol.Length > 0 ? 1 : 0);
         }
         if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b.Leaf, continuation);
-        return output.ToString();
+        return ProtectImageBreak(b, output.ToString());
     }
 
     private static void WriteInline(StringBuilder output, Rich value, string nl, Kind kind, string continuation)

@@ -24,6 +24,32 @@ static class ImageResizing
         editor.EditImage(editor.SelectedImage! with { Width = null });
         Eq(Markdown.Write(editor.Doc), original, "원본 크기 복원 시 마크다운 사용");
 
+        void CheckBreak(string input, string expected)
+        {
+            var e = new Editor(Markdown.Read(input));
+            int at = e.Doc.Text.IndexOf('\uFFFC');
+            e.Select(at, at + 1);
+            e.EditImage(e.SelectedImage! with { Width = 320 });
+            string saved = Markdown.Write(e.Doc);
+            Eq(saved, expected, "크기를 바꾼 그림과 다음 줄의 GFM 경계");
+            var reopened = Markdown.Read(saved);
+            Eq(reopened.Blocks.Count, e.Doc.Blocks.Count, "그림 앞뒤 문단 수 유지");
+            Eq(reopened.Text, e.Doc.Text, "그림 앞뒤 공백과 강제 개행 유지");
+            Eq(reopened.Blocks.SelectMany(b => b.Content.Styles).SequenceEqual(
+                e.Doc.Blocks.SelectMany(b => b.Content.Styles)), true, "다음 줄 서식과 그림 속성 유지");
+            Eq(Markdown.Write(reopened), saved, "그림과 줄바꿈 반복 저장");
+        }
+        CheckBreak("앞  \r\n" + original, "앞  \r\n" + resized);
+        CheckBreak("앞\n" + original + "\n뒤", "앞\n" + resized + "\n뒤");
+        CheckBreak(original + "  \r\n**강조**", resized + "\\\r\n**강조**");
+        CheckBreak(original + "\n**강조**", resized + " **강조**");
+        CheckBreak("- " + original + "  \n  뒤", "- " + resized + "\\\n  뒤");
+        CheckBreak("> " + original + "  \n> 뒤", "> " + resized + "\\\n> 뒤");
+        CheckBreak(original + "\n## 다음", resized + "\n\n## 다음");
+        CheckBreak(original + "\n- 다음", resized + "\n\n- 다음");
+        CheckBreak("- " + original + "\n- 다음", "- " + resized + "\n- 다음");
+        CheckBreak("[" + original + "](url)  \n뒤", "[" + resized + "](url)  \n뒤");
+
         const string html = "<IMG alt='사진 &amp; [설명] &quot;작은&quot; &lt;꽃&gt;' WIDTH = '210px' src=\"https://img.example.com/a(b)?x=1&amp;y=2\" title='A &quot;B&quot;' />";
         foreach (var format in new[] { "@", "앞@뒤", "# @", "- @", "> @", "**@**",
             "[@](https://example.org)", "| 그림 |\n| --- |\n| @ |", "그대로  \r\n@\r\n\r\n*   보존" })

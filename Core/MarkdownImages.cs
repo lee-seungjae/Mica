@@ -49,6 +49,25 @@ public static partial class Markdown
         return new DocumentImage(alt, path) { Width = width, Title = title };
     }
 
+    private static bool IsImageLine(string line)
+    {
+        int start = line.Length - line.AsSpan().TrimStart(" \t").Length;
+        return ReadImageTag(line, start, out int length) != null &&
+            line.AsSpan(start + length).TrimEnd(" \t").IsEmpty;
+    }
+
+    // 문단 첫 줄이 img 태그 하나면 GFM은 다음 줄도 HTML로 처리한다.
+    // 원문을 보존한 줄과 새로 쓴 줄 모두 강제 개행은 역슬래시로, 단일 개행은 공백으로 잇는다.
+    private static string ProtectImageBreak(Block block, string value)
+    {
+        if (block.Leaf != Kind.Body || block.Length < 2 || block.Content.Styles[0].Image == null) return value;
+        int end = value.IndexOfAny(['\r', '\n']);
+        if (end < 0 || !IsImageLine(value[..end])) return value;
+        string tag = value[..end].TrimEnd(' ', '\t');
+        return block.Text[1] == '\n' ? tag + "\\" + value[end..] :
+            tag + " " + value[end..].TrimStart('\r', '\n', ' ', '\t');
+    }
+
     private static string WriteImageTag(DocumentImage image)
     {
         static string Attribute(string value) => WebUtility.HtmlEncode(value.ReplaceLineEndings(" "));
