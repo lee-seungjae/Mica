@@ -423,6 +423,25 @@ foreach (var (source, at, fragment, expected) in new[]
         pasted.Blocks.Select(b => (b.Kind, b.Language))), true, "저장 전후에 블록 종류와 언어 유지");
 }
 
+foreach (string prefix in new[] { "## ", "- ", "4) ", "- [x] ", "> " })
+{
+    var spacedFile = new MemoryFile("spaces.md", prefix + "한글");
+    files.NextOpen = spacedFile;
+    Key(PhysicalKey.O, ctrl);
+    Text("  ");
+    Key(PhysicalKey.S, ctrl);
+    string saved = prefix + "&nbsp;&nbsp;한글";
+    Eq(Encoding.UTF8.GetString(spacedFile.ReadAllBytes()), saved, $"{prefix} 선두 공백 저장");
+    Key(PhysicalKey.O, ctrl);
+    Key(PhysicalKey.A, ctrl);
+    Key(PhysicalKey.C, ctrl);
+    Eq(window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult(), "  한글", $"{prefix} 클립보드에 일반 공백 두 칸 전달");
+    Key(PhysicalKey.N, ctrl);
+    Key(PhysicalKey.V, ctrl);
+    Eq(workspace.Editor.Doc.Text, "  한글", $"{prefix} 내부 붙여넣기에서 일반 공백 유지");
+    Eq(Markdown.Write(workspace.Editor.Doc), saved, $"{prefix} 붙여넣은 블록을 다시 저장");
+}
+
 const string bullets = "- one\n- two\n- three";
 Open(bullets);
 Key(PhysicalKey.A, ctrl);

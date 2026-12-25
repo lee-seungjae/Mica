@@ -118,6 +118,26 @@ static class Paragraphs
         heading.Enter(lineBreak: true);
         heading.Insert("계속");
         RoundTrip(heading, "# 제목<br>계속", "single-line heading");
+        foreach (string prefix in new[]
+            { "# ", "## ", "### ", "#### ", "##### ", "###### ", "- ", "5. ", "- [ ] ", "- [x] ", "> " })
+        {
+            var spaced = Type(prefix + "  **한글**");
+            Eq(spaced.Doc.Text, "  한글", $"{prefix} 입력한 선두 공백");
+            string expected = prefix + "&nbsp;&nbsp;**한글**";
+            RoundTrip(spaced, expected, $"{prefix} 선두 두 칸과 굵은 글자");
+            var edited = new Editor(Markdown.Read(expected));
+            Eq(edited.Current.Kind, spaced.Current.Kind, $"{prefix} 블록 종류 유지");
+            Eq(edited.Current.Content.Styles[2].Marks, Mark.Bold, $"{prefix} 공백 다음 서식 유지");
+            edited.Delete(false);
+            RoundTrip(edited, prefix + "&nbsp;**한글**", $"{prefix} 재열기 후 한 칸만 삭제");
+        }
+        RoundTrip(Type("#   "), "# &nbsp;&nbsp;", "공백만 있는 제목");
+        RoundTrip(Type("-  &nbsp;"), "- &nbsp;\\&nbsp;", "공백 뒤에 직접 입력한 엔티티 문자열");
+        RoundTrip(Type("  본문"), "  본문", "일반 문단의 선두 공백 유지");
+        Eq(Markdown.Read("3) &nbsp;A&nbsp;B").Text, " A\u00a0B", "선두와 중간 공백 구별");
+        Eq(Markdown.Read("> &nbsp;첫째  \n> &nbsp;둘째").Text, " 첫째\n\u00a0둘째", "인용의 첫머리만 변환");
+        Eq(Markdown.Read("&nbsp;본문").Text, "\u00a0본문", "일반 문단의 줄 바꿈 방지 공백 유지");
+        Eq(Markdown.Read("- `&nbsp;`").Text, "&nbsp;", "목록 안의 인라인 코드는 원문 유지");
         Eq(Markdown.Read("`a<br>b` and `&nbsp;`").Text, "a<br>b and &nbsp;", "literal code spans");
         Eq(Markdown.Read("A&nbsp;B").Text, "A\u00a0B", "nonbreaking space inside prose");
         var literal = Type("<br>");

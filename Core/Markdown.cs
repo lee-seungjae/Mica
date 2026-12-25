@@ -16,6 +16,10 @@ public static class Markdown
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
+    private const string SpaceEntity = "&nbsp;";
+
+    private static bool UsesLeadingSpaceEntities(Kind kind) =>
+        kind is >= Kind.H1 and <= Kind.H6 or Kind.Bullet or Kind.Number or Kind.Task or Kind.Quote;
 
     public static Document Read(string source)
     {
@@ -65,6 +69,19 @@ public static class Markdown
                 var map = ImmutableArray.CreateBuilder<SourceLine>();
                 var visible = new StringBuilder();
                 var ink = ImmutableArray.CreateBuilder<Ink>();
+                // 블록 기호 바로 뒤의 연속된 엔티티만 일반 공백으로 되돌린다.
+                // 본문 중간과 인라인 코드의 엔티티는 기존 인라인 해석에 맡긴다.
+                if (UsesLeadingSpaceEntities(kind))
+                {
+                    int offset = 0;
+                    while (text.AsSpan(offset).StartsWith(SpaceEntity))
+                    {
+                        visible.Append(' ');
+                        ink.Add(default);
+                        offset += SpaceEntity.Length;
+                    }
+                    text = text[offset..];
+                }
                 while (true)
                 {
                     bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1));
@@ -80,7 +97,7 @@ public static class Markdown
                             hard = true;
                         }
                     }
-                    var content = kind == Kind.Body && part.Trim() == "&nbsp;" && !more && map.Count == 0
+                    var content = kind == Kind.Body && part.Trim() == SpaceEntity && !more && map.Count == 0
                         ? Rich.Plain("") : Parse(part);
                     // <br> 바로 뒤의 개행은 줄바꿈으로 중복해서 세지 않는다.
                     if (more && content.Text.EndsWith('\n'))
@@ -168,10 +185,10 @@ public static class Markdown
                     continue;
                 }
             }
-            else if (c == '&' && text.AsSpan(i).StartsWith("&nbsp;"))
+            else if (c == '&' && text.AsSpan(i).StartsWith(SpaceEntity))
             {
                 c = '\u00a0';
-                i += 5;
+                i += SpaceEntity.Length - 1;
             }
             else if (c == '[' && (i == 0 || text[i - 1] != '!') && Link.Match(text, i) is { Success: true } link)
             {
@@ -283,7 +300,7 @@ public static class Markdown
             var block = doc.Blocks[i];
             bool last = i == doc.Blocks.Count - 1;
             if (!last && block.Kind == Kind.Body && block.Length == 0 && string.IsNullOrEmpty(block.Source))
-                output.Append("&nbsp;");
+                output.Append(SpaceEntity);
             else
                 output.Append(Serialize(block, doc.NewLine));
             // 파일 끝은 닫는 펜스를 대신한다. 원문 뒤에 다른 블록이 생긴 경우에만 직접 닫는다.
@@ -373,7 +390,17 @@ public static class Markdown
                 int at = Regex.Match(part, @"^ *(?:\d+)?").Length;
                 part = part.Insert(at, "\\");
             }
-            output.Append(part);
+            // 인라인 이스케이프를 마친 뒤에 변환해야 직접 입력한 &nbsp;와 구분된다.
+            int offset = 0;
+            if (start == 0 && UsesLeadingSpaceEntities(kind))
+            {
+                while (offset < part.Length && part[offset] == ' ')
+                {
+                    output.Append(SpaceEntity);
+                    offset++;
+                }
+            }
+            output.Append(part.AsSpan(offset));
             if (end == value.Length) break;
             int next = end + 1;
             while (next < value.Length && value.Text[next] == '\n') next++;
@@ -496,7 +523,7 @@ public static class Markdown
                         }
                     }
                     if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i))) ||
-                        (c == '&' && s.AsSpan(i).StartsWith("&nbsp;"))) output.Append('\\');
+                        (c == '&' && s.AsSpan(i).StartsWith(SpaceEntity))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c)) output.Append('\\');
                     output.Append(c);
                 }
