@@ -9,7 +9,7 @@ public sealed partial class EditorSurface
 {
     private static IBrush C(string hex) => new ImmutableSolidColorBrush(Color.Parse("#" + hex));
     private static readonly IBrush InkColor = C("202D31"), Accent = C("127669"),
-        Border = C("E1E7E5"), Paper = C("FFFFFD");
+        Border = C("E1E7E5"), Paper = C("FFFFFD"), MatchColor = C("FFE6A1");
     private DrawingContext dc = null!;
     private void Fill(Rect rect, IBrush color) => dc.FillRectangle(color, rect);
     private void Circle(Point p, double radius, IBrush color) => dc.DrawEllipse(color, null, p, radius, radius);
@@ -86,6 +86,12 @@ public sealed partial class EditorSurface
                 break;
         }
         r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Vector(x, y));
+        if (Model.Search.Results is { } results)
+        {
+            var matches = results.Matches;
+            for (int i = results.FirstAtOrAfter(r.Start); i < matches.Length && matches[i].Start < r.Start + b.Length; i++)
+                foreach (var box in r.Boxes(matches[i].Start, matches[i].End)) Fill(box, MatchColor);
+        }
         if (Editor.HasSelection)
         {
             foreach (var box in r.Boxes(Editor.Start, Editor.End)) Fill(box, C("BCE6DA"));

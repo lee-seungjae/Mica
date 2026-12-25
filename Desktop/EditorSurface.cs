@@ -92,6 +92,17 @@ public sealed partial class EditorSurface : Control
         Refresh();
     }
 
+    internal void UpdateSearch(double inset)
+    {
+        if (searchInset != inset)
+        {
+            searchInset = inset;
+            arranged = null;
+            Refresh();
+        }
+        else InvalidateVisual();
+    }
+
     private void Refresh(bool follow = true)
     {
         displayedEditor = Editor;
@@ -261,7 +272,8 @@ public sealed partial class EditorSurface : Control
         bool ctrl = CommandModifier(e.KeyModifiers);
         if (Editor.Composition != null)
         {
-            if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y) e.Handled = true;
+            if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y or Key.F or Key.H)
+                e.Handled = true;
             if (e.Key == Key.Tab && Editor.Current.IsList) e.Handled = true;
             return;
         }

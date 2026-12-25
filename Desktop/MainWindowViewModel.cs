@@ -28,6 +28,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         get;
         private set
         {
+            Search.Close();
             field.Changed -= OnEditorChanged;
             field = value;
             field.Changed += OnEditorChanged;
@@ -44,6 +45,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 
     internal MainWindowViewModel(IDocumentDialogs dialogs, Func<Uri, Task<bool>> launchUri)
     {
+        Search = new(this);
         Dialogs = dialogs;
         LaunchUri = launchUri;
         saved = Editor.Doc;
@@ -51,6 +53,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     }
 
     internal IDocumentDialogs Dialogs { get; set; }
+    public SearchViewModel Search { get; }
     internal IClipboard? Clipboard { get; set; }
     internal Func<Uri, Task<bool>> LaunchUri { get; set; }
     public bool Busy { get; private set; }
@@ -108,6 +111,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private void OnEditorChanged()
     {
         status = "";
+        Search.OnEditorChanged();
         // 바인딩된 속성은 모두 현재 편집 상태에서 계산하므로 한 번에 다시 읽도록 알린다.
         // 문서 사본이나 명령별로 갱신할 속성 목록은 따로 두지 않는다.
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
@@ -156,11 +160,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         else if (!await LaunchUri(uri)) status = "브라우저에서 링크를 열 수 없습니다.";
     });
 
-    private void Edit(Action edit)
+    internal void Edit(Action edit)
     {
         if (Busy) return;
         BeforeCommand?.Invoke();
         edit();
+    }
+
+    internal void ReportReplacements(int count)
+    {
+        status = count == 0 ? "바뀐 곳이 없습니다." : $"{count:N0}곳을 바꿨습니다.";
+        Changed(nameof(Message));
     }
 
     private async void Run(Func<Task> action)

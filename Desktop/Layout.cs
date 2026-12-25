@@ -83,6 +83,7 @@ public sealed partial class EditorSurface
     private Document? arranged;
     private Size arrangedSize;
     private Rect viewport;
+    private double searchInset;
     private double scroll, maxScroll, publishedOffset, publishedMaximum;
     private bool reveal = true;
 
@@ -164,7 +165,7 @@ public sealed partial class EditorSurface
         viewport = new Rect(size);
         double width = Math.Max(40, Math.Min(710, viewport.Width - 88));
         double x = Math.Round(viewport.Center.X - width / 2);
-        double y = viewport.Top + 39;
+        double y = viewport.Top + Math.Max(39, searchInset + 15);
         rows.Clear();
         int pos = 0;
         foreach (var block in Editor.Doc.Blocks)
@@ -190,7 +191,14 @@ public sealed partial class EditorSurface
         {
             var caret = active.Caret(Editor.Caret, upstream);
             if (caret.Bottom - offset > viewport.Bottom - 15) offset = caret.Bottom - viewport.Bottom + 15;
-            if (caret.Top - offset < viewport.Top + 15) offset = caret.Top - viewport.Top - 15;
+            // 검색창 바로 밑까지 스크롤해 선택한 결과의 첫 줄이 가려지지 않게 한다.
+            double top = caret.Top;
+            if (Model.Search.CanReplace)
+            {
+                var first = active.Caret(Editor.Start);
+                if (caret.Bottom - first.Top <= viewport.Height - searchInset - 30) top = first.Top;
+            }
+            if (top - offset < viewport.Top + searchInset + 15) offset = top - viewport.Top - searchInset - 15;
         }
         offset = Math.Clamp(offset, 0, maximum);
         if (offset != 0)

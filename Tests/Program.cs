@@ -27,6 +27,7 @@ Checks.Run();
 Paragraphs.Run();
 NumberedLists.Run();
 NestedLists.Run();
+Search.Model();
 BlockPaste.Run();
 Links.Model();
 WordEditing.Model();
@@ -503,6 +504,7 @@ Eq(workspace.Editor.Doc.Text, "외부", "discard cancelled");
 files.Discard = true;
 
 Links.Window(window, Open, Key, ctrl);
+Search.Window(window, Open, Key, ctrl);
 WordEditing.Window(window, Open, Key, ctrl);
 Formatting.Window(window, Open, Key, ctrl);
 TypingHistory.Window(window, Open, Key, ctrl);

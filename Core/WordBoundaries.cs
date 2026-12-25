@@ -17,6 +17,14 @@ internal readonly struct WordBoundaries(string text)
 
     private int Position(int index) => index == starts.Length ? text.Length : starts[index];
 
+    // 검색으로 결합 문자나 이모지를 쪼개지 않는다. 단어 검색은 단어 내부 경계도 제외한다.
+    public bool IsBoundary(int offset, bool wholeWord)
+    {
+        if (offset == 0 || offset == text.Length) return true;
+        int i = Array.BinarySearch(starts, offset);
+        return i > 0 && (!wholeWord || Classify(i - 1) != Group.Word || Classify(i) != Group.Word);
+    }
+
     private Group Classify(int index)
     {
         int at = starts[index];

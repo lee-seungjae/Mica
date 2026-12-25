@@ -24,6 +24,10 @@ public sealed partial class MainWindow : Window
         Model.LinkRequested += ShowLinkEditor;
         Model.EditorChanged += CloseLinkEditor;
         Surface.DiagramRequested += ShowDiagram;
+        Model.Search.FocusEditor += () => Surface.Focus();
+        Model.Search.ResultsChanged += UpdateSearch;
+        FindBar.SizeChanged += (_, _) => UpdateSearch();
+        AddHandler(KeyDownEvent, SearchKeyDown, RoutingStrategies.Tunnel);
 
         Opened += (_, _) =>
         {
@@ -63,6 +67,41 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
             }
         }, RoutingStrategies.Tunnel);
+    }
+
+    private void UpdateSearch() =>
+        Surface.UpdateSearch(Model.Search.IsOpen ? FindBar.Bounds.Height + FindBar.Margin.Top : 0);
+
+    private void FindClick(object? sender, RoutedEventArgs e) => ShowSearch(false);
+
+    private void ShowSearch(bool replace)
+    {
+        Model.Edit(() =>
+        {
+            Model.Search.Open(replace, !FindBar.IsKeyboardFocusWithin);
+            FindBar.FocusQuery();
+        });
+    }
+
+    private void SearchKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Model.Busy || LinkPopup.IsOpen || !Surface.IsFocused && !FindBar.IsKeyboardFocusWithin) return;
+        if (e.Key is not (Key.F or Key.H or Key.Escape or Key.Enter)) return;
+        if (Model.Editor.Composition != null || FindBar.IsKeyboardFocusWithin && FindBar.Composing) return;
+        var ctrl = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if (e.KeyModifiers == ctrl && e.Key is Key.F or Key.H)
+            ShowSearch(e.Key == Key.H);
+        else if (e.Key == Key.Escape && Model.Search.IsOpen)
+            Model.Search.Close();
+        else if (e.Key == Key.Enter && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift &&
+                 (FindBar.QueryBox.IsFocused || FindBar.ReplacementBox.IsFocused))
+        {
+            if (e.KeyModifiers == KeyModifiers.Shift) Model.Search.Previous();
+            else if (FindBar.ReplacementBox.IsFocused) Model.Search.ReplaceOne();
+            else Model.Search.Next();
+        }
+        else return;
+        e.Handled = true;
     }
 
     private void ShowLinkEditor()

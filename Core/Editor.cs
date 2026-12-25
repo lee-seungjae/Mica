@@ -142,6 +142,17 @@ public sealed class Editor(Document initial, TimeProvider? timeProvider = null)
         else Paste(new Document([diagram], Doc.NewLine));
     }
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
+
+    // 검색할 때와 같은 문서에만 적용한다. 여러 블록을 고쳐도 실행 취소와 알림은 한 번이다.
+    public int ReplaceMatches(SearchResults results, string replacement, int? index = null)
+    {
+        if (Composition != null || !ReferenceEquals(Doc, results.Source) || replacement.AsSpan().ContainsAny('\r', '\n'))
+            return 0;
+        var (document, count, caret) = results.Replace(replacement, index);
+        if (count != 0) Apply(new(document, caret, caret));
+        return count;
+    }
+
     public void EndTyping() => typing = null;
 
     private void Apply(State next, bool typed = false)
