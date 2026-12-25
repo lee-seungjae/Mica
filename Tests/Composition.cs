@@ -29,9 +29,9 @@ static class Composition
             Check(ime.CursorRectangle.Height > 0, "Invalid caret");
         }
 
-        // Win32 sends the Delete and the commit synchronously after calling
-        // SetPreeditText(null). The Headless key helpers pump the dispatcher between
-        // events, so use routed events to keep these pairs in one native dispatch.
+        // Win32는 SetPreeditText(null) 호출 직후 같은 메시지 안에서 Delete 또는 확정 문자를 보낸다.
+        // 헤드리스 키 입력 도우미는 이벤트 사이에 대기 중인 작업을 실행한다.
+        // 실제 입력 순서를 재현하기 위해 여기서는 라우팅 이벤트를 직접 발생시킨다.
         void Start()
         {
             ime.SetPreeditText(null, null);

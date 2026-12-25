@@ -24,7 +24,7 @@ public sealed partial class App : Application
         base.OnFrameworkInitializationCompleted();
     }
 
-    // Opt-in counters only. Never retain input data or consume native messages.
+    // 진단 옵션을 켰을 때만 횟수를 센다. 입력 데이터를 저장하거나 운영체제 메시지 전달을 막지 않는다.
     private static void TracePointer(Window window, EditorSurface workspace)
     {
         int ticks = 0, hit = 0, frame = 0, client = 0, routed = 0, editor = 0;
@@ -32,9 +32,9 @@ public sealed partial class App : Application
         {
             switch (msg)
             {
-                case 0x84: hit++; break; // WM_NCHITTEST
-                case 0xA0 or 0xA1 or 0x241 or 0x242: frame++; break; // non-client move/down
-                case 0x200 or 0x201 or 0x245 or 0x246: client++; break; // client move/down
+                case 0x84: hit++; break; // 포인터가 창의 어느 영역에 있는지 판정하는 요청(WM_NCHITTEST)
+                case 0xA0 or 0xA1 or 0x241 or 0x242: frame++; break; // 창 테두리와 제목 표시줄에서 포인터 이동 또는 누름
+                case 0x200 or 0x201 or 0x245 or 0x246: client++; break; // 창 내부에서 포인터 이동 또는 누름
             }
             return 0;
         }

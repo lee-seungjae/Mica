@@ -5,7 +5,7 @@ using Avalonia.Input.Platform;
 
 namespace Mica;
 
-// All displayed state is derived from the same Editor used by the input surface.
+// 화면에 표시할 편집 상태는 본문 입력을 처리하는 동일한 Editor에서 읽는다.
 public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 {
     public const string Sample = """
@@ -95,8 +95,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private void OnEditorChanged()
     {
         status = "";
-        // All editor projections are getters. Invalidate them together, without
-        // keeping a second copy or a list of properties for each command.
+        // 바인딩된 속성은 모두 현재 편집 상태에서 계산하므로 한 번에 다시 읽도록 알린다.
+        // 문서 사본이나 명령별로 갱신할 속성 목록은 따로 두지 않는다.
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
         EditorChanged?.Invoke();
     }

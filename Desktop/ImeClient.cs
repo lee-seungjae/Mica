@@ -40,11 +40,11 @@ internal sealed class ImeClient(EditorSurface surface) : TextInputMethodClient
         {
             Model.CancelComposition();
 
-            // Avalonia 12.2.2 Win32 calls SetPreeditText(null) synchronously before
-            // sending Delete at composition start or TextInput at commit. Scope
-            // each case to this dispatch so an ordinary later key stays separate.
+            // Avalonia 12.2.2의 Win32 구현은 조합 시작 시 Delete를 보내기 직전에,
+            // 확정 시 TextInput을 보내기 직전에 SetPreeditText(null)을 동기 호출한다.
+            // 이후의 일반 키 입력과 섞이지 않도록 현재 메시지를 처리하는 동안만 이 상태를 유지한다.
             if (text == "")
-                Model.EndImeReplacement(); // Win32 reports an explicit cancellation.
+                Model.EndImeReplacement(); // Win32에서 빈 문자열은 명시적인 조합 취소를 뜻한다.
             else
             {
                 ExpectingSelectionDelete = Model.HasSelection;

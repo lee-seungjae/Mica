@@ -45,7 +45,7 @@ public sealed partial class MainWindow : Window
             Model.Dispose();
         };
 
-        // Esc and window deactivation also cancel a held native toolbar button.
+        // Esc를 누르거나 창이 비활성화되면 누르고 있던 도구 모음 버튼도 취소한다.
         AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (ToolButton(e.Source) != null) toolPointer = e.Pointer;

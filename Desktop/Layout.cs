@@ -13,8 +13,8 @@ public sealed partial class EditorSurface
         "Cascadia Mono, Consolas, Menlo, DejaVu Sans Mono, " + Fonts.Name);
     private static readonly IBrush BodyInk = C("354244"), CodeInk = C("975336"), DoneInk = C("86918E");
 
-    // A soft wrap gives one document offset two visual positions. Keep the
-    // leading/trailing choice out of the document and out of the undo stack.
+    // 자동 줄바꿈 경계에서는 문서의 한 위치가 화면의 두 지점에 대응한다.
+    // 캐럿을 어느 쪽에 표시할지는 문서와 실행 취소 기록에 저장하지 않는다.
     private bool upstream;
     private double? preferredX;
     private sealed record Row(Block Block, TextLayout Layout, int Start, double X, double Y, double Width)
@@ -128,7 +128,7 @@ public sealed partial class EditorSurface
         arranged = null;
     }
 
-    // Layout must be available to the IME and keyboard before the next paint.
+    // 다음 화면을 그리기 전에도 IME와 키보드 입력 처리에 최신 줄 배치가 필요하다.
     private void EnsureRows()
     {
         var size = Bounds.Size;
@@ -196,8 +196,8 @@ public sealed partial class EditorSurface
 
     private void MoveVisualCaret(int target, bool extend, bool trailing)
     {
-        // Crossing a soft wrap can move only the visual caret. The document
-        // offset stays the same, so the editor has no change to publish.
+        // 자동 줄바꿈 경계를 넘을 때 문서 위치는 그대로이고 화면의 캐럿만 이동할 수 있다.
+        // 이때는 편집기에서 변경 알림이 오지 않으므로 화면에서 직접 위치를 갱신한다.
         bool sideOnly = upstream != trailing && target == Editor.Caret && (extend || !Editor.HasSelection);
         upstream = trailing;
         Editor.Move(target, extend);

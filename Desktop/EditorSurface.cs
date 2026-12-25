@@ -82,8 +82,8 @@ public sealed partial class EditorSurface : Control
     {
         displayedEditor = Editor;
         reveal |= follow;
-        // Publish the extent during input/layout. Updating a bound ScrollBar from
-        // Render would change the visual tree while Avalonia is painting it.
+        // 입력 처리나 레이아웃 계산 중에 스크롤 범위를 갱신한다.
+        // Render에서 바인딩된 ScrollBar를 갱신하면 Avalonia가 화면을 그리는 도중에 시각적 트리가 바뀐다.
         EnsureRows();
         SetAndRaise(ScrollMaximumProperty, ref publishedMaximum, maxScroll);
         SetAndRaise(ScrollOffsetProperty, ref publishedOffset, scroll);
@@ -101,7 +101,7 @@ public sealed partial class EditorSurface : Control
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         EnsureRows();
-        // Avalonia reports positive steps upwards, including fractional trackpad steps.
+        // Avalonia에서는 위로 스크롤할 때 양수가 들어온다. 트랙패드는 소수 단위로도 입력된다.
         ScrollOffset -= e.Delta.Y * 48;
         e.Handled = true;
     }
@@ -228,7 +228,7 @@ public sealed partial class EditorSurface : Control
         e.Handled = true;
     }
 
-    // Walk grapheme boundaries, including combining marks and joined emoji.
+    // 결합 문자와 여러 문자가 결합된 이모지도 한 글자로 처리한다.
     private static int WordClass(string text, int i) =>
         char.IsWhiteSpace(text, i) ? 0 : char.IsLetterOrDigit(text, i) || text[i] == '_' ? 1 : 2;
 

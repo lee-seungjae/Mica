@@ -21,7 +21,7 @@ public static class Markdown
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
         if (newline == "") newline = "\n";
         var lines = Lines.Matches(source);
-        int count = lines.Count - 1; // The final zero-length match is not an editable paragraph.
+        int count = lines.Count - 1; // 마지막에 길이 0으로 일치하는 항목은 편집할 문단에서 제외한다.
         string Raw(int index) => lines[index].Groups[1].Value;
         string Eol(int index) => lines[index].Groups[2].Value;
         bool Blank(int index) => Raw(index).AsSpan().Trim(" \t").IsEmpty;
@@ -80,7 +80,7 @@ public static class Markdown
                     }
                     var content = kind == Kind.Body && part.Trim() == "&nbsp;" && !more && map.Count == 0
                         ? Rich.Plain("") : Parse(part);
-                    // A physical newline immediately after an HTML break adds no extra line.
+                    // <br> 바로 뒤의 개행은 줄바꿈으로 중복해서 세지 않는다.
                     if (more && content.Text.EndsWith('\n'))
                     {
                         content = content.Slice(0, content.Length - 1);
@@ -116,12 +116,12 @@ public static class Markdown
         if (kind is Kind.Bullet or Kind.Task or Kind.Number)
             return next.StartsWith("  ", StringComparison.Ordinal) && !Prefix.IsMatch(next.TrimStart());
         if (kind != Kind.Body || Prefix.IsMatch(next) || Fence.IsMatch(next) || Rule.IsMatch(next)) return false;
-        // Keep unsupported table rows and indented code separate when editing nearby text.
+        // 주변 문단을 편집해도 아직 지원하지 않는 표의 행과 들여쓴 코드가 문단에 합쳐지지 않도록 한다.
         return !current.TrimStart().StartsWith('|') && !next.TrimStart().StartsWith('|') &&
             !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
     }
 
-    // An unmatched delimiter stays literal. Code spans are opaque.
+    // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
     public static Rich Parse(string text, Ink parent = default, int depth = 0)
     {
         if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
@@ -213,8 +213,8 @@ public static class Markdown
             else
                 output.Append(block.Source ?? Serialize(block, doc.NewLine));
             output.Append(block.Eol);
-            // A single newline that used to follow a heading or list marker may
-            // now sit between two ordinary paragraphs after a split or outdent.
+            // 문단을 나누거나 내어쓰면 제목이나 목록 뒤의 개행 하나가 두 일반 문단 사이에 남을 수 있다.
+            // 이때 저장 후에도 문단이 구분되도록 개행을 하나 더 넣는다.
             if (!last && block.Eol is "\n" or "\r\n" or "\r" &&
                 (block.Kind is Kind.Body or Kind.Quote || block.IsList) &&
                 doc.Blocks[i + 1] is { Kind: Kind.Body } next &&
@@ -249,13 +249,13 @@ public static class Markdown
         int start = 0;
         foreach (var line in b.Lines)
         {
-            // Editing next to a preserved line can leave a leading, trailing
-            // or repeated break. Serialize the affected boundary together.
+            // 보존한 줄 옆을 편집하면 줄바꿈이 양 끝에 남거나 연달아 나타날 수 있다.
+            // 이 경우 경계 양쪽을 한꺼번에 마크다운으로 변환한다.
             int end = line.Start + line.Length;
             if (line.Eol.Length > 0 && (end + 1 >= b.Length || char.IsWhiteSpace(b.Text[end + 1]))) continue;
             if (start < line.Start)
             {
-                // Restore the physical boundary before an untouched line.
+                // 수정하지 않은 줄 앞의 원래 줄 경계를 복원한다.
                 int boundary = line.Start - 1;
                 if (boundary == start || char.IsWhiteSpace(b.Text[boundary - 1])) continue;
                 WriteInline(output, b.Content.Slice(start, boundary - start), nl, b.Kind, continuation);
@@ -286,7 +286,7 @@ public static class Markdown
             if (end == value.Length) break;
             int next = end + 1;
             while (next < value.Length && value.Text[next] == '\n') next++;
-            // Two spaces require text on both sides within the same Markdown block.
+            // 같은 마크다운 블록 안에서 줄바꿈 앞뒤에 글자가 있을 때만 공백 두 칸을 쓴다.
             if (end > start && !char.IsWhiteSpace(value.Text[end - 1]) && next == end + 1 && next < value.Length &&
                 kind is not (>= Kind.H1 and <= Kind.H6) && !char.IsWhiteSpace(value.Text[next]))
                 output.Append("  ").Append(nl).Append(continuation);
@@ -298,8 +298,8 @@ public static class Markdown
 
     private static int LongestTick(string s) => Regex.Matches(s, @"`+").Select(m => m.Length).DefaultIfEmpty().Max();
 
-    // Whitespace outside a mark must sit outside its delimiters too. Otherwise
-    // e.g. typing a space after bold would reopen with literal asterisks.
+    // 서식의 시작과 끝에 있는 공백은 서식 기호 바깥에 둔다.
+    // 그래야 굵은 글자 뒤에 공백을 입력해도 다시 열었을 때 별표가 드러나지 않는다.
     private static Rich TrimMarkEdges(Rich rich)
     {
         var styles = rich.Styles.ToBuilder();
@@ -316,7 +316,7 @@ public static class Markdown
         return rich with { Styles = styles.ToImmutable() };
     }
 
-    // Keep shared outer marks open when an inner mark starts or ends.
+    // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
     private static string Inline(Rich rich)
     {
         var output = new StringBuilder();

@@ -51,7 +51,7 @@ void Open(string source)
 }
 
 Eq(workspace.IsFocused, true, "surface focus");
-// Verify the window's pointer target before any keyboard input, including after a DPI change.
+// 키보드 입력 전에 포인터 이벤트를 받는 컨트롤을 확인한다. 화면 배율을 바꾼 뒤에도 반복한다.
 Point WindowPoint(Visual control, Point local) =>
     control.TranslatePoint(local, window) ?? throw new Exception("Detached control");
 Point Center(Visual control) => WindowPoint(control, new Rect(control.Bounds.Size).Center);
@@ -97,7 +97,7 @@ foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
 }
 window.SetRenderScaling(1);
 
-// The mouse-up can go to another application if focus changes mid-drag.
+// 드래그 중 포커스가 바뀌면 다른 앱이 마우스 버튼을 놓는 이벤트를 받을 수 있다.
 IPointer? pointer = null;
 void RememberPointer(object? sender, PointerPressedEventArgs e) => pointer = e.Pointer;
 workspace.AddHandler(InputElement.PointerPressedEvent, RememberPointer, handledEventsToo: true);
@@ -155,7 +155,7 @@ ClickAt(Center(window.RedoButton));
 Eq(workspace.Editor.Current.Kind, Kind.H2, "redo action from toolbar");
 Key(PhysicalKey.Z, ctrl);
 
-// A narrow window still leaves room for all tools, without changing the document.
+// 창 너비를 최소로 줄여도 모든 도구가 보이고 문서 내용은 그대로여야 한다.
 var originalWidth = window.Width;
 window.Width = window.MinWidth;
 using (var narrow = window.CaptureRenderedFrame())
@@ -167,7 +167,7 @@ using (var narrow = window.CaptureRenderedFrame())
 window.Width = originalWidth;
 using (window.CaptureRenderedFrame()) { }
 
-// Walk the opening heading, its subtitle, the next heading and its paragraph.
+// 첫 제목부터 부제, 다음 제목과 본문까지 차례로 이동한다.
 for (int i = 1; i <= 3; i++)
 {
     Key(PhysicalKey.ArrowDown);
@@ -259,7 +259,7 @@ window.MouseUp(thumbPoint + new Vector(0, 50), MouseButton.Left);
 Eq(workspace.GetCaretRect().Y < top, true, "dragging the scrollbar moves the document");
 Wheel(100);
 Eq(window.DocumentScroll.Value, 0d, "scrollbar tracks wheel and clamps at the top");
-// One wheel step is 48 logical pixels. Trackpads may send fractions.
+// 휠 한 칸은 논리 픽셀 48개에 해당한다. 트랙패드는 소수 단위로도 입력된다.
 Wheel(-1);
 Eq(window.DocumentScroll.Value, 48d, "wheel updates scrollbar thumb");
 Eq(workspace.GetCaretRect().Y, top - 48, "wheel down scrolls once by the supplied distance");
@@ -347,7 +347,7 @@ Eq(workspace.Editor.CanUndo, false, "ignored formatting does not create an undo 
 workspace.Editor.SetKind(Kind.Body);
 Eq(window.ItalicButton.IsEnabled, true, "formatting available again in a paragraph");
 
-// At a soft wrap the next line can start at the exact same model offset.
+// 자동 줄바꿈 경계에서는 앞줄 끝과 다음 줄 시작의 문서 위치가 같을 수 있다.
 Open(new string('가', 150));
 Key(PhysicalKey.End);
 var wrapOffset = workspace.Editor.Caret;
@@ -361,7 +361,7 @@ ime.CursorRectangleChanged -= CaretMoved;
 Eq(workspace.Editor.Caret, wrapOffset, "visual move preserves wrap offset");
 Eq(ime.CursorRectangle.Y > firstEnd.Y && moved > 0, true, "new visual caret position reported to IME");
 
-// Replay the same edits with and without retained line layouts.
+// 줄 배치 캐시를 유지할 때와 비울 때 같은 편집 과정을 재생한다.
 var baseline = Replay(false).ToArray();
 Eq(baseline[0].Selection, new TextSelection(2, 2), "click at the end of a bold run");
 Eq(baseline[1].Markdown.StartsWith("**한** 문단"), true, "Backspace removes a letter at the bold boundary");
@@ -374,7 +374,7 @@ IEnumerable<(string Markdown, TextSelection Selection, Rect Caret, (int, int)? C
         window.MouseDown(InEditor(point), MouseButton.Left);
         window.MouseUp(InEditor(point), MouseButton.Left);
     }
-    // Move the previous click away so fast replays never become a double-click.
+    // 빠른 재생 중에 더블 클릭으로 인식되지 않도록 먼저 다른 위치를 클릭한다.
     Click(workspace.GetTextBounds(workspace.Editor.Doc.Start(1)).Center);
     var point = workspace.GetTextBounds(2).Center;
     Action[] steps =

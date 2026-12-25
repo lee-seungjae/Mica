@@ -43,8 +43,8 @@ static class Notifications
         Eq(changes[^1], ("", Kind.H1, 0, 0, true, false, false), "cancel leaves the selection deleted");
     }
 
-    // Bypass input handlers and view model commands. The model alone must
-    // invalidate both the bindings and the editor's layout.
+    // 입력 처리기와 뷰 모델 명령을 거치지 않고 편집기를 직접 변경한다.
+    // 모델의 변경만으로 바인딩과 본문 레이아웃이 모두 갱신되어야 한다.
     public static void Window(MainWindow window, TextInputMethodClient ime)
     {
         var model = window.Model;

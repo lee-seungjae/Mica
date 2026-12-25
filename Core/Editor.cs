@@ -9,8 +9,8 @@ public sealed class Editor(Document initial)
     private record State(Document Doc, int Anchor, int Caret, Ink? Pending = null);
     public event Action? Changed;
 
-    // Every observable edit replaces this value. Subscribers read the final state
-    // synchronously, including history, selection and any IME preedit range.
+    // 편집 상태가 바뀌면 이 값을 교체한다. 알림을 받은 쪽은 그 시점에
+    // 실행 취소 기록, 선택 영역, IME 조합 범위까지 모두 반영된 최종 상태를 읽는다.
     private State Snapshot
     {
         get;
@@ -22,7 +22,7 @@ public sealed class Editor(Document initial)
         }
     } = new(initial, 0, 0);
 
-    // A command can take several steps without changing its undo boundaries.
+    // 한 명령의 여러 단계를 묶어 한 번만 알리되 실행 취소 단위는 유지한다.
     private int batchDepth;
     private void PublishChange(State before)
     {
@@ -140,8 +140,8 @@ public sealed class Editor(Document initial)
         return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? Snapshot.Pending : null);
     }
 
-    // Some IMEs delete the selection before sending any preedit text. The deletion
-    // must survive cancellation, but the first commit shares its undo boundary.
+    // 일부 IME는 조합 문자를 보내기 전에 선택 영역부터 삭제한다. 조합을 취소해도
+    // 삭제한 내용은 되살리지 않고, 실행 취소 시에는 삭제와 첫 조합 확정을 함께 되돌린다.
     public void BeginImeReplacement()
     {
         if (!HasSelection || Composition != null) return;
@@ -155,7 +155,7 @@ public sealed class Editor(Document initial)
         using var batch = new ChangeBatch(this);
         CancelComposition();
         if (text.Length == 0) return;
-        // Some backends send preedit without a preceding selection Delete.
+        // 입력기에 따라 선택 영역 삭제 요청 없이 바로 조합 문자가 들어오기도 한다.
         if (HasSelection) BeginImeReplacement();
         beforeComposition = Snapshot;
         int from = Start;
@@ -190,8 +190,8 @@ public sealed class Editor(Document initial)
         if (shortcuts && text.Length > 0 && !text.Contains('\n')) InputRule();
     }
 
-    // A clipboard fragment carries only the visible selection and its styles.
-    // Source ranges belong to the original file and must not travel with it.
+    // 클립보드에는 선택한 내용과 서식만 담는다.
+    // 원본 파일에서만 의미가 있는 소스 범위는 복사하지 않는다.
     public Document CopySelection()
     {
         var (first, from) = Doc.Locate(Start);
@@ -201,7 +201,7 @@ public sealed class Editor(Document initial)
         {
             var block = Doc.Blocks[i];
             int a = i == first ? from : 0, b = i == last ? to : block.Length;
-            // A partial word from a heading or task must not restyle the destination paragraph.
+            // 제목이나 할 일 항목의 일부만 복사하면 붙여넣을 문단의 서식을 유지한다.
             if (first == last && (a != 0 || b != block.Length)) block = block.As(Kind.Body);
             blocks.Add(block with
             {
@@ -380,7 +380,7 @@ public sealed class Editor(Document initial)
             return;
         }
         var next = Replace("\n");
-        // A split exactly at a boundary should leave the untouched side verbatim.
+        // 블록의 시작이나 끝에서 나누면 내용이 그대로인 쪽의 원문을 보존한다.
         if (!HasSelection && row.Kind != Kind.Code)
         {
             var (i, at) = Doc.Locate(Caret);

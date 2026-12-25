@@ -11,7 +11,7 @@ public readonly record struct Ink(Mark Marks, string? Link = null)
     public Ink Set(Mark flag, bool on) => this with { Marks = on ? Marks | flag : Marks & ~flag };
 }
 
-// UTF-16 offsets match .NET strings and the text input client. No delimiter offsets.
+// 위치는 .NET 문자열과 입력기가 쓰는 UTF-16 단위로 센다. 마크다운 서식 기호는 위치 계산에서 제외한다.
 public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
 {
     public static Rich Plain(string text, Ink ink = default) =>
@@ -30,11 +30,11 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     }
 }
 
-// Physical lines within a paragraph share one visible separator (space or LF).
-// Preserve their spelling even when another line in the same paragraph changes.
+// 한 문단 안에서 원문의 줄 경계는 화면에 공백이나 줄바꿈 한 글자로 표시한다.
+// 같은 문단의 다른 줄을 편집해도 수정하지 않은 줄은 원문 그대로 보존한다.
 internal readonly record struct SourceLine(int Start, int Length, string Raw, string Eol);
 
-// Eol includes the original gap up to the next block, including any blank lines.
+// Eol에는 다음 블록까지의 줄바꿈과 빈 줄이 모두 들어 있다.
 public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source = null,
     bool Done = false, int Number = 1, string Language = "")
 {
@@ -54,7 +54,7 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
         var kept = ImmutableArray.CreateBuilder<SourceLine>();
         foreach (var line in Lines)
         {
-            // Include the boundary character so a merge invalidates both adjoining lines.
+            // 두 줄을 합칠 때 양쪽 줄의 원문을 모두 무효화하도록 경계 문자까지 포함한다.
             if (line.Eol.Length > 0 && line.Start + line.Length < prefix) kept.Add(line);
             else if (line.Start > end) kept.Add(line with { Start = line.Start + delta });
         }
