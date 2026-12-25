@@ -1,0 +1,90 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Mica.DiagramDialog" Title="Mermaid 편집" Width="1080" Height="690"
+        MinWidth="730" MinHeight="420" ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="Button">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.zoom">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="MinWidth" Value="30" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="Padding" Value="6,2" />
+    </Style>
+    <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+      <Setter Property="BorderBrush" Value="{StaticResource AccentInk}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto" Margin="20">
+    <Grid Name="Panes">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="4*" MinWidth="205"/>
+        <ColumnDefinition Width="10"/>
+        <ColumnDefinition Width="6*" MinWidth="335"/>
+      </Grid.ColumnDefinitions>
+      <Border BorderThickness="1" CornerRadius="8" BorderBrush="{StaticResource Hairline}" ClipToBounds="True">
+        <Grid RowDefinitions="48,*">
+          <Border Background="#F1F6F4" Padding="14,0">
+            <TextBlock Classes="heading" Text="Mermaid 원문" />
+          </Border>
+          <TextBox Grid.Row="1" Name="SourceBox" AcceptsReturn="True" AcceptsTab="True" TextWrapping="NoWrap"
+                   BorderThickness="0" Background="White" CornerRadius="0" Padding="14" FontSize="15"
+                   AutomationProperties.Name="Mermaid 원문" PlaceholderText="Mermaid 원문을 붙여 넣으세요"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+        </Grid>
+      </Border>
+      <Border Grid.Column="1" Width="3" Height="34" CornerRadius="2" Background="#BBCDC7" IsHitTestVisible="False" />
+      <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                    HorizontalAlignment="Stretch" />
+      <Border Grid.Column="2" BorderThickness="1" CornerRadius="8" BorderBrush="{StaticResource Hairline}" ClipToBounds="True">
+        <Grid RowDefinitions="48,*">
+          <Grid Background="#F1F6F4" ColumnDefinitions="*,Auto">
+            <TextBlock Classes="heading" Text="미리보기" Margin="14,0,0,0" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="3" Margin="0,0,8,0">
+              <CheckBox Name="Dark" Content="다크" ToolTip.Tip="이 창의 모든 Mermaid 그림에 어두운 배경 적용" Margin="0,0,8,0"/>
+              <Button Classes="zoom" Content="−" FontSize="18" Click="ZoomOut" AutomationProperties.Name="축소"/>
+              <Button Classes="zoom" Name="FitButton" Content="화면 맞춤" Click="Fit" ToolTip.Tip="화면에 맞추기" />
+              <Button Classes="zoom" Content="+" FontSize="18" Click="ZoomIn" AutomationProperties.Name="확대"/>
+            </StackPanel>
+          </Grid>
+          <Grid Grid.Row="1" Name="Stage" Background="White">
+            <ScrollViewer Name="Viewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+              <Image Name="Preview" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center" Cursor="Hand"/>
+            </ScrollViewer>
+            <TextBlock Name="Placeholder" Foreground="#748584" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" TextWrapping="Wrap" Margin="20" IsHitTestVisible="False"/>
+            <Border Name="OldPreview" IsVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Background="#FFEAC7" CornerRadius="5" Margin="10" Padding="10,5">
+              <TextBlock Text="이전 미리보기" Foreground="#804706" FontSize="12" />
+            </Border>
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+    <Grid Grid.Row="1" Margin="0,16,0,0" ColumnDefinitions="*,Auto,Auto" Name="Actions">
+      <TextBlock Name="Status" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" MaxLines="3"
+                 TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+      <Button Grid.Column="1" Name="Retry" IsVisible="False" Content="다시 시도" Click="RetryClick" Margin="0,0,14,0"/>
+      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+        <Button Content="취소" Click="Cancel" MinWidth="76"/>
+        <Button Name="ApplyButton" Background="{StaticResource AccentInk}" Foreground="White"
+                Content="적용" Click="Apply" MinWidth="96"/>
+      </StackPanel>
+    </Grid>
+    <Grid Grid.Row="1" Margin="0,16,0,0" ColumnDefinitions="*,Auto" Name="DiscardPrompt" IsVisible="False">
+      <TextBlock Text="편집한 내용을 버릴까요?" VerticalAlignment="Center" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Name="ContinueButton" Content="계속 편집" Click="ContinueEditing" />
+        <Button Content="변경 사항 버리기" Foreground="#A1341A" Click="Discard" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

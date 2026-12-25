@@ -47,6 +47,7 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
     public string NumberMarker => $"{Number}{NumberDelimiter}";
     public string Text => Content.Text;
     public int Length => Content.Length;
+    public bool IsMermaid => Kind == Kind.Code && Language.Equals("mermaid", StringComparison.OrdinalIgnoreCase);
     public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
     public Block Edit(Rich value)
     {

@@ -9,4 +9,22 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.2.2]" />
     <InternalsVisibleTo Include="Mica.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="Mermaid/Web/*.js;Mermaid/Web/*.html;Mermaid/Web/*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('win-')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
+    <UseWebView2>true</UseWebView2>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(UseWebView2)' == 'true'">
+    <DefineConstants>$(DefineConstants);WEBVIEW2</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseWebView2)' == 'true'">
+    <PackageReference Include="Microsoft.Web.WebView2" Version="[1.0.4443.33]" ExcludeAssets="all" GeneratePathProperty="true" />
+    <Reference Include="Microsoft.Web.WebView2.Core" HintPath="$(PkgMicrosoft_Web_WebView2)/lib_manual/netcoreapp3.0/Microsoft.Web.WebView2.Core.dll" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt" Link="WebView2-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="WebView2-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/runtimes/win-x86/native/WebView2Loader.dll" Link="runtimes/win-x86/native/WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/runtimes/win-x64/native/WebView2Loader.dll" Link="runtimes/win-x64/native/WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/runtimes/win-arm64/native/WebView2Loader.dll" Link="runtimes/win-arm64/native/WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

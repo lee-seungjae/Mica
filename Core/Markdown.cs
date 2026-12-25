@@ -22,6 +22,22 @@ public static class Markdown
     private static bool UsesLeadingSpaceEntities(Kind kind) =>
         kind is >= Kind.H1 and <= Kind.H6 or Kind.Bullet or Kind.Number or Kind.Task or Kind.Quote;
 
+    // AI 답변의 바깥 울타리는 완전한 Mermaid 블록 하나를 붙여 넣을 때만 벗긴다.
+    public static string DiagramSource(string text)
+    {
+        string input = text.ReplaceLineEndings("\n").Trim('\n');
+        int line = input.IndexOf('\n');
+        if (line < 0) return text;
+        var open = Fence.Match(input[..line]);
+        if (!open.Success || !open.Groups[2].Value.Trim().Equals("mermaid", StringComparison.OrdinalIgnoreCase))
+            return text;
+        string marker = open.Groups[1].Value;
+        var close = input[(input.LastIndexOf('\n') + 1)..].Trim();
+        if (close.Length < marker.Length || !close.All(c => c == marker[0])) return text;
+        var doc = Read(input);
+        return doc.Blocks is [{ IsMermaid: true } block] && block.Source == input ? block.Text : text;
+    }
+
     public static Document Read(string source)
     {
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;

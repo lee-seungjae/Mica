@@ -96,8 +96,40 @@ public sealed class Editor(Document initial)
         }
     }
 
-    public void Select(int anchor, int caret) => Snapshot = new(Doc,
-        Math.Clamp(anchor, 0, Doc.Text.Length), Math.Clamp(caret, 0, Doc.Text.Length));
+    public void Select(int anchor, int caret)
+    {
+        // 본문에서는 그림 안의 원문을 부분 선택하거나 보이지 않는 위치에 입력하지 않는다.
+        int Edge(int pos, bool right)
+        {
+            pos = Math.Clamp(pos, 0, Doc.Text.Length);
+            var (i, offset) = Doc.Locate(pos);
+            var b = Doc.Blocks[i];
+            if (!b.IsMermaid || offset == 0 || offset == b.Length) return pos;
+            return pos - offset + (right ? b.Length : 0);
+        }
+        Snapshot = new(Doc, Edge(anchor, anchor > caret), Edge(caret, caret > anchor));
+    }
+
+    public void ApplyMermaid(string source)
+    {
+        source = source.ReplaceLineEndings("\n");
+        var block = Current;
+        if (block.IsMermaid)
+        {
+            if (block.Text == source) return;
+            int at = Doc.Start(Row);
+            Apply(new(Doc.Change(Row, 1, block.Edit(Rich.Plain(source))), at, at + source.Length));
+            return;
+        }
+        var diagram = new Block(Kind.Code, Rich.Plain(source), "", Language: "mermaid");
+        if (Doc.Blocks[Doc.Locate(Start).Index].Kind == Kind.Code)
+        {
+            int at = Doc.Start(Row) + block.Length + 1;
+            Apply(new(Doc.Change(Row, 1, block with { Eol = ParagraphGap }, diagram with { Eol = block.Eol }),
+                at, at + source.Length));
+        }
+        else Paste(new Document([diagram], Doc.NewLine));
+    }
     public void Move(int target, bool extend = false) => Select(extend ? Anchor : target, target);
     private void Apply(State next)
     {
@@ -128,6 +160,36 @@ public sealed class Editor(Document initial)
             return new(Doc.Change(i, j - i, []), Start, Start);
         if (text.Length == 0 && i < j && a == first.Length && b == last.Length)
             return new(Doc.Change(i, j - i + 1, first with { Eol = last.Eol }), Start, Start);
+        int insertion = Start;
+        // 선택 범위가 그림 경계에서 시작하거나 끝나면 범위 밖의 그림을 합치지 않는다.
+        if (i < j && first.IsMermaid && a == first.Length)
+        {
+            if (i + 1 == j && last.IsMermaid && b == 0)
+            {
+                if (text.Length == 0) return Snapshot;
+                var between = new Block(Kind.Body, Rich.Plain(text), ParagraphGap);
+                int end = End + text.Length;
+                return new(Doc.Change(j, 0, between), end, end);
+            }
+            first = Doc.Blocks[++i];
+            insertion++;
+            a = 0;
+        }
+        if (i < j && last.IsMermaid && b == 0)
+        {
+            last = Doc.Blocks[--j];
+            b = last.Length;
+        }
+        if (first.IsMermaid && !HasSelection && first.Length > 0)
+        {
+            // 그림 앞뒤에 입력한 글은 별도 문단에 둔다.
+            var body = new Block(Kind.Body, Rich.Plain(text), a == 0 ? ParagraphGap : first.Eol);
+            var doc = a == 0 ? Doc.Change(i, 0, body)
+                : Doc.Change(i, 1, first with { Eol = ParagraphGap }, body);
+            int at = Start + (a == 0 ? 0 : 1) + text.Length;
+            return new(doc, at, at);
+        }
+        if (first.IsMermaid) first = first.As(Kind.Body);
         var prefix = first.Content.Slice(0, a);
         var suffix = last.Content.Tail(b);
         if (first.Kind == Kind.Rule) first = first.As(Kind.Body);
@@ -144,7 +206,7 @@ public sealed class Editor(Document initial)
                 first with { Done = false } : first.As(Kind.Body);
             blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? Doc.NewLine : ParagraphGap });
         }
-        int pos = Start + text.Length;
+        int pos = insertion + text.Length;
         return new(Doc.Change(i, j - i + 1, blocks), pos, pos, text.Length > 0 ? Snapshot.Pending : null);
     }
 
@@ -166,8 +228,8 @@ public sealed class Editor(Document initial)
         // 입력기에 따라 선택 영역 삭제 요청 없이 바로 조합 문자가 들어오기도 한다.
         if (HasSelection) BeginImeReplacement();
         beforeComposition = Snapshot;
-        int from = Start;
         Snapshot = Replace(text);
+        int from = Caret - text.Length;
         Composition = (from, from + text.Length);
         Select(from + Math.Clamp(a, 0, text.Length), from + Math.Clamp(b, 0, text.Length));
     }
@@ -218,7 +280,7 @@ public sealed class Editor(Document initial)
 
     public void Paste(string text)
     {
-        if (Doc.Blocks[Doc.Locate(Start).Index].Kind == Kind.Code) { Insert(text, false); return; }
+        if (Doc.Blocks[Doc.Locate(Start).Index] is { Kind: Kind.Code, IsMermaid: false }) { Insert(text, false); return; }
         var paste = Markdown.Read(text);
         if (paste.Blocks.Count == 1 && paste.Blocks[0].Kind == Kind.Body && paste.Text == text)
             Insert(text, false);
@@ -231,14 +293,15 @@ public sealed class Editor(Document initial)
         var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
         var last = Doc.Blocks[j];
-        if (first.Kind == Kind.Code) { Insert(paste.Text, false); return; }
+        if (first is { Kind: Kind.Code, IsMermaid: false }) { Insert(paste.Text, false); return; }
+        if (first.IsMermaid && a == 0 && End > Start) first = first.As(Kind.Body);
 
         Block Before(Block left, Block right) =>
             left with { Eol = left.IsList && right.IsList ? Doc.NewLine : ParagraphGap };
 
         // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         var blocks = paste.Blocks.ToBuilder();
-        if (paste.Blocks[0].Kind == Kind.Body)
+        if (paste.Blocks[0].Kind == Kind.Body && !first.IsMermaid)
         {
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
                 blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
@@ -251,7 +314,7 @@ public sealed class Editor(Document initial)
         if (b < last.Length)
         {
             var tail = blocks[^1];
-            if (paste.Blocks[^1].Kind == Kind.Body)
+            if (paste.Blocks[^1].Kind == Kind.Body && !last.IsMermaid)
                 blocks[^1] = tail.Edit(tail.Content + last.Content.Tail(b));
             else
             {
@@ -456,7 +519,7 @@ public sealed class Editor(Document initial)
     public void Enter(bool after = false, bool lineBreak = false)
     {
         var row = Current;
-        if (lineBreak && !after && row.Kind != Kind.Rule)
+        if (lineBreak && !after && row.Kind != Kind.Rule && !row.IsMermaid)
         {
             // 줄바꿈 자체에는 서식을 저장하지 않고 다음 입력에만 본문 서식을 이어 준다.
             var marks = Style.Marks & (Mark.Bold | Mark.Italic | Mark.Strike);
@@ -468,7 +531,7 @@ public sealed class Editor(Document initial)
             SetKind(Kind.Body);
             return;
         }
-        if (after || row.Kind == Kind.Rule)
+        if (after || row.Kind == Kind.Rule || row.IsMermaid)
         {
             int pos = Doc.Start(Row) + row.Length + 1;
             Apply(new(Doc.Change(Row, 1, row with { Eol = ParagraphGap },
@@ -493,21 +556,23 @@ public sealed class Editor(Document initial)
     public (int Start, int End) WordAt(int position)
     {
         var (index, offset) = Doc.Locate(position);
-        var (start, end) = new WordBoundaries(Doc.Blocks[index].Text).At(offset);
+        var block = Doc.Blocks[index];
         int origin = position - offset;
+        if (block.IsMermaid) return (origin, origin + block.Length);
+        var (start, end) = new WordBoundaries(block.Text).At(offset);
         return (origin + start, origin + end);
     }
 
     public int Step(bool forward, bool byWord = false)
     {
-        if (byWord)
+        var (index, offset) = Doc.Locate(Caret);
+        var block = Doc.Blocks[index];
+        if (forward ? offset < block.Length : offset > 0)
         {
-            var (index, offset) = Doc.Locate(Caret);
-            var block = Doc.Blocks[index];
-            if (forward ? offset < block.Length : offset > 0)
-                return Caret - offset + new WordBoundaries(block.Text).Move(offset, forward);
-            // 문단 경계에서는 일반 방향키처럼 경계 하나만 넘는다.
+            if (block.IsMermaid) return Caret - offset + (forward ? block.Length : 0);
+            if (byWord) return Caret - offset + new WordBoundaries(block.Text).Move(offset, forward);
         }
+        // 문단 경계에서는 일반 방향키처럼 경계 하나만 넘는다.
         if (forward) return Caret == Doc.Text.Length ? Caret : Caret + StringInfo.GetNextTextElementLength(Doc.Text, Caret);
         if (Caret == 0) return 0;
         int start = Doc.Text.LastIndexOf('\n', Caret - 1) + 1;
@@ -516,6 +581,30 @@ public sealed class Editor(Document initial)
     }
     public void Delete(bool backward, bool byWord = false)
     {
+        if (Current.IsMermaid && (!HasSelection || Start == Doc.Start(Row) && End == Start + Current.Length))
+        {
+            int row = Row;
+            if (!HasSelection && Current.Length > 0)
+            {
+                Select(Doc.Start(row), Doc.Start(row) + Current.Length);
+                return;
+            }
+            if (Doc.Blocks.Count == 1) Apply(new(Doc.Change(0, 1, new Block(Kind.Body, Rich.Plain(""), Current.Eol)), 0, 0));
+            else
+            {
+                var doc = Doc.Change(row, 1, []);
+                int pos = Math.Min(Start, doc.Text.Length);
+                Apply(new(doc, pos, pos));
+            }
+            return;
+        }
+        if (!HasSelection && (backward && Caret == Doc.Start(Row) && Row > 0 && Doc.Blocks[Row - 1].IsMermaid ||
+            !backward && Caret == Doc.Start(Row) + Current.Length && Row + 1 < Doc.Blocks.Count && Doc.Blocks[Row + 1].IsMermaid))
+        {
+            int index = Row + (backward ? -1 : 1), at = Doc.Start(index);
+            Select(at, at + Doc.Blocks[index].Length);
+            return;
+        }
         if (!byWord && !HasSelection && backward && Doc.Locate(Caret).Offset == 0 && Current.Kind != Kind.Body)
         {
             SetKind(Kind.Body);

@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
         Model.EditorChanged += Surface.OnEditorChanged;
         Model.LinkRequested += ShowLinkEditor;
         Model.EditorChanged += CloseLinkEditor;
+        Surface.DiagramRequested += ShowDiagram;
 
         Opened += (_, _) =>
         {
@@ -114,6 +115,20 @@ public sealed partial class MainWindow : Window
     private void ApplyLinkClick(object? sender, RoutedEventArgs e) => ApplyLink();
     private void RemoveLinkClick(object? sender, RoutedEventArgs e) => Model.SetLink(null);
     private void CancelLinkClick(object? sender, RoutedEventArgs e) => CloseLinkEditor();
+
+    private void OpenDiagram(object? sender, RoutedEventArgs e) => Dispatcher.UIThread.Post(ShowDiagram);
+
+    private void ShowDiagram()
+    {
+        Model.EditDiagram(async source =>
+        {
+            var dialog = new DiagramDialog(Surface.DiagramRenderer, source, Surface.DarkDiagrams);
+            var edited = await dialog.ShowDialog<string?>(this);
+            if (edited != null) Surface.SetDiagramTheme(dialog.IsDark);
+            Surface.Focus();
+            return edited;
+        });
+    }
 
     private void StyleMenuOpening(object? sender, EventArgs e)
     {

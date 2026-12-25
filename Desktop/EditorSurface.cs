@@ -53,6 +53,9 @@ public sealed partial class EditorSurface : Control
 
     internal void ReleaseResources()
     {
+        foreach (var slot in diagrams.Values) slot.Dispose();
+        diagrams.Clear();
+        DiagramRenderer.Dispose();
         ClearLayoutCache();
         textCursor.Dispose();
         handCursor.Dispose();
@@ -79,7 +82,11 @@ public sealed partial class EditorSurface : Control
             ClearLayoutCache();
             scroll = 0;
         }
-        if (!ReferenceEquals(arranged, Editor.Doc)) ResetNavigation();
+        if (!ReferenceEquals(arranged, Editor.Doc))
+        {
+            PruneDiagrams();
+            ResetNavigation();
+        }
         Refresh();
     }
 
@@ -138,6 +145,7 @@ public sealed partial class EditorSurface : Control
         {
             if (row.Y > point.Y) break;
             if (row.Bottom <= point.Y) continue;
+            if (row.Diagram != null) return null;
             var hit = row.Layout.HitTestPoint(new Point(point.X - row.X, point.Y - row.Y));
             int index = hit.CharacterHit.FirstCharacterIndex;
             return hit.IsInside && (uint)index < (uint)row.Block.Length ? row.Block.Content.Styles[index].Link : null;
@@ -173,6 +181,14 @@ public sealed partial class EditorSurface : Control
         ime.Finish();
         preferredX = null;
         var point = e.GetPosition(this);
+        if (DiagramAt(point) is int index)
+        {
+            var row = rows[index];
+            Editor.Select(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? Editor.Anchor : row.Start, row.Start + row.Block.Length);
+            e.Handled = true;
+            if (e.ClickCount == 2) DiagramRequested?.Invoke();
+            return;
+        }
         pressedPointer = e.Pointer;
         pressedTask = TaskAt(point);
         pressedLink = CommandModifier(e.KeyModifiers) ? LinkAt(point) : null;
@@ -216,7 +232,8 @@ public sealed partial class EditorSurface : Control
         }
         var link = LinkAt(point);
         ShowLinkHint(link);
-        Cursor = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null ? handCursor : textCursor;
+        Cursor = link != null && CommandModifier(e.KeyModifiers) || TaskAt(point) != null || DiagramAt(point) != null
+            ? handCursor : textCursor;
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -274,8 +291,11 @@ public sealed partial class EditorSurface : Control
                 Editor.BeginImeReplacement();
                 break;
             case Key.Delete: Editor.Delete(false, byWord: ctrl); break;
+            case Key.F2 when Editor.Current.IsMermaid:
+            case Key.Enter when !ctrl && !shift && Editor.Current.IsMermaid:
+                Command(() => DiagramRequested?.Invoke()); return;
             case Key.Enter: Editor.Enter(after: ctrl, lineBreak: shift); break;
-            case Key.Tab when Editor.Current.Kind == Kind.Code: Editor.Insert("    "); break;
+            case Key.Tab when Editor.Current.Kind == Kind.Code && !Editor.Current.IsMermaid: Editor.Insert("    "); break;
             case Key.Escape: CancelPointer(); Editor.Move(Editor.Caret); break;
             case Key.Left or Key.Right:
                 bool right = e.Key == Key.Right;

@@ -19,6 +19,10 @@ if (args is ["--roundtrip", .. var options])
     return;
 }
 
+Diagrams.Model();
+if (Environment.GetEnvironmentVariable("MICA_TEST_WEBVIEW") == "1")
+    Diagrams.Native().GetAwaiter().GetResult();
+
 Checks.Run();
 Paragraphs.Run();
 NumberedLists.Run();
@@ -42,7 +46,7 @@ var request = new TextInputMethodClientRequestedEventArgs { RoutedEvent = InputE
 workspace.RaiseEvent(request);
 var ime = request.Client ?? throw new Exception("Missing IME client");
 var ctrl = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
-if (args.Length > 0)
+if (args.Length > 0 && !args.Contains("--diagrams-only"))
 {
     using var frame = window.CaptureRenderedFrame() ?? throw new Exception("Missing frame");
     frame.Save(args[0], PngBitmapEncoderOptions.Default);
@@ -62,6 +66,13 @@ void Open(string source)
 }
 
 Eq(workspace.IsFocused, true, "surface focus");
+Diagrams.Dialog(lifetime);
+if (args.Contains("--diagrams-only"))
+{
+    window.Close();
+    Console.WriteLine($"{Checks.Count} checks passed");
+    return;
+}
 // 키보드 입력 전에 포인터 이벤트를 받는 컨트롤을 확인한다. 화면 배율을 바꾼 뒤에도 반복한다.
 Point WindowPoint(Visual control, Point local) =>
     control.TranslatePoint(local, window) ?? throw new Exception("Detached control");

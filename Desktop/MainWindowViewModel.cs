@@ -78,7 +78,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     public bool Number => Editor.Current.Kind == Kind.Number;
     public bool TaskList => Editor.Current.Kind == Kind.Task;
     public bool Quote => Editor.Current.Kind == Kind.Quote;
-    public string ParagraphStyle => Title(Editor.Current.Kind);
+    public string ParagraphStyle => Editor.Current.IsMermaid ? "Mermaid" : Title(Editor.Current.Kind);
+    public string DiagramAction => Editor.Current.IsMermaid ? "Mermaid 편집" : "Mermaid 삽입";
+    internal void EditDiagram(Func<string, Task<string?>> dialog) => Run(async () =>
+    {
+        var block = Editor.Current;
+        if (await dialog(block.IsMermaid ? block.Text : "") is { } source) Editor.ApplyMermaid(source);
+    });
 
     private static string Title(Kind kind) => kind switch
     {

@@ -62,6 +62,11 @@ public sealed partial class EditorSurface
 
     private void DrawRow(Row r)
     {
+        if (r.Diagram is { } diagram)
+        {
+            DrawDiagram(r, diagram);
+            return;
+        }
         var b = r.Block;
         double x = r.X, y = r.Y;
         switch (b.Kind)

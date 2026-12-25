@@ -76,6 +76,7 @@
               <MenuItem Header="제목 5" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H5}" />
               <MenuItem Header="제목 6" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.H6}" />
               <MenuItem Header="코드 블록" Command="{Binding SetStyle}" CommandParameter="{x:Static local:Kind.Code}" />
+              <MenuItem Header="{Binding DiagramAction}" Click="OpenDiagram" />
             </MenuFlyout>
           </Button.Flyout>
           <Grid ColumnDefinitions="*,20">
