@@ -125,6 +125,9 @@ public static partial class Markdown
                 };
             int line = start;
             var continued = outer.Continued();
+            // 외부에서 붙여넣은 목록은 원래 들여쓰기를 재사용하면 항목의 깊이가 바뀔 수 있다.
+            // 하위 항목과 후속 문단까지 붙여넣은 위치의 경로에 맞춰 들여쓴다.
+            bool pastedList = !document && outer.Any(step => step.Kind == ContainerKind.List);
             for (int j = before; j < blocks.Count; j++)
             {
                 var b = blocks[j];
@@ -132,7 +135,7 @@ public static partial class Markdown
                 blocks[j] = b with
                 {
                     Path = [.. (j == before ? outer : continued), .. b.Path],
-                    Margins = b.Leaf == Kind.Cell && b.Source == "" ? [] :
+                    Margins = pastedList || b.Leaf == Kind.Cell && b.Source == "" ? [] :
                         [.. lines[line..(end + 1)].Select(l => l.Margin)]
                 };
                 if (b.Leaf == Kind.Cell && b.Eol != "") line += line == start ? 2 : 1;

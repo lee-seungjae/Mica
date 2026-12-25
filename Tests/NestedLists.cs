@@ -40,6 +40,7 @@ static class NestedLists
         Enter();
         Numbers();
         Clipboard();
+        ExternalPaste();
     }
 
     private static void Indent()
@@ -177,5 +178,38 @@ static class NestedLists
         paste.Undo();
         paste.SetKind(Kind.Number);
         Check(paste, "- 새 목록\n  1. **숙소**\n     - [위치](https://example.org)", 0, 1, 2);
+    }
+
+    private static void ExternalPaste()
+    {
+        foreach (var indent in new[] { "  ", "   " })
+        {
+            var append = new Editor(Markdown.ReadFile("- 첫\n- 둘"));
+            append.Move(append.Doc.Text.Length);
+            append.Enter();
+            var before = append.Doc;
+            append.Paste(indent + "- 자식");
+            Check(append, "- 첫\n- 둘\n- 자식", 0, 0, 0);
+            append.Undo();
+            Eq(append.Doc, before, "붙여넣기 한 번에 취소");
+            append.Redo();
+            Check(append, "- 첫\n- 둘\n- 자식", 0, 0, 0);
+
+            var replace = new Editor(Markdown.ReadFile("- 부모\n   - 자식"));
+            replace.Select(0, 2);
+            replace.Paste(indent + "- 새자식");
+            Check(replace, "- 새자식\n   - 자식", 0, 1);
+        }
+
+        var branch = new Editor(Markdown.Read("- 첫\n- "));
+        branch.Move(branch.Doc.Text.Length);
+        branch.Paste("  - [x] __부모__\n    - 자식\n  - 이웃");
+        Check(branch, "- 첫\n- [x] __부모__\n  - 자식\n- 이웃", 0, 0, 1, 0);
+
+        var quote = new Editor(Markdown.Read("> 인용"));
+        quote.Move(quote.Doc.Text.Length);
+        quote.Paste("> - 자식");
+        Check(quote, "> 인용\n>\n> > - 자식", 0, 0);
+        Eq(quote.Doc.Blocks[1].Path.Count(s => s.Kind == ContainerKind.Quote), 2, "붙여넣은 인용의 중첩 유지");
     }
 }
