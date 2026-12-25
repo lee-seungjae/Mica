@@ -240,6 +240,8 @@ static class Tables
             Eq(e.Current.Text, "한1", "셀에서 조합 후 숫자");
             Key(PhysicalKey.ArrowUp);
             Eq(e.Row, 1, "위쪽으로 같은 열 이동");
+            // 머리글을 길게 써서 같은 열의 짧은 본문에 정렬할 여유를 만든다.
+            window.TextInput("이름과 연락처");
             var before = surface.GetTextBounds(e.Doc.Start(4), 1);
             Click(surface.Element!, before.Center);
             Eq(e.Row, 4, "마우스로 두 번째 열의 셀 선택");

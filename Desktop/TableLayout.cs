@@ -2,49 +2,96 @@ namespace Mica;
 
 public sealed partial class EditorSurface
 {
-    private const float CellPadding = 11;
-    private static readonly Color HeaderFill = C("EAF3F0"), GridLine = C("CFDEDA"), Stripe = C("F7FAF9");
+    // 겹치는 1px 테두리는 양쪽 셀이 반씩 차지하고, 표의 양 끝에 반 픽셀씩 더한다.
+    private const float CellPadding = 13 + 0.5f, VerticalPadding = 6 + 0.5f;
 
-    // 각 셀의 원점, 줄바꿈과 클릭 위치는 본문과 같은 Row를 사용한다.
-    // 행 높이는 이미지와 자동 줄바꿈까지 배치한 뒤 가장 높은 셀에 맞춘다.
+    private TextAlign CellAlignment(TableRange table, TableCell cell) =>
+        Editor.Doc.Blocks[table.Start + cell.Column].Cell!.Alignment switch
+        {
+            ColumnAlignment.Right => TextAlign.Right,
+            ColumnAlignment.Center => TextAlign.Center,
+            ColumnAlignment.Default when cell.Header => TextAlign.Center,
+            _ => TextAlign.Left
+        };
+
     private void LayoutTable(TableRange table, float x, float width, ref int pos, ref float y)
     {
-        float columnWidth = Math.Max(62, width / table.Columns);
-        float total = columnWidth * table.Columns;
-        if (total > width)
+        var minimum = new float[table.Columns];
+        var preferred = new float[table.Columns];
+        float limit = Math.Max(1, width - 1 - CellPadding * 2);
+        // 브라우저의 자동 표 배치처럼 각 열의 최소 폭과 줄을 접지 않은 폭을 모든 행에서 구한다.
+        // 측정할 때는 표 전체의 가용 폭으로 그림만 제한한다. 이전 셀 폭을 쓰면 창을 키워도 그림이 작게 남는다.
+        for (int i = table.Start; i < table.End; i++)
         {
-            int column = Editor.Row >= table.Start && Editor.Row < table.End ? Editor.Current.Cell!.Column : 0;
-            x -= Math.Clamp((column + 0.5f) * columnWidth - width / 2, 0, total - width);
+            var block = Editor.Doc.Blocks[i];
+            var cell = block.Cell!;
+            var layout = Layout(block, limit, CellAlignment(table, cell)).Layout;
+            int c = cell.Column;
+            float min = Math.Clamp(layout.MinIntrinsicWidth, 1, limit);
+            minimum[c] = Math.Max(minimum[c], min);
+            preferred[c] = Math.Max(preferred[c], Math.Max(min, layout.MaxIntrinsicWidth));
         }
+
+        float space = width - 1 - 2 * CellPadding * table.Columns;
+        float minTotal = minimum.Sum(), ideal = preferred.Sum();
+        float ratio = ideal > minTotal ? Math.Clamp((space - minTotal) / (ideal - minTotal), 0, 1) : 0;
+        var widths = new float[table.Columns];
+        for (int c = 0; c < widths.Length; c++)
+            widths[c] = minimum[c] + (preferred[c] - minimum[c]) * ratio;
+
+        Rect? clip = null;
+        if (minTotal > space)
+        {
+            // 모든 열이 최소 폭이어도 넘칠 때만 선택한 열이 보이도록 표 전체를 이동한다.
+            clip = new Rect(x, viewport.Top, width, viewport.Height);
+            int column = Editor.Row >= table.Start && Editor.Row < table.End ? Editor.Current.Cell!.Column : 0;
+            float center = 0.5f + CellPadding + widths[column] / 2;
+            for (int c = 0; c < column; c++) center += widths[c] + CellPadding * 2;
+            x -= Math.Clamp(center - width / 2, 0, minTotal - space);
+        }
+
+        y += 0.5f;
         for (int r = 0; r < table.Rows; r++)
         {
-            float height = 42;
+            float left = x + 0.5f;
+            float height = 24;
             for (int c = 0; c < table.Columns; c++)
             {
-                var cell = Editor.Doc.Blocks[table.Index(r, c)];
-                var alignment = Editor.Doc.Blocks[table.Start + c].Cell!.Alignment switch
+                var block = Editor.Doc.Blocks[table.Index(r, c)];
+                var entry = cache[block];
+                float w = widths[c];
+                // 같은 문단의 글꼴·서식 측정을 재사용하고 최종 너비가 바뀔 때만 줄과 그림 위치를 다시 잡는다.
+                if (entry.Layout.MaxWidth != w)
                 {
-                    ColumnAlignment.Right => TextAlign.Right,
-                    ColumnAlignment.Center => TextAlign.Center,
-                    _ => TextAlign.Left
-                };
-                float w = columnWidth - CellPadding * 2;
-                var entry = Layout(cell, w, alignment);
-                height = Math.Max(height, MathF.Ceiling(entry.Layout.Height) + 12);
-                rows.Add(new(cell, entry, pos, x + c * columnWidth + CellPadding, y + 6, w, null));
-                pos += cell.Length + 1;
+                    entry.Layout.Layout(w);
+                    for (int i = 0; i < entry.Images.Length; i++)
+                        entry.Images[i] = entry.Images[i] with { Bounds = entry.Layout.GetPlaceholderRect(i) };
+                }
+                // 한 줄의 일반 셀은 대체 글꼴의 위아래 여분이 행마다 누적되지 않게 24px 줄 상자에 맞춘다.
+                if (entry.Layout.LineCount != 1 || entry.Images.Length != 0 || entry.Code != null)
+                    height = Math.Max(height, entry.Layout.Height);
+                rows.Add(new(block, entry, pos, left + CellPadding, y, w, null)
+                {
+                    StripeRow = r > 0 && r % 2 == 0,
+                    TableClip = clip,
+                    CellImageLimit = Math.Max(w, space - minTotal + minimum[c])
+                });
+                pos += block.Length + 1;
+                left += w + CellPadding * 2;
             }
+            height += VerticalPadding * 2;
             for (int i = rows.Count - table.Columns; i < rows.Count; i++)
-                rows[i] = rows[i] with { CellHeight = height, StripeRow = r > 0 && r % 2 == 0 };
+                rows[i] = rows[i] with { CellHeight = height, Y = y + (height - rows[i].Height) / 2 };
             y += height;
         }
+        y += 0.5f;
     }
 
     private void DrawCell(Row row)
     {
-        var fill = row.Block.Cell!.Header ? HeaderFill : row.StripeRow ? Stripe : Paper;
-        Fill(row.CellBox, fill);
-        dc.StrokeRect(row.CellBox, GridLine, new(1));
+        var box = row.CellBox;
+        Fill(box, row.StripeRow ? MutedFill : Paper);
+        dc.StrokeRect(box, RuleColor, new(1));
     }
 
     // 같은 열의 이전·다음 행으로 이동하고, 표 밖에서 들어올 때는 기존 가로 위치를 따른다.
@@ -61,8 +108,9 @@ public sealed partial class EditorSurface
         if (index < 0 || index >= rows.Count || rows[index].Block.Cell == null) return index;
         var other = TableRange.At(Editor.Doc, index);
         int first = step < 0 ? other.End - other.Columns : other.Start;
-        var box = rows[first].CellBox;
-        int col = (int)MathF.Floor((x - box.Left) / box.Width);
-        return first + Math.Clamp(col, 0, other.Columns - 1);
+        int last = first + other.Columns - 1;
+        for (int i = first; i < last; i++)
+            if (x < rows[i].CellBox.Right) return i;
+        return last;
     }
 }

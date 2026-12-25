@@ -26,8 +26,10 @@ public sealed partial class EditorSurface
     {
         public TextLayout Layout => Entry.Layout;
         public float CellHeight { get; init; }
+        public float CellImageLimit { get; init; }
+        public Rect? TableClip { get; init; }
         public bool StripeRow { get; init; }
-        public Rect CellBox => new(X - CellPadding, Y - 6, Width + CellPadding * 2, CellHeight);
+        public Rect CellBox => new(X - CellPadding, Y - (CellHeight - Height) / 2, Width + CellPadding * 2, CellHeight);
         private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
         private int Source(int offset) => Entry.Code?.Source(offset) ?? offset;
         public int? ImageAt(Point point)

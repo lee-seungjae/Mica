@@ -243,9 +243,12 @@ static class ImageResizing
             int cell = model.Editor.Doc.Text.IndexOf('\uFFFC');
             Pump(() => Box(cell).Width == 180);
             Drag(cell, 600);
-            Eq(Box(cell).Size, new Size(333, 167), "셀 안쪽 너비까지만 확대");
+            int expanded = (int)Box(cell).Width;
+            Eq(expanded is > 333 and < 710 && Box(cell).Height == Math.Ceiling(expanded / 2d), true,
+                "그림을 확대하면 열도 커지고 다른 열에 필요한 너비는 남김");
+            Eq(surface.GetBlockBounds(3).Right <= 742, true, "그림을 키워도 표가 본문을 넘지 않음");
             Eq(Markdown.Read(Markdown.Write(model.Editor.Doc)).Blocks[2].Content.OnlyImage?.Width,
-                333, "표 안 그림의 저장과 재열기");
+                expanded, "표 안 그림의 저장과 재열기");
 
             model.LoadRemoteImages = true;
             Open("![배지](https://example.org/badge.svg)");

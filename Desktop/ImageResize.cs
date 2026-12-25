@@ -51,7 +51,7 @@ public sealed partial class EditorSurface
         if (SelectedPicture() is not { } selected || !Grip(selected.Bounds, 8).Contains(point)) return false;
         var row = selected.Row;
         resize = new(row.Block, Editor.Start - row.Start, point, selected.Bounds.Width,
-            selected.Slot.Ratio, (int)MathF.Floor(row.Width));
+            selected.Slot.Ratio, (int)MathF.Floor(row.Block.Cell == null ? row.Width : row.CellImageLimit));
         Cursor = resizeCursor;
         ShowLinkHint(null);
         InvalidateVisual();

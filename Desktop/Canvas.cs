@@ -79,7 +79,12 @@ public sealed partial class EditorSurface
                     else Circle(new(x - 15, y), 3, BodyInk);
                 }
                 for (int i = 0; i < rows.Count; i++)
-                    if (rows[i].OuterBottom > viewport.Top && rows[i].OuterTop < viewport.Bottom) DrawRow(rows[i]);
+                {
+                    var row = rows[i];
+                    if (row.OuterBottom <= viewport.Top || row.OuterTop >= viewport.Bottom) continue;
+                    if (row.TableClip is not { } bounds) DrawRow(row);
+                    else using (Clip(bounds)) DrawRow(row);
+                }
                 foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
                 svgWidths.Clear();
                 if (Editor.Current.Cell != null && IsFocused)
