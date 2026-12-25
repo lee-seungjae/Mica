@@ -70,10 +70,9 @@ public static partial class Markdown
         """/?[A-Za-z][\w-]*(?:[ \t]+[\w:.-]+(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*/?>[ \t]*$))""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static bool ReadTable(MatchCollection lines, ref int index, ImmutableList<Block>.Builder blocks)
+    private static bool ReadTable(Func<int, string> Raw, Func<int, string> Eol, int count, ref int index,
+        ImmutableList<Block>.Builder blocks)
     {
-        string Raw(int i) => lines[i].Groups[1].Value;
-        string Eol(int i) => lines[i].Groups[2].Value;
         var alignments = TableHeader(Raw(index), Raw(index + 1));
         if (alignments == null) return false;
 
@@ -82,21 +81,19 @@ public static partial class Markdown
             for (int col = 0; col < alignments.Length; col++)
             {
                 var value = ParseCell(col < fields.Length ? fields[col] : "");
-                var cell = new TableCell(col, header, header ? alignments[col] : ColumnAlignment.Default)
-                {
-                    Divider = header && col == 0 ? Eol(line) + Raw(line + 1) : null,
-                    // GitHub가 표시하지 않는 초과 필드도 원래 행을 편집할 때 잃지 않는다.
-                    Extra = col == 0 && fields.Length > alignments.Length ? string.Join(" | ", fields[alignments.Length..]) : null
-                };
-                // 행의 원문은 첫 셀에 한 번만 둔다. 어느 한 셀이라도 편집하면 해당 행만 다시 쓴다.
                 string end = col + 1 == alignments.Length ? Eol(header ? line + 1 : line) : "";
-                blocks.Add(new Block(Kind.Cell, value, end, col == 0 ? Raw(line) : "") { Cell = cell });
+                blocks.Add(new Block(Kind.Cell, value, end, col == 0 ? Raw(line) : "")
+                {
+                    Path = [header && col == 0 ? PathStep.Table([.. alignments]) : new(ContainerKind.Table)],
+                    Divider = header && col == 0 ? Eol(line) + Raw(line + 1) : null,
+                    Extra = col == 0 && fields.Length > alignments.Length ? string.Join(" | ", fields[alignments.Length..]) : null
+                });
             }
         }
         AddRow(index, TableFields(Raw(index))!, true);
         index++;
         int padding = 0;
-        while (index + 1 < lines.Count - 1)
+        while (index + 1 < count)
         {
             string raw = Raw(index + 1);
             if (Prefix.IsMatch(raw) || Fence.IsMatch(raw) || Rule.IsMatch(raw) ||
@@ -138,11 +135,11 @@ public static partial class Markdown
         else
         {
             output.Append("| ").AppendJoin(" | ", row.Select(b => CellMarkdown(b.Content)));
-            if (row[0].Cell?.Extra is { } extra) output.Append(" | ").Append(extra);
+            if (row[0].Extra is { } extra) output.Append(" | ").Append(extra);
             output.Append(" |");
         }
         if (row[0].Cell is not { Header: true } head) return;
-        if (head.Divider is { } raw) output.Append(raw);
+        if (row[0].Divider is { } raw) output.Append(raw);
         else
         {
             output.Append(doc.NewLine).Append("| ");

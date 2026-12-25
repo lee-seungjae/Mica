@@ -1,9 +1,202 @@
 using System.IO.Compression;
+using System.Text.Json.Nodes;
 using Mica;
 using static Checks;
 
 static class Containers
 {
+    internal const string Sample = "> - 첫 항목\n>\n>   이어지는 문단\n>\n>   > 안쪽 인용\n>\n" +
+        ">   | 장소 | 시각 |\n>   | --- | ---: |\n>   | 제주 | 10시 |\n>\n> - 둘째 항목\n\n본문";
+
+    internal static string Shape(Block b) => string.Join('/', b.Path.Select(step =>
+        step.Kind.ToString()[..1] + (step.IsStart ? "*" : "")));
+
+    private static void RoundTrip(Document doc)
+    {
+        var saved = Markdown.Write(doc);
+        var again = Markdown.Read(saved);
+        Eq(again.Text, doc.Text, $"중첩 문서의 글자 {saved}");
+        Eq(Markdown.Write(again), saved, "중첩 문서 반복 저장");
+        Eq(again.Blocks.Select(Shape).SequenceEqual(doc.Blocks.Select(Shape)), true, $"시작 경계 유지 {saved}");
+        Eq(again.Blocks.SelectMany(b => b.Markers).SequenceEqual(doc.Blocks.SelectMany(b => b.Markers)), true,
+            $"글머리 속성 유지 {saved}");
+        Eq(again.Blocks.Select(b => (b.Leaf, b.Language, b.Cell)).SequenceEqual(
+            doc.Blocks.Select(b => (b.Leaf, b.Language, b.Cell))), true, $"블록 종류와 표 속성 유지 {saved}");
+    }
+
+    public static void Structure()
+    {
+        foreach (var (source, expected) in new[] { ("> - 본문", "Q*/L*/I*"), ("- > 본문", "L*/I*/Q*"),
+            ("> > 본문", "Q*/Q*"), ("> # 본문", "Q*") })
+        {
+            var typed = Type(source);
+            Eq(typed.Doc.Text, "본문", "중첩 단축키의 기호 제거");
+            Eq(Shape(typed.Current), expected, "입력 순서대로 컨테이너 열기");
+            Eq(Markdown.Write(typed.Doc), source, "중첩 단축키 저장");
+        }
+        var style = new Editor(Markdown.Read("5. 앞\n6. 중간\n7. 뒤"));
+        style.Move(style.Doc.Start(1));
+        style.SetKind(Kind.Bullet);
+        Eq(Markdown.Write(style.Doc), "5. 앞\n- 중간\n7. 뒤", "중간 항목만 글머리 변경");
+        RoundTrip(style.Doc);
+
+        var doc = Markdown.Read(Sample);
+        Eq(Markdown.Write(doc), Sample, "인용 안 표와 목록 원문");
+        Eq(doc.Text, "첫 항목\n이어지는 문단\n안쪽 인용\n장소\n시각\n제주\n10시\n둘째 항목\n본문", "인용·목록·표 기호 제거");
+        Eq(string.Join(" ", doc.Blocks.Select(Shape)), "Q*/L*/I* Q/L/I Q/L/I/Q* Q/L/I/T* Q/L/I/T Q/L/I/T Q/L/I/T Q/L/I* ",
+            "설계 예시의 아홉 블록");
+        Eq(TableRange.At(doc, 5), new TableRange(3, 7, 2), "인용 안 표 범위");
+        Eq(doc.SubtreeEnd(0), 7, "첫 항목 안쪽 전체 범위");
+        var editor = new Editor(doc);
+        editor.Select(doc.Start(5), doc.Start(5) + 2);
+        editor.Insert("부산");
+        Eq(Markdown.Write(editor.Doc), Sample.Replace("제주", "부산"), "편집한 셀의 행만 변경");
+        editor.AlignColumn(ColumnAlignment.Center);
+        editor.ChangeTable(TableAction.RowBelow);
+        RoundTrip(editor.Doc);
+        editor.Undo();
+        editor.Undo();
+        editor.Undo();
+        Eq(editor.Doc, doc, "표 편집과 정렬, 행 추가 취소");
+        editor.Move(doc.Start(6));
+        editor.Enter(after: true, lineBreak: true);
+        editor.Insert("표 아래");
+        Eq(Shape(editor.Current), "Q/L/I", "표 다음에도 첫 항목 안에 머무름");
+        Eq(Shape(editor.Doc.Blocks[8]), "Q/L/I*", "둘째 항목 시작 유지");
+        RoundTrip(editor.Doc);
+
+        editor = new Editor(doc);
+        editor.Select(doc.Start(3), doc.Start(7) - 1);
+        var table = editor.CopySelection();
+        Eq(Shape(table.Blocks[0]), "T*", "표만 복사할 때 외부 경로 제외");
+        var pasted = new Editor(Markdown.Read("> 앞\n>\n> 뒤"));
+        pasted.Move(1);
+        pasted.Paste(table);
+        pasted.Move(pasted.Doc.Start(5));
+        pasted.Paste(table);
+        Eq(pasted.Doc.Blocks.Count(b => b.Cell is { First: true }), 2, "두 표가 독립적으로 시작");
+        pasted.Move(pasted.Doc.Start(1));
+        pasted.ChangeTable(TableAction.DeleteColumn);
+        Eq(TableRange.At(pasted.Doc, 3).Columns, 2, "다른 표의 열 유지");
+        RoundTrip(pasted.Doc);
+
+        foreach (var raw in new[] { "> - 본문", "- > 본문", "> > 가\n>\n> > 나", "> 가\n>\n> 나\n\n> 다",
+            "> # 제목\n>\n> ```cs\n> - 예제\n> ```", "5. 사과\n\n   후지\n\n6. 배",
+            "- [x] 사과\n\n  후지\n\n- [ ] 배", Sample.ReplaceLineEndings("\r\n") })
+        {
+            var edit = new Editor(Markdown.Read(raw));
+            Eq(Markdown.Write(edit.Doc), raw, "손대지 않은 중첩 원문 보존");
+            edit.Insert("글");
+            RoundTrip(edit.Doc);
+        }
+        var edge = Markdown.Read("> | 열 |\n> |---|\n> 행\n본문");
+        Eq(edge.Blocks[^1].Path.IsEmpty, true, "파이프 없는 마지막 행 다음에 인용 종료");
+        Eq(edge.Blocks[^1].Text, "본문", "인용 밖 문단을 표에서 제외");
+        var code = Markdown.Read("> ```cs\n> 코드\n밖");
+        Eq(code.Blocks[0].Text, "코드", "인용 경계에서 열린 펜스 종료");
+        Eq(code.Blocks[^1].Path.IsEmpty, true, "열린 펜스 뒤의 인용 밖 문단");
+        Eq(Markdown.Read("- 문단\n계속").Text, "문단 계속", "목록 문단의 들여쓰기 생략");
+
+        var padded = new Editor(Markdown.Read("> 5.   항목\n>\n>      | 이름 |\n>      | --- |\n>      | 값 |"));
+        padded.Move(padded.Doc.Start(2));
+        padded.Insert("새");
+        padded.ChangeTable(TableAction.RowBelow);
+        padded.Insert("추가");
+        Eq(Markdown.Write(padded.Doc).EndsWith(">      | 새값 |\n>      | 추가 |"), true, "원문 들여쓰기 폭을 새 행에도 적용");
+        RoundTrip(padded.Doc);
+
+        var checks = Markdown.Read("- [x] 사과\n\n  후지\n\n- [ ] 배");
+        var firstRemoved = checks.Change(0, 1, []);
+        Eq(firstRemoved.Blocks[0].Done, true, "첫 문단만 지우면 체크 속성이 다음 문단으로 이동");
+        Eq(checks.Change(0, 2, []).Blocks[0].Done, false, "항목 전체를 지워도 다음 체크 상태 유지");
+        RoundTrip(firstRemoved);
+        var list = new Editor(Markdown.Read("5. 사과\n\n   후지\n\n6. 배"));
+        Eq(list.Doc.Change(0, 2, []).Blocks[0].Number, 5, "남은 첫 항목의 시작 번호");
+        list.Select(list.Doc.Start(2), list.Doc.Text.Length);
+        Eq(Markdown.Write(list.CopySelection()), "6. 배", "복사한 독립 목록의 시작 번호");
+        list.Move(2);
+        list.Enter(after: true, lineBreak: true);
+        list.Insert("셋째 문단");
+        Eq(Shape(list.Current), "L/I", "같은 항목에 문단 추가");
+        RoundTrip(list.Doc);
+
+        var quote = new Editor(Markdown.Read("> 하나\n>\n> 둘\n>\n> 셋\n>\n> 넷"));
+        quote.Move(quote.Doc.Start(1));
+        quote.ToggleQuote();
+        Eq(string.Join(" ", quote.Doc.Blocks.Select(Shape)), "Q*  Q* Q", "인용 분리 시 뒤쪽 첫 문단만 새로 시작");
+        RoundTrip(quote.Doc);
+        quote.ToggleQuote();
+        Eq(string.Join(" ", quote.Doc.Blocks.Select(Shape)), "Q* Q Q Q", "앞뒤 인용과 합치기");
+        RoundTrip(quote.Doc);
+        var move = new Editor(Markdown.Read("- 앞\n- 부모\n\n  문단\n\n  | 표 |\n  |---|\n  | 값 |\n\n- 끝"));
+        move.Select(move.Doc.Start(5), move.Doc.Start(1));
+        move.Indent();
+        Eq(Shape(move.Doc.Blocks[3]), "L/I/L/I/T*", "표를 포함한 항목 전체 들여쓰기");
+        RoundTrip(move.Doc);
+        move.Indent(outdent: true);
+        RoundTrip(move.Doc);
+        move.Undo();
+        Eq(move.Caret, move.Doc.Start(1), "역방향 선택 실행 취소");
+
+        var nine = new Editor(Markdown.Read("8. 앞\n9. 항목\n\n   A|B\n   -|-\n   a|b\n\n   끝"));
+        nine.Move(1);
+        nine.Enter();
+        nine.Insert("추가");
+        Eq(Markdown.Write(nine.Doc).Contains("    A|B\n    -|-\n    a|b\n\n    끝"), true, "번호 폭과 후속 문단·표 들여쓰기");
+        RoundTrip(nine.Doc);
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, doc);
+        using var archive = new ZipArchive(buffer, ZipArchiveMode.Read);
+        var restored = RecoveryFormat.Read(archive, 2);
+        Eq(Markdown.Write(restored), Sample, "복구 후 인용 안 표의 원문과 경계");
+        RoundTrip(restored);
+        using var input = archive.GetEntry("document.json")!.Open();
+        var json = JsonNode.Parse(input)!;
+        foreach (string fault in new[] { "이어받을 인용 없음", "새 목록의 이전 항목", "표의 열 누락", "표 중간에 본문" })
+        {
+            var altered = json.DeepClone();
+            var blocks = altered["Blocks"]!.AsArray();
+            switch (fault)
+            {
+                case "이어받을 인용 없음": blocks[0]!["Path"]![0]!["IsStart"] = false; break;
+                case "새 목록의 이전 항목": blocks[0]!["Path"]![2]!["IsStart"] = false; break;
+                case "표의 열 누락": blocks.RemoveAt(6); break;
+                case "표 중간에 본문": blocks.Insert(5, blocks[8]!.DeepClone()); break;
+            }
+            using var invalid = new MemoryStream();
+            using (var zip = new ZipArchive(invalid, ZipArchiveMode.Create, true))
+            using (var output = zip.CreateEntry("document.json").Open())
+                System.Text.Json.JsonSerializer.Serialize(output, altered);
+            using var broken = new ZipArchive(invalid, ZipArchiveMode.Read);
+            bool rejected = false;
+            try { RecoveryFormat.Read(broken, 2); }
+            catch (InvalidDataException) { rejected = true; }
+            Eq(rejected, true, $"손상된 복구본 거부 {fault}");
+        }
+
+        // 표의 일부와 그 앞뒤 문단을 함께 선택하면 양쪽의 시작 표시가 달라진다.
+        var cross = new Editor(doc);
+        cross.Select(0, doc.Start(4) + 1);
+        cross.Delete(false);
+        Eq(Shape(cross.Doc.Blocks[0]), "Q*/L*/I*/T*", "선택 밖에 남은 첫 셀에 경계 이동");
+        RoundTrip(cross.Doc);
+        cross.Undo();
+        cross.Select(doc.Start(5), doc.Start(7) + 2);
+        RoundTrip(cross.CopySelection());
+        cross.Select(doc.Start(3), doc.Start(7));
+        cross.Compose("ㅎ", 1, 1);
+        cross.Insert("한");
+        RoundTrip(cross.Doc);
+        cross.Undo();
+        Eq(cross.Doc, doc, "표에서 다음 항목까지 한글 선택 교체 취소");
+        var mixed = new Editor(Markdown.Read("- 첫째\n- # 제목\n- 셋째"));
+        mixed.Select(0, mixed.Doc.Text.Length);
+        mixed.SetKind(Kind.Body);
+        RoundTrip(mixed.Doc);
+
+        for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
+    }
+
     public static void Legacy()
     {
         using var fixture = typeof(Containers).Assembly.GetManifestResourceStream("recovery-v1.json")!;
@@ -14,7 +207,7 @@ static class Containers
         var doc = RecoveryFormat.Read(archive);
         Eq(doc.Text, "부모\n자식\n형제\n인용\nA\nB\n1\n2", "기존 복구본의 글자와 위치");
         Eq(Markdown.Write(doc), "5. 부모\n   - [x] 자식\n1. 형제\n\n> 인용\n\nA|B\n:-|-:\n1|2", "기존 복구본 원문");
-        var paths = ContainerPaths.FromLegacy(doc.Blocks);
+        var paths = doc.Blocks.Select(b => b.Path).ToArray();
         var reader = new PathReader();
         for (int i = 0; i < paths.Length; i++)
         {
@@ -37,8 +230,8 @@ static class Containers
             }
         }
         reader.Visit(paths.Length, [], false);
-        Eq(readerErrors(), 3, "시작 경계가 잘못된 경로 거부");
-        static int readerErrors()
+        Eq(ReaderErrors(), 3, "시작 경계가 잘못된 경로 거부");
+        static int ReaderErrors()
         {
             int errors = 0;
             foreach (PathStep[] p in new PathStep[][] { [new(ContainerKind.Quote)],

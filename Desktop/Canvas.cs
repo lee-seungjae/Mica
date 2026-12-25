@@ -46,6 +46,22 @@ public sealed partial class EditorSurface
             EnsureRows();
             using (dc.PushClip(viewport))
             {
+                foreach (var (start, end, panel) in quotes)
+                {
+                    double top = rows[start].Y - 10;
+                    double height = rows[end - 1].Bottom + 10 - top;
+                    if (top + height < viewport.Top || top > viewport.Bottom) continue;
+                    Round(new(panel.X, top, panel.Width, height), 6, C("EFF7F4"));
+                    Round(new(panel.X, top, 3, height), 1.5f, Accent);
+                }
+                foreach (var (index, marker, x) in markers)
+                {
+                    var y = rows[index].MarkerY;
+                    if (y + 15 < viewport.Top || y - 15 > viewport.Bottom) continue;
+                    if (marker.Done is bool done) CheckBox(new(x - 29, y - 9, 18, 18), done);
+                    else if (marker.Ordered) Label($"{marker.Number}{marker.Symbol}", x - 27, y, 15, Accent, true, rightLimit: x - 6);
+                    else Circle(new(x - 16, y), 3.5f, Accent);
+                }
                 for (int i = 0; i < rows.Count; i++)
                     if (rows[i].Bottom + 16 > viewport.Top && rows[i].Y - 16 < viewport.Bottom) DrawRow(rows[i]);
                 foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
@@ -79,19 +95,10 @@ public sealed partial class EditorSurface
             case Kind.Cell:
                 DrawCell(r);
                 break;
-            case Kind.Quote:
-                Round(new(x - 19, y - 10, r.Width + 38, r.Layout.Height + 20), 6, C("EFF7F4"));
-                Round(new(x - 19, y - 10, 3, r.Layout.Height + 20), 1.5f, Accent);
-                break;
             case Kind.Code:
                 Round(new(x - 19, y - 10, r.Width + 38, r.Layout.Height + 20), 7, C("F5F4F0"));
                 break;
             case Kind.Rule: Line(x, y + 14, x + r.Width, y + 14, Border); break;
-            case Kind.Bullet: Circle(new(x - 16, r.MarkerY), 3.5f, Accent); break;
-            case Kind.Number: Label(b.NumberMarker, x - 27, r.MarkerY, 15, Accent, true, rightLimit: x - 6); break;
-            case Kind.Task:
-                CheckBox(new(x - 29, r.MarkerY - 9, 18, 18), b.Done);
-                break;
         }
         r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Vector(x, y));
         if (Model.Search.Results is { } results)

@@ -7,8 +7,6 @@ public enum TableAction { RowAbove, RowBelow, DeleteRow, ColumnLeft, ColumnRight
 // 정렬과 구분선은 머리글에만 두며, 행 번호는 현재 문서에서 계산한다.
 public sealed record TableCell(int Column, bool Header, ColumnAlignment Alignment = ColumnAlignment.Default)
 {
-    internal string? Divider { get; init; }
-    internal string? Extra { get; init; }
     public bool First => Header && Column == 0;
 }
 
@@ -21,22 +19,19 @@ public readonly record struct TableRange(int Start, int End, int Columns)
     public static TableRange At(Document doc, int index)
     {
         if (doc.Blocks[index].Cell == null) throw new ArgumentException("표 안의 위치가 아닙니다.", nameof(index));
-        int start = index, end = index + 1;
-        while (start > 0 && doc.Blocks[start].Cell is { First: false }) start--;
-        while (end < doc.Blocks.Count && doc.Blocks[end].Cell is { First: false }) end++;
-        int columns = 1;
-        while (start + columns < end && doc.Blocks[start + columns].Cell is { Column: > 0 }) columns++;
-        return new(start, end, columns);
+        int level = doc.Blocks[index].Path.Length - 1;
+        int start = doc.ContainerStart(index, level);
+        return new(start, doc.ContainerEnd(index, level), doc.Blocks[start].Path[level].Columns!.Value.Length);
     }
 }
 
 public sealed partial class Editor
 {
-    private static Block EmptyCell(int col, bool header, string eol) =>
-        new(Kind.Cell, Rich.Plain(""), eol) { Cell = new(col, header) };
+    private static Block EmptyCell(string eol) => new(Kind.Cell, Rich.Plain(""), eol);
 
     public bool CanInsertTable => Composition == null && Current.Kind is not (Kind.Cell or Kind.Code or Kind.Rule) &&
-        Doc.Blocks[Doc.Locate(Start).Index].Cell == null && Doc.Blocks[Doc.Locate(End).Index].Cell == null;
+        Doc.Blocks[Doc.Locate(Start).Index].Leaf is not (Kind.Cell or Kind.Code or Kind.Rule) &&
+        Doc.Blocks[Doc.Locate(End).Index].Leaf is not (Kind.Cell or Kind.Code or Kind.Rule);
 
     public void InsertTable(int rows, int columns)
     {
@@ -44,7 +39,10 @@ public sealed partial class Editor
         var cells = new List<Block>();
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < columns; c++)
-                cells.Add(EmptyCell(c, r == 0, c == columns - 1 ? Doc.NewLine : ""));
+                cells.Add(EmptyCell(c == columns - 1 ? Doc.NewLine : "") with
+                {
+                    Path = [r == 0 && c == 0 ? PathStep.Table([.. new ColumnAlignment[columns]]) : new(ContainerKind.Table)]
+                });
         Paste(new Document([.. cells], Doc.NewLine), focusTable: true);
     }
 
@@ -55,12 +53,10 @@ public sealed partial class Editor
     {
         if (Current.Cell is not { } cell || Composition != null || alignment == CurrentAlignment) return;
         var table = TableRange.At(Doc, Row);
-        var blocks = Doc.Blocks.ToBuilder();
-        var head = blocks[table.Start];
-        blocks[table.Start] = head with { Cell = head.Cell! with { Divider = null } };
-        int i = table.Start + cell.Column;
-        blocks[i] = blocks[i] with { Cell = blocks[i].Cell! with { Alignment = alignment } };
-        Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
+        var head = Doc.Blocks[table.Start];
+        var columns = head.Path[^1].Columns!.Value.SetItem(cell.Column, alignment);
+        var changed = head with { Divider = null, Path = head.Path.SetItem(head.Path.Length - 1, PathStep.Table(columns)) };
+        Apply(Snapshot with { Doc = Doc.Change(table.Start, 1, changed) });
     }
 
     // 행과 열의 삽입, 삭제, 머리글 승격과 캐럿 이동은 하나의 실행 취소 단위다.
@@ -72,8 +68,8 @@ public sealed partial class Editor
         var rows = Enumerable.Range(0, table.Rows)
             .Select(r => Doc.Blocks.GetRange(table.Index(r, 0), table.Columns).ToList()).ToList();
         var alignments = rows[0].Select(b => b.Cell!.Alignment).ToList();
-        var divider = rows[0][0].Cell!.Divider;
-        var extras = rows.Select(items => items[0].Cell!.Extra).ToList();
+        var divider = rows[0][0].Divider;
+        var extras = rows.Select(items => items[0].Extra).ToList();
         bool columnsChanged = false;
         switch (action)
         {
@@ -81,7 +77,7 @@ public sealed partial class Editor
             case TableAction.RowBelow:
                 if (action == TableAction.RowBelow) row++;
                 extras.Insert(row, null);
-                rows.Insert(row, Enumerable.Range(0, table.Columns).Select(c => EmptyCell(c, false, "")).ToList());
+                rows.Insert(row, Enumerable.Range(0, table.Columns).Select(c => EmptyCell("")).ToList());
                 break;
             case TableAction.DeleteRow:
                 extras.RemoveAt(row);
@@ -91,7 +87,7 @@ public sealed partial class Editor
             case TableAction.ColumnLeft:
             case TableAction.ColumnRight:
                 if (action == TableAction.ColumnRight) col++;
-                foreach (var items in rows) items.Insert(col, EmptyCell(col, false, ""));
+                foreach (var items in rows) items.Insert(col, EmptyCell(""));
                 alignments.Insert(col, ColumnAlignment.Default);
                 columnsChanged = true;
                 break;
@@ -112,19 +108,23 @@ public sealed partial class Editor
             return;
         }
         var replacement = new List<Block>();
+        var outer = Doc.Blocks[table.Start].Path[..^1];
+        var continued = outer.Continued().Add(new(ContainerKind.Table));
         for (int r = 0; r < rows.Count; r++)
         {
             for (int c = 0; c < alignments.Count; c++)
             {
                 var item = rows[r][c];
-                var metadata = new TableCell(c, r == 0, r == 0 ? alignments[c] : ColumnAlignment.Default)
+                bool head = r == 0 && c == 0;
+                bool rewrite = columnsChanged || item.Cell?.Header != (r == 0);
+                replacement.Add(item with
                 {
-                    Divider = !columnsChanged && r == 0 && c == 0 ? divider : null,
-                    Extra = r > 0 && c == 0 ? extras[r] : null
-                };
-                string eol = c + 1 < alignments.Count ? "" : r + 1 < rows.Count ? Doc.NewLine : tail;
-                bool rewrite = columnsChanged || item.Cell!.Header != metadata.Header;
-                replacement.Add(item with { Cell = metadata, Eol = eol, Source = rewrite ? null : item.Source });
+                    Path = head ? outer.Add(PathStep.Table([.. alignments])) : continued,
+                    Divider = head && !columnsChanged ? divider : null,
+                    Extra = r > 0 && c == 0 ? extras[r] : null,
+                    Eol = c + 1 < alignments.Count ? "" : r + 1 < rows.Count ? Doc.NewLine : tail,
+                    Source = rewrite ? null : item.Source
+                });
             }
         }
         var next = Doc.Change(table.Start, table.End - table.Start, replacement);
@@ -162,6 +162,7 @@ public sealed partial class Editor
         }
         // 부분 선택된 표는 셀의 내용만 지운다. 선택에 통째로 포함된 표와 문단은 제거한다.
         var kept = new List<Block>();
+        int removedFrom = first;
         for (int i = first; i <= last; i++)
         {
             var block = Doc.Blocks[i];
@@ -171,7 +172,10 @@ public sealed partial class Editor
                 if (table.End <= last || table.End == last + 1 && to == Doc.Blocks[last].Length)
                 {
                     if (i == first && inserted.Length > 0)
-                        kept.Add(new Block(Kind.Body, inserted, ParagraphGap));
+                    {
+                        kept.Add(new Block(Kind.Body, inserted, ParagraphGap) { Path = block.Path[..^1] });
+                        removedFrom = table.End;
+                    }
                     i = table.End - 1;
                     continue;
                 }
@@ -180,6 +184,8 @@ public sealed partial class Editor
             int b = i == last ? to : block.Length;
             if (block.Cell == null && a == 0 && b == block.Length && (i != first || inserted.Length == 0))
                 continue;
+            if (removedFrom < i) block = Doc.AfterRemoval(removedFrom, i);
+            removedFrom = i + 1;
             if (a == b && (i != first || inserted.Length == 0)) kept.Add(block);
             else
             {
@@ -223,13 +229,15 @@ public sealed partial class Editor
             Move(Doc.Start(Row + table.Columns));
             return;
         }
-        if (table.End < Doc.Blocks.Count && Doc.Blocks[table.End].Kind == Kind.Body)
+        var outer = Doc.Blocks[table.End - 1].Path[..^1].Continued();
+        if (table.End < Doc.Blocks.Count && Doc.Blocks[table.End] is { Leaf: Kind.Body } next &&
+            next.Path.SequenceEqual(outer))
         {
             Move(Doc.Start(table.End));
             return;
         }
         var last = Doc.Blocks[table.End - 1];
-        var doc = Doc.Change(table.End - 1, 1, last with { Eol = ParagraphGap }, new Block(Kind.Body, Rich.Plain(""), last.Eol));
+        var doc = Doc.Change(table.End - 1, 1, last with { Eol = ParagraphGap }, new Block(Kind.Body, Rich.Plain(""), last.Eol) { Path = outer });
         int at = doc.Start(table.End);
         Apply(new(doc, at, at));
     }

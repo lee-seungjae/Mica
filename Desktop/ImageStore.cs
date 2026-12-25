@@ -42,7 +42,7 @@ internal static class ImageStore
                 if (image.Directory == null && image.Data.IsEmpty && RemoteUri(image) == null)
                     blocks[i] = blocks[i].WithImage(at, image with { Directory = directory, DocumentName = source.Name });
         var bound = blocks.ToImmutable();
-        return ReferenceEquals(bound, doc.Blocks) ? doc : doc with { Blocks = bound };
+        return ReferenceEquals(bound, doc.Blocks) ? doc : new Document(bound, doc.NewLine, doc.Preamble);
     }
 
     internal static async Task<byte[]> Read(Stream stream, CancellationToken token, int limit = MaxBytes)

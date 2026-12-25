@@ -59,24 +59,39 @@ public sealed record DocumentImage(string Alt, string Target)
 }
 
 // Eol에는 다음 블록까지의 줄바꿈과 빈 줄이 모두 들어 있다.
-public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source = null,
-    bool Done = false, int Number = 1, string Language = "", int Depth = 0)
+public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source = null, string Language = "")
 {
+    public ImmutableArray<PathStep> Path { get; init; } = [];
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
-    public TableCell? Cell { get; init; }
-    public bool IsImageParagraph => Kind == Kind.Body && Content.OnlyImage != null;
     internal string? UnclosedFence { get; init; }
-    internal char NumberDelimiter { get; init; } = '.';
-    // 원문에 모두 1을 쓴 목록도 있으므로 열었을 때의 표시 번호를 기준으로 변경 여부를 판단한다.
-    internal int OriginalNumber { get; init; } = Number;
-    internal int OriginalParentColumn { get; init; }
     internal bool OriginalTightStart { get; init; }
-    internal bool IsNumbered(char delimiter) => Kind == Kind.Number && NumberDelimiter == delimiter;
+    internal ImmutableArray<string> Margins { get; init; } = [];
+    internal string? OriginalPrefix { get; init; }
+    internal string? Divider { get; init; }
+    internal string? Extra { get; init; }
+
+    // 아래 표시 값은 경로를 확정할 때 계산한다. 복구본이나 편집 명령에 따로 쓰지 않는다.
+    public TableCell? Cell { get; internal init; }
+    public ImmutableArray<ItemMarker> Markers { get; internal init; } = [];
+    public int ItemLevel => Path.LastIndexOfKind(ContainerKind.Item);
+    public bool InList => ItemLevel >= 0;
+    public bool Quoted => Path.Any(s => s.Kind == ContainerKind.Quote);
+    public bool IsList => Path is [.., { Kind: ContainerKind.Item, IsStart: true }];
+    public int Depth => Math.Max(0, Path.Count(s => s.Kind == ContainerKind.Item) - 1);
+    public ItemMarker? Marker => Markers.IsEmpty ? null : Markers[^1];
+    public bool Done => Marker?.Done == true;
+    public int Number => Marker?.Number ?? 1;
+    internal char NumberDelimiter => Marker is { Ordered: true } marker ? marker.Symbol : '.';
     public string NumberMarker => $"{Number}{NumberDelimiter}";
+    public bool IsImageParagraph => Leaf == Kind.Body && Content.OnlyImage != null;
+
+    // 편집 명령에서 쓰는 기존 문단 스타일은 내용 종류와 가장 안쪽 단계에서 구한다.
+    public Kind Kind => Leaf != Kind.Body ? Leaf :
+        Path is [.., { Kind: ContainerKind.Quote }] ? Kind.Quote :
+        IsList ? Marker?.Style ?? Kind.Bullet : Kind.Body;
     public string Text => Content.Text;
     public int Length => Content.Length;
     public bool IsMermaid => Kind == Kind.Code && Language.Equals("mermaid", StringComparison.OrdinalIgnoreCase);
-    public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
     public Block Edit(Rich value)
     {
         var next = this with { Content = value, Source = null };
@@ -105,46 +120,48 @@ public sealed record Block(Kind Kind, Rich Content, string Eol, string? Source =
                ink.Image.Width == image.Width
             ? this with { Content = content } : Edit(content);
     }
-    public Block As(Kind kind) => new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol,
-        Depth: kind is Kind.Bullet or Kind.Number or Kind.Task ? Depth : 0);
-}
-
-// 문서 순서로 읽을 때 각 깊이에서 마지막으로 만난 항목만 기억한다.
-// 부모가 바뀌면 이전 부모의 자식 번호와 들여쓰기 기준도 함께 버린다.
-internal sealed class ListPath
-{
-    private readonly List<(Block Item, int Column)> path = [];
-    public int Count => path.Count;
-    public int ParentColumn(int depth) => depth == 0 ? 0 : path[depth - 1].Column;
-    public int DepthAt(int column)
+    internal Block As(Kind kind, bool done = false, int number = 1)
     {
-        int depth = Count;
-        // GitHub에서는 빈 항목 뒤에 빈 줄까지 있으면 그 항목이 끝난다.
-        if (depth > 0 && path[^1].Item is { Length: 0, Eol: not ("\n" or "\r\n" or "\r") })
-            depth--;
-        while (depth > 0 && column < ParentColumn(depth)) depth--;
-        return depth;
-    }
-    public bool ContinuesNumber(int depth, char delimiter) =>
-        depth < Count && path[depth].Item.IsNumbered(delimiter);
-    public int Number(int depth, char delimiter, int start) =>
-        ContinuesNumber(depth, delimiter) ? path[depth].Item.Number + 1 : start;
-
-    public void Visit(Block block, int column = 0)
-    {
-        if (!block.IsList) { path.Clear(); return; }
-        if (block.Depth < Count) path.RemoveRange(block.Depth, Count - block.Depth);
-        path.Add((block, column));
+        var path = Path;
+        if (Leaf == Kind.Cell) path = path[..^1];
+        if (kind is Kind.Bullet or Kind.Number or Kind.Task)
+        {
+            if (IsList) path = path[..^2];
+            path = [.. path, PathStep.ListStart(new(kind == Kind.Number ? '.' : '-', number)),
+                PathStep.Item(kind == Kind.Task ? done : null)];
+            kind = Kind.Body;
+        }
+        else if (kind == Kind.Quote)
+        {
+            path = [.. path, PathStep.Quote];
+            kind = Kind.Body;
+        }
+        return new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol) { Path = path };
     }
 }
 
-public sealed record Document(ImmutableList<Block> Blocks, string NewLine, string Preamble = "")
+public sealed record Document
 {
+    public ImmutableList<Block> Blocks { get; }
+    public string NewLine { get; }
+    public string Preamble { get; }
+    public string Text { get; }
+
+    public Document(ImmutableList<Block> blocks, string newLine, string preamble = "")
+        : this(blocks, newLine, preamble, false) { }
+
+    private Document(ImmutableList<Block> blocks, string newLine, string preamble, bool contentOnly)
+    {
+        NewLine = newLine;
+        Preamble = preamble;
+        Blocks = contentOnly ? blocks : ContainerPaths.Resolve(blocks);
+        Text = string.Join('\n', Blocks.Select(b => b.Text));
+    }
+
     // 복사한 조각의 양 끝이 문장 중간이었는지 기억한다. 한쪽에 이미지만 남아도
     // 원래부터 독립된 문단이었을 때에만 붙여넣을 문장을 나눈다.
     internal bool StartsInline { get; init; }
     internal bool EndsInline { get; init; }
-    public string Text { get; } = string.Join('\n', Blocks.Select(b => b.Text));
     public string PlainText => string.Concat(Blocks.Select((block, i) =>
         (i == 0 ? "" : block.Cell is { Column: > 0 } ? "\t" : "\n") + block.Content.PlainText));
     public int Start(int index) => Blocks.Take(index).Sum(b => b.Length + 1);
@@ -159,36 +176,56 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine, strin
         throw new InvalidOperationException();
     }
 
-    // 자손은 부모 다음부터 같은 깊이 또는 더 얕은 항목 직전까지 연속해서 놓인다.
-    public int SubtreeEnd(int index)
+    public int ContainerStart(int index, int level)
     {
-        var parent = Blocks[index];
-        int end = index + 1;
-        while (end < Blocks.Count && Blocks[end].IsList && Blocks[end].Depth > parent.Depth) end++;
-        return end;
+        while (!Blocks[index].Path[level].IsStart) index--;
+        return index;
     }
 
-    private static void NormalizeLists(ImmutableList<Block>.Builder blocks, int start, int end)
+    public int ContainerEnd(int index, int level)
     {
-        while (start > 0 && blocks[start - 1].IsList) start--;
-        var path = new ListPath();
-        int shift = 0, orphanBase = 0;
-        for (int i = start; i < blocks.Count && (i < end || blocks[i].IsList); i++)
-        {
-            var block = blocks[i];
-            // 부모가 사라지면 남은 하위 목록의 상대 깊이를 보존한 채 함께 올린다.
-            shift = Math.Clamp(block.Depth - orphanBase, 0, shift);
-            if (block.Depth - shift > path.Count)
-            {
-                orphanBase = path.Count;
-                shift = block.Depth - orphanBase;
-            }
-            int depth = block.Depth - shift;
-            int number = block.Kind == Kind.Number ? path.Number(depth, block.NumberDelimiter, block.Number) : block.Number;
-            if (depth != block.Depth || number != block.Number)
-                blocks[i] = block = block with { Depth = depth, Number = number };
-            path.Visit(block);
-        }
+        while (++index < Blocks.Count && Blocks[index].Path.Shared() > level) { }
+        return index;
+    }
+
+    public int SubtreeEnd(int index) => Blocks[index].ItemLevel is >= 0 and var d
+        ? ContainerEnd(index, d) : index + 1;
+
+    // 조각의 맨 앞에서 잘린 시작 속성을 이전 문서에서 가져온다.
+    internal ImmutableArray<PathStep> OpenAt(int index)
+    {
+        var path = Blocks[index].Path;
+        if (path.Shared() == 0) return path;
+        var result = path.ToBuilder();
+        int shared = path.Shared();
+        for (int d = 0; d < shared; d++)
+            result[d] = Blocks[ContainerStart(index, d)].Path[d];
+        return result.MoveToImmutable();
+    }
+
+    // 교체한 구간 안에서 원래 블록을 다시 붙일 때 끊어진 바깥 단계도 함께 복구한다.
+    internal Block Reconnect(int index, Block block, Block previous)
+    {
+        var path = block.Path;
+        int shared = path.Shared(), keep = 0;
+        while (keep < shared && keep < previous.Path.Length && path[keep].Kind == previous.Path[keep].Kind) keep++;
+        if (keep == shared) return block;
+        var original = OpenAt(index);
+        return block with { Path = [.. path[..keep], .. original[keep..shared], .. path[shared..]] };
+    }
+
+    private int SurvivingPrefix(int start, int index)
+    {
+        int keep = Blocks[index].Path.Shared();
+        for (int i = start; i < index && keep > 0; i++) keep = Math.Min(keep, Blocks[i].Path.Shared());
+        return keep;
+    }
+
+    internal Block AfterRemoval(int start, int index)
+    {
+        var b = Blocks[index];
+        int keep = SurvivingPrefix(start, index);
+        return keep == b.Path.Shared() ? b : b with { Path = [.. b.Path[..keep], .. OpenAt(index)[keep..]] };
     }
 
     public Document Change(int start, int count, params IEnumerable<Block> replacement)
@@ -197,28 +234,53 @@ public sealed record Document(ImmutableList<Block> Blocks, string NewLine, strin
         blocks.RemoveRange(start, count);
         blocks.InsertRange(start, replacement);
         int added = blocks.Count - (Blocks.Count - count);
-        int end = start + added;
-
-        // 본문만 편집할 때는 목록 전체를 다시 순회하지 않는다.
-        if (count == 1 && added == 1)
+        if (count == 1 && added == 1 && Blocks[start].Path == blocks[start].Path &&
+            Blocks[start].Leaf == blocks[start].Leaf && Blocks[start].Cell == blocks[start].Cell)
         {
-            var old = Blocks[start];
-            var next = blocks[start];
-            if (old.Kind == next.Kind && old.Depth == next.Depth &&
-                old.Number == next.Number && old.NumberDelimiter == next.NumberDelimiter)
-                return new(blocks.ToImmutable(), NewLine, Preamble);
+            if (blocks[start].Markers != Blocks[start].Markers)
+                blocks[start] = blocks[start] with { Markers = Blocks[start].Markers };
+            return new(blocks.ToImmutable(), NewLine, Preamble, true);
         }
 
-        // 첫 항목을 자손과 함께 지웠다면 남은 첫 형제가 시작 번호를 이어받는다.
-        if (added == 0 && count > 0 && start < blocks.Count && blocks[start].Kind == Kind.Number &&
-            Blocks[start].Depth == blocks[start].Depth && Blocks[start].IsNumbered(blocks[start].NumberDelimiter))
+        // 삭제 또는 분리로 시작 블록이 사라진 단계만 오른쪽 첫 블록에서 다시 연다.
+        int right = start + added;
+        if (right < blocks.Count)
         {
-            var item = blocks[start];
-            if (Blocks.GetRange(start, count).All(b => b.IsList && (b.Depth > item.Depth ||
-                b.Depth == item.Depth && b.IsNumbered(item.NumberDelimiter))))
-                blocks[start] = item with { Number = Blocks[start].Number };
+            int old = start + count;
+            var path = blocks[right].Path;
+            int shared = path.Shared();
+            int keep = SurvivingPrefix(start, old);
+            for (int i = start; i < right && keep > 0; i++) keep = Math.Min(keep, blocks[i].Path.Shared());
+            // 원래의 첫 블록이 그 자리에 남거나 그 단계에서 삽입한 경우에는 구간을 계속 잇는다.
+            if (added > 0)
+            {
+                var left = blocks[right - 1].Path;
+                while (keep < shared && keep < left.Length && left[keep].Kind == path[keep].Kind &&
+                    (keep != 0 || count != 0 || !left[keep].IsStart))
+                {
+                    // 한 항목의 글머리만 바꿔도 오른쪽 형제는 원래 목록의 기호를 유지한다.
+                    if (keep + 1 == shared && path[keep].Kind == ContainerKind.List)
+                    {
+                        int origin = right - 1;
+                        while (origin >= 0 && blocks[origin].Path.Length > keep && !blocks[origin].Path[keep].IsStart)
+                            origin--;
+                        if (origin < 0 || blocks[origin].Path.Length <= keep ||
+                            blocks[origin].Path[keep].List?.Marker != Blocks[old].Markers.First(m => m.Level == keep + 1).Symbol)
+                            break;
+                    }
+                    keep++;
+                }
+            }
+            if (keep < shared)
+            {
+                var open = OpenAt(old);
+                if (keep + 1 == shared && open[keep].List is { Ordered: true } list &&
+                    ContainerStart(old, keep) < start && added > 0)
+                    open = open.SetItem(keep, PathStep.ListStart(list with { First = Blocks[old].Markers.First(m => m.Level == shared).Number }));
+                blocks[right] = blocks[right] with { Path = [.. path[..keep], .. open[keep..]] };
+            }
         }
-        NormalizeLists(blocks, start, end);
-        return new(blocks.ToImmutable(), NewLine, Preamble);
+        if (blocks.Count == 0) blocks.Add(new(Kind.Body, Rich.Plain(""), ""));
+        return new(ContainerPaths.JoinLists(blocks), NewLine, Preamble);
     }
 }

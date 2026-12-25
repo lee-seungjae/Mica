@@ -247,6 +247,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         // 선택 밖에 남은 조각은 각자의 블록 종류와 언어를 유지한다.
         var left = a == first.Length ? first : a == 0 ? null : first.Edit(first.Content.Slice(0, a));
         var right = b == 0 ? last : b == last.Length ? null : last.Edit(last.Content.Tail(b));
+        if (right != null) right = right with { Path = Doc.AfterRemoval(left == null ? i : i + 1, j).Path };
         if (left == null)
             return new(Doc.Change(i, count, right ?? new Block(Kind.Body, Rich.Plain(""), last.Eol)), from, from);
         if (right == null) return new(Doc.Change(i, count, left with { Eol = last.Eol }), from, from);
@@ -324,8 +325,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (k == 0) content = prefix + content;
             bool final = k == lines.Length - 1;
             if (final) content += suffix;
-            var row = k == 0 ? first : first.IsList || first.Kind == Kind.Quote ?
-                first with { Done = false } : first.As(Kind.Body);
+            var row = k == 0 ? first : first.IsList ? Sibling(first) :
+                new Block(Kind.Body, Rich.Plain(""), "") { Path = first.Path.Continued() };
             blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? doc.NewLine : ParagraphGap });
         }
         int pos = insertion + text.Length;
@@ -398,13 +399,26 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (first < last && to == 0 && Doc.Blocks[last - 1].IsList)
             to = Doc.Blocks[--last].Length;
         var blocks = ImmutableList.CreateBuilder<Block>();
-        int baseDepth = Doc.Blocks[first].Depth;
+        int cut = Doc.Blocks[first].Path.Length;
+        for (int i = first + 1; i <= last; i++) cut = Math.Min(cut, Doc.Blocks[i].Path.Shared());
+        var head = Doc.Blocks[first];
+        if (head.Cell != null && TableRange.At(Doc, first).End > last) cut = head.Path.Length - 1;
+        else if (head.ItemLevel >= 0 && cut >= head.ItemLevel && head.Path.Shared() > 0) cut = head.ItemLevel - 1;
+        else cut = Math.Min(cut, head.Path.Shared());
+        if (cut > 0 && head.Path[cut - 1].Kind == ContainerKind.List) cut--;
+        var open = Doc.OpenAt(first);
+        ImmutableArray<PathStep> Fragment(int i)
+        {
+            var path = (i == first ? open : Doc.Blocks[i].Path)[cut..];
+            if (i == first && path is [{ List: { Ordered: true } info }, ..] && head.ItemLevel >= 0)
+                path = path.SetItem(0, PathStep.ListStart(info with { First = head.Markers.First(m => m.Level == cut + 1).Number }));
+            return path;
+        }
         TableRange? table = null;
         bool fullTable = false;
         for (int i = first; i <= last; i++)
         {
             var block = Doc.Blocks[i];
-            baseDepth = Math.Min(baseDepth, block.Depth);
             int a = i == first ? from : 0, b = i == last ? to : block.Length;
             if (block.Cell is { } cell)
             {
@@ -418,7 +432,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 if (fullTable)
                 {
                     bool rowEnd = cell.Column == table.Value.Columns - 1;
-                    blocks.Add(block with { Source = null, Cell = cell with { Divider = null, Extra = null },
+                    blocks.Add(block with { Source = null, Path = Fragment(i), Divider = null, Extra = null,
                         Eol = i == last || !rowEnd ? "" : i + 1 == table.Value.End ? ParagraphGap : Doc.NewLine });
                     continue;
                 }
@@ -437,7 +451,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             blocks.Add(block with
             {
                 Content = block.Content.Slice(a, b - a), Source = null, Lines = [],
-                Depth = block.IsList ? block.Depth - baseDepth : 0,
+                Path = first == last && (a != 0 || b != block.Length) ? [] :
+                    Doc.Blocks[i].Cell != null ? Fragment(i)[..^1] : Fragment(i),
                 Eol = i == last ? "" : block.IsList ? Doc.NewLine : ParagraphGap
             });
         }
@@ -486,6 +501,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             Apply(ReplaceCells(i, a, j, b, content));
             return;
         }
+        var target = first.Path;
         bool separateFirst = paste.Blocks[0].IsImageParagraph && !paste.StartsInline;
         bool separateLast = paste.Blocks[^1].IsImageParagraph && !paste.EndsInline;
         bool images = separateFirst && separateLast && paste.Blocks.All(block => block.IsImageParagraph);
@@ -493,6 +509,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             (images || focusTable) && !HasSelection && first.IsList && a == first.Length && Doc.SubtreeEnd(i) > i + 1)
         {
             // 코드 안과 자식이 있는 목록 끝에서는 블록을 나누지 않고 그 뒤에 삽입한다.
+            target = target.Continued();
             i = j = first.IsList ? Doc.SubtreeEnd(i) - 1 : i;
             first = last = Doc.Blocks[i];
             a = b = first.Length;
@@ -508,8 +525,12 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (first.IsList && blocks[0].IsList)
         {
             // 붙여넣을 첫 목록은 현재 항목의 깊이에서 시작하고 내부의 상대 깊이는 유지한다.
-            for (int k = 0; k < blocks.Count && blocks[k].IsList; k++)
-                blocks[k] = blocks[k] with { Depth = first.Depth + blocks[k].Depth };
+            var parent = first.Path[..^2];
+            for (int k = 0; k < blocks.Count; k++)
+                blocks[k] = blocks[k] with
+                {
+                    Path = [.. (k == 0 && a == 0 ? parent : parent.Continued()), .. blocks[k].Path]
+                };
             int end = !HasSelection && a == first.Length && a > 0 ? Doc.SubtreeEnd(i) : i + 1;
             if (end > i + 1)
             {
@@ -522,7 +543,15 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 return;
             }
         }
-        if (paste.Blocks[0].Kind == Kind.Body && !separateFirst && !first.IsMermaid)
+        else if (!target.IsEmpty && !first.IsMermaid)
+        {
+            for (int k = 0; k < blocks.Count; k++)
+                blocks[k] = blocks[k] with
+                {
+                    Path = [.. (k == 0 && a == 0 ? target : target.Continued()), .. blocks[k].Path]
+                };
+        }
+        if (paste.Blocks[0].Kind == Kind.Body && paste.Blocks[0].Path.IsEmpty && !separateFirst && !first.IsMermaid)
         {
             if (a > 0 || first.Kind is not (Kind.Rule or Kind.Body))
                 blocks[0] = first.Edit(first.Content.Slice(0, a) + blocks[0].Content) with { Eol = blocks[0].Eol };
@@ -535,13 +564,16 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (b < last.Length)
         {
             var tail = blocks[^1];
-            if (paste.Blocks[^1].Kind == Kind.Body && !separateLast && !last.IsMermaid)
+            if (paste.Blocks[^1].Kind == Kind.Body && paste.Blocks[^1].Path.IsEmpty && !separateLast && !last.IsMermaid)
                 blocks[^1] = tail.Edit(tail.Content + last.Content.Tail(b));
             else
             {
                 var right = b == 0 ? last : last.Edit(last.Content.Tail(b));
                 blocks[^1] = Before(tail, right);
-                blocks.Add(right);
+                if (i == j && !target.IsEmpty && !(first.IsList && paste.Blocks[0].IsList))
+                    right = right with { Path = target.Continued() };
+                if (i < j) right = right with { Path = Doc.AfterRemoval(i + 1, j).Path };
+                blocks.Add(Doc.Reconnect(j, right, blocks[^1]));
             }
         }
         // 그림 뒤에 이어 쓸 문단이 없으면 빈 본문을 같은 편집 명령으로 만든다.
@@ -622,18 +654,17 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             _ when Regex.IsMatch(left, @"^\d{1,9}\. $") => Kind.Number,
             _ => null
         };
-        if (kind.HasValue && !value.Styles.Take(at).Any(s => s.Has(Mark.Code)) && (row.Kind == Kind.Body || row.Kind == Kind.Bullet && kind == Kind.Task))
+        if (kind.HasValue && row.Leaf == Kind.Body && !value.Styles.Take(at).Any(s => s.Has(Mark.Code)))
         {
-            var block = row.Edit(value.Tail(at)).As(kind.Value) with
-            {
-                Done = left is "[x] " or "[X] ",
-                Number = kind == Kind.Number ? int.Parse(left[..^2]) : 1
-            };
+            var block = row.Edit(value.Tail(at)).As(kind.Value, left is "[x] " or "[X] ",
+                kind == Kind.Number ? int.Parse(left[..^2]) : 1);
+            if (row.IsList && kind is Kind.Number or Kind.Bullet)
+                block = block with { Path = [.. row.Path, .. block.Path[^2..]] };
             int pos = Caret - at;
             if (kind == Kind.Rule)
             {
                 var rule = block with { Eol = Doc.NewLine };
-                Apply(new(Doc.Change(i, 1, rule, block.As(Kind.Body)), pos + 1, pos + 1));
+                Apply(new(Doc.Change(i, 1, rule, new Block(Kind.Body, Rich.Plain(""), row.Eol) { Path = row.Path.Continued() }), pos + 1, pos + 1));
             }
             else Apply(new(Doc.Change(i, 1, block), pos, pos));
             return;
@@ -737,51 +768,136 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
     }
 
+    // 인용선은 표의 모든 셀에서 함께 시작하고 끝나야 한다.
+    public void ToggleQuote()
+    {
+        int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
+        if (Doc.Blocks[first].Cell != null) first = TableRange.At(Doc, first).Start;
+        if (Doc.Blocks[last].Cell != null) last = TableRange.At(Doc, last).End - 1;
+        int level = Doc.Blocks[first].Path.LastIndexOfKind(ContainerKind.Quote);
+        bool remove = level >= 0 && Enumerable.Range(first, last - first + 1).All(i =>
+            Doc.Blocks[i].Path.Length > level && Doc.Blocks[i].Path[level].Kind == ContainerKind.Quote);
+        if (!remove)
+        {
+            level = Doc.Blocks[first].Path.Length - (Doc.Blocks[first].Cell == null ? 0 : 1);
+            for (int i = first + 1; i <= last; i++) level = Math.Min(level, Doc.Blocks[i].Path.Shared());
+            if (level > 0 && Doc.Blocks[first].Path[level - 1].Kind == ContainerKind.List) level--;
+        }
+        bool joinLeft = !remove && first > 0 && Doc.Blocks[first].Path.Shared() >= level &&
+            Doc.Blocks[first - 1].Path.Length > level && Doc.Blocks[first - 1].Path[level].Kind == ContainerKind.Quote;
+        var replacement = new List<Block>();
+        for (int i = first; i <= last; i++)
+        {
+            var b = Doc.Blocks[i];
+            var path = b.Path;
+            if (remove)
+            {
+                // 인용 일부와 함께 밖으로 나온 자손은 새 부모 아래에서 시작한다.
+                if (i == first && path.Length > level + 1)
+                    path = [.. path[..level], .. Doc.OpenAt(i)[level..]];
+                path = path.RemoveAt(level);
+            }
+            else
+            {
+                if (i == first && path.Length > level)
+                    path = [.. path[..level], .. Doc.OpenAt(i)[level..]];
+                path = path.Insert(level, i == first && !joinLeft ? PathStep.Quote : new(ContainerKind.Quote));
+            }
+            replacement.Add(b with { Path = path });
+        }
+        if (!remove && last + 1 < Doc.Blocks.Count)
+        {
+            var after = Doc.Blocks[last + 1];
+            if (after.Path.Shared() == level && after.Path.Length > level && after.Path[level].Kind == ContainerKind.Quote)
+                replacement.Add(after with { Path = after.Path.SetItem(level, new(ContainerKind.Quote)) });
+        }
+        Apply(new(Doc.Change(first, replacement.Count, replacement), Anchor, Caret));
+    }
+
     public void SetKind(Kind kind)
     {
+        if (kind == Kind.Quote) { ToggleQuote(); return; }
         int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
         var selected = Doc.Blocks.GetRange(first, last - first + 1);
         if (kind == Kind.Cell) return;
+        if (kind == Kind.Body && selected.All(b => b.Kind == Kind.Quote)) { ToggleQuote(); return; }
         bool Keep(Block block) => block.Cell != null || block.Kind == kind || kind is Kind.Code or Kind.Rule && block.Content.HasImages;
         if (selected.All(Keep)) return;
         var blocks = new List<Block>();
-        foreach (var block in selected)
+        int through = last + 1;
+        for (int i = first; i < through; i++)
         {
-            if (Keep(block)) blocks.Add(block);
+            var block = Doc.Blocks[i];
+            if (blocks.Count > 0) block = Doc.Reconnect(i, block, blocks[^1]);
+            if (kind == Kind.Body && block.IsList && block.Leaf == Kind.Body)
+            {
+                int end = Doc.SubtreeEnd(i);
+                int depth = block.ItemLevel - 1;
+                through = Math.Max(through, end);
+                for (; i < end; i++)
+                {
+                    var part = Doc.Blocks[i];
+                    var changed = part with { Path = part.Path.RemoveRange(depth, 2) };
+                    blocks.Add(changed);
+                }
+                i--;
+            }
+            else if (i > last || Keep(block)) blocks.Add(block);
             else if (block.Kind == Kind.Code && block.Text.Contains('\n'))
             {
                 var lines = block.Text.Split('\n');
                 blocks.AddRange(lines.Select((s, k) =>
-                    new Block(kind, Rich.Plain(s), k == lines.Length - 1 ? block.Eol : ParagraphGap)));
+                    (new Block(Kind.Body, Rich.Plain(s), k == lines.Length - 1 ? block.Eol : ParagraphGap)
+                        { Path = k == 0 ? block.Path : block.Path.Continued() }).As(kind)));
             }
             else blocks.Add(block.As(kind));
         }
-        Apply(new(Doc.Change(first, selected.Count, blocks), Anchor, Caret));
+        // 바꾼 항목의 자손을 지난 다음 형제도 원래 글머리로 다시 시작한다.
+        var tail = Doc.Blocks[last];
+        if (tail.IsList && kind is Kind.Number or Kind.Task or Kind.Bullet)
+        {
+            int end = Doc.SubtreeEnd(last);
+            if (end > through && end < Doc.Blocks.Count && Doc.Blocks[end].Path.Shared() == tail.ItemLevel)
+            {
+                blocks.AddRange(Doc.Blocks.GetRange(through, end - through));
+                var next = Doc.Blocks[end];
+                var old = Doc.OpenAt(end)[tail.ItemLevel - 1].List!;
+                blocks.Add(next with { Path = next.Path.SetItem(tail.ItemLevel - 1,
+                    PathStep.ListStart(old with { First = next.Number })) });
+                through = end + 1;
+            }
+        }
+        Apply(new(Doc.Change(first, through - first, blocks), Anchor, Caret));
     }
 
-    public void Check(int index)
+    public void Check(int index, int? itemLevel = null)
     {
         var b = Doc.Blocks[index];
-        if (b.Kind == Kind.Task)
-            Apply(Snapshot with { Doc = Doc.Change(index, 1, b with { Done = !b.Done, Source = null }) });
+        if (b.ItemLevel < 0) return;
+        int level = itemLevel ?? b.ItemLevel;
+        int start = Doc.ContainerStart(index, level);
+        b = Doc.Blocks[start];
+        if (b.Path[level].Done is bool done)
+            Apply(Snapshot with { Doc = Doc.Change(start, 1, b with
+                { Path = b.Path.SetItem(level, PathStep.Item(!done)), Source = null }) });
     }
 
-    // 선택 끝이 다음 항목의 맨 앞이면 그 항목은 포함하지 않는다.
-    private (int First, int Last, int Depth)? ListRange(bool outdent)
+    private (int First, int End, int Level)? ListRange(bool outdent)
     {
         if (Composition != null) return null;
-        int first = Doc.Locate(Start).Index;
-        int last = Doc.Locate(Math.Max(Start, End - 1)).Index;
-        int depth = Doc.Blocks[first].Depth;
-        if (!outdent && (first == 0 || !Doc.Blocks[first - 1].IsList || Doc.Blocks[first - 1].Depth < depth))
-            return null;
+        int first = Doc.Locate(Start).Index, last = Doc.Locate(Math.Max(Start, End - 1)).Index;
+        int level = Doc.Blocks[first].ItemLevel;
+        for (int i = first; i <= last; i++) level = Math.Min(level, Doc.Blocks[i].ItemLevel);
+        if (level < 1) return null;
+        first = Doc.ContainerStart(first, level);
+        var path = Doc.Blocks[first].Path;
+        if (outdent && (level < 3 || path[level - 2].Kind != ContainerKind.Item)) return null;
+        if (!outdent && (first == 0 || Doc.Blocks[first - 1].Path.Length <= level ||
+            Doc.Blocks[first - 1].Path[level].Kind != ContainerKind.Item || path.Shared() < level - 1)) return null;
         for (int i = first; i <= last; i++)
-        {
-            if (!Doc.Blocks[i].IsList) return null;
-            depth = Math.Min(depth, Doc.Blocks[i].Depth);
-        }
-        if (outdent && depth == 0) return null;
-        return (first, last, depth);
+            if (Doc.Blocks[i].Path[level].Kind != ContainerKind.Item ||
+                i != first && Doc.Blocks[i].Path.Shared() < level - 1) return null;
+        return (first, Doc.ContainerEnd(last, level), level);
     }
 
     public bool CanIndent(bool outdent = false) => ListRange(outdent) != null;
@@ -789,33 +905,32 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     public void Indent(bool outdent = false)
     {
         if (ListRange(outdent) is not { } range) return;
-        int end = range.Last + 1;
-        // 선택에 부모와 자식이 함께 들어 있어도 한 번씩만 옮긴다.
-        while (end < Doc.Blocks.Count && Doc.Blocks[end].Depth > range.Depth) end++;
-        var items = Doc.Blocks.GetRange(range.First, end - range.First).ToBuilder();
-        int root = items[0].Depth;
-        Block lastRoot = items[0];
-        for (int i = 0; i < items.Count; i++)
+        var (first, end, level) = range;
+        var blocks = new List<Block>();
+        var list = Doc.OpenAt(first)[level - 1].List!;
+        var parent = outdent ? Doc.Blocks[first].Path[..(level - 3)]
+            : Doc.Blocks[first - 1].Path[..(level + 1)].Continued();
+        var continued = parent.Continued();
+        for (int i = first; i < end; i++)
         {
-            var item = items[i];
-            if (item.Depth <= root)
-            {
-                root = item.Depth;
-                lastRoot = item;
-            }
-            items[i] = item with
-            {
-                Depth = item.Depth + (outdent ? -1 : 1),
-                // 새로 시작한 번호 목록은 1부터, 이어지는 목록은 문서에서 형제 번호로 보정한다.
-                Number = item.Depth == root && item.Kind == Kind.Number ? 1 : item.Number
-            };
+            var b = Doc.Blocks[i];
+            var path = b.Path[(level - 1)..];
+            if (i == first) path = path.SetItem(0, PathStep.ListStart(list with { First = 1 }));
+            blocks.Add(b with { Path = [.. (i == first ? parent : continued), .. path] });
         }
-        // 내어쓴 항목 뒤의 형제들이 그 자식이 되면 이전 부모의 번호를 이어가지 않는다.
-        if (outdent && end < Doc.Blocks.Count && Doc.Blocks[end] is { Kind: Kind.Number } next &&
-            next.Depth == root && lastRoot.IsNumbered(next.NumberDelimiter))
-            items.Add(next with { Number = 1 });
-        Apply(Snapshot with { Doc = Doc.Change(range.First, items.Count, items) });
+        // 내어쓴 항목의 뒤에 남은 형제는 새 부모 밑에서 다시 1번부터 시작한다.
+        if (outdent && end < Doc.Blocks.Count && Doc.Blocks[end].Path.Shared() == level)
+        {
+            var next = Doc.Blocks[end];
+            blocks.Add(next with { Path = next.Path.SetItem(level - 1, PathStep.ListStart(list with { First = 1 })) });
+        }
+        Apply(Snapshot with { Doc = Doc.Change(first, blocks.Count, blocks) });
     }
+
+    private static Block Sibling(Block b) => b with
+    {
+        Path = b.Path.Continued().SetItem(b.Path.Length - 1, PathStep.Item(b.Marker?.Done != null ? false : null))
+    };
 
     private void SplitListItem()
     {
@@ -823,15 +938,17 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var item = Doc.Blocks[index];
         if (at == 0)
         {
-            var blank = item.Edit(Rich.Plain("")) with { Eol = Doc.NewLine, Done = false };
-            Apply(new(Doc.Change(index, 0, blank), Caret + 1, Caret + 1));
+            var blank = item.Edit(Rich.Plain("")) with { Eol = Doc.NewLine,
+                Path = item.Path.SetItem(item.ItemLevel, PathStep.Item(item.Marker?.Done != null ? false : null)) };
+            var nextItem = item with { Path = [.. item.Path[..^1].Continued(), item.Path[^1]] };
+            Apply(new(Doc.Change(index, 1, blank, nextItem), Caret + 1, Caret + 1));
             return;
         }
         // 새 형제는 기존 자손 뒤에 둔다. 항목 중간에서 나누면 오른쪽 글자만 함께 옮긴다.
         int end = Doc.SubtreeEnd(index);
         var branch = Doc.Blocks.GetRange(index, end - index).ToBuilder();
         if (at < item.Length) branch[0] = item.Edit(item.Content.Slice(0, at));
-        var sibling = item.Edit(item.Content.Tail(at)) with { Eol = branch[^1].Eol, Done = false };
+        var sibling = Sibling(item.Edit(item.Content.Tail(at))) with { Eol = branch[^1].Eol };
         branch[^1] = branch[^1] with { Eol = Doc.NewLine };
         branch.Add(sibling);
         var next = Doc.Change(index, end - index, branch);
@@ -854,9 +971,18 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             Apply(Replace("\n", lineBreak: true) with { Pending = new(marks, Mark.Plain) });
             return;
         }
-        if (!HasSelection && row.Length == 0 && (row.IsList || row.Kind == Kind.Quote))
+        if (after && lineBreak && row.InList && row.Leaf == Kind.Body)
         {
-            if (row.Depth > 0) Indent(outdent: true);
+            int end = Doc.SubtreeEnd(Row);
+            var tailBlock = Doc.Blocks[end - 1];
+            int at = Doc.Start(end);
+            var body = new Block(Kind.Body, Rich.Plain(""), tailBlock.Eol) { Path = row.Path[..(row.ItemLevel + 1)].Continued() };
+            Apply(new(Doc.Change(end - 1, 1, tailBlock with { Eol = ParagraphGap }, body), at, at));
+            return;
+        }
+        if (!HasSelection && row.Length == 0 && (row.IsList && Doc.SubtreeEnd(Row) == Row + 1 || row.Kind == Kind.Quote))
+        {
+            if (row.IsList && row.Depth > 0 && CanIndent(true)) Indent(outdent: true);
             else SetKind(Kind.Body);
             return;
         }
@@ -869,7 +995,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 new Block(Kind.Body, Rich.Plain(""), last.Eol)), pos, pos));
             return;
         }
-        if (!HasSelection && row.IsList) { SplitListItem(); return; }
+        if (!HasSelection && row.IsList && row.Leaf == Kind.Body) { SplitListItem(); return; }
         var next = Replace("\n");
         // 블록의 시작이나 끝에서 나누면 내용이 그대로인 쪽의 원문을 보존한다.
         if (!HasSelection && row.Kind != Kind.Code)
@@ -877,10 +1003,10 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             var (i, at) = Doc.Locate(Caret);
             if (at == row.Length)
                 next = next with { Doc = next.Doc.Change(i, 1, row with { Eol = ParagraphGap }) };
-            else if (at == 0 && row.Kind == Kind.Quote)
-                next = next with { Doc = next.Doc.Change(i + 1, 1, row) };
             else if (at == 0)
-                next = next with { Doc = next.Doc.Change(i, 2, new Block(Kind.Body, Rich.Plain(""), ParagraphGap), row) };
+                next = next with { Doc = next.Doc.Change(i, 2,
+                    new Block(Kind.Body, Rich.Plain(""), ParagraphGap) { Path = row.Path },
+                    row with { Path = row.Path.Continued() }) };
         }
         Apply(next with { Pending = default });
     }
@@ -945,7 +1071,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (!byWord && backward && offset == 0 &&
             current.Kind != Kind.Body && (current.Kind != Kind.Code || current.Length == 0))
         {
-            if (current.Depth > 0) Indent(outdent: true);
+            if (current.IsList && current.Depth > 0 && CanIndent(true)) Indent(outdent: true);
             else SetKind(Kind.Body);
             return;
         }

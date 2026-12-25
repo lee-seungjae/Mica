@@ -6,6 +6,7 @@ public enum ContainerKind { Quote, List, Item, Table }
 
 public sealed record ListInfo(char Marker, int First = 1)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool Ordered => Marker is '.' or ')';
 }
 
@@ -19,6 +20,22 @@ public readonly record struct PathStep(ContainerKind Kind, bool IsStart = false,
     public static PathStep Table(ImmutableArray<ColumnAlignment> columns) => new(ContainerKind.Table, true, Columns: columns);
     public PathStep Continue() => new(Kind);
 
+    public bool Equals(PathStep other) =>
+        Kind == other.Kind && IsStart == other.IsStart && List == other.List && Done == other.Done &&
+        (Columns is { } cols ? other.Columns is { } right && cols.AsSpan().SequenceEqual(right.AsSpan())
+            : other.Columns == null);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Kind);
+        hash.Add(IsStart);
+        hash.Add(List);
+        hash.Add(Done);
+        if (Columns is { } columns) foreach (var column in columns) hash.Add(column);
+        return hash.ToHashCode();
+    }
+
     internal void Validate()
     {
         if (!Enum.IsDefined(Kind) || (List != null) != (IsStart && Kind == ContainerKind.List) ||
@@ -30,8 +47,75 @@ public readonly record struct PathStep(ContainerKind Kind, bool IsStart = false,
     }
 }
 
+public readonly record struct ItemMarker(int Level, char Symbol, int Number, bool? Done)
+{
+    public bool Ordered => Symbol is '.' or ')';
+    public Kind Style => Done.HasValue ? Kind.Task : Ordered ? Kind.Number : Kind.Bullet;
+}
+
 internal static class ContainerPaths
 {
+    public static int LastIndexOfKind(this ImmutableArray<PathStep> path, ContainerKind kind)
+    {
+        for (int d = path.Length - 1; d >= 0; d--) if (path[d].Kind == kind) return d;
+        return -1;
+    }
+
+    public static ImmutableList<Block> Resolve(ImmutableList<Block> blocks)
+    {
+        if (blocks.IsEmpty) throw new InvalidDataException("빈 문서에는 본문이 필요합니다.");
+        var result = blocks.ToBuilder();
+        var reader = new PathReader();
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var b = blocks[i];
+            if (!Enum.IsDefined(b.Leaf) || b.Leaf is Kind.Bullet or Kind.Number or Kind.Task or Kind.Quote)
+                throw new InvalidDataException("내용 블록 종류가 잘못되었습니다.");
+            reader.Visit(i, b.Path, b.Leaf == Kind.Cell);
+            var markers = ImmutableArray<ItemMarker>.Empty;
+            for (int d = 1; d < b.Path.Length; d++)
+            {
+                if (b.Path[d].Kind != ContainerKind.Item) continue;
+                var list = reader[d - 1].List!;
+                markers = markers.Add(new(d, list.Marker, list.Ordered ? reader.Number(d - 1) : 1, reader[d].Done));
+            }
+            TableCell? cell = null;
+            if (b.Leaf == Kind.Cell)
+            {
+                int d = b.Path.Length - 1;
+                var columns = reader[d].Columns!.Value;
+                int offset = i - reader.Start(d);
+                cell = new(offset % columns.Length, offset < columns.Length,
+                    offset < columns.Length ? columns[offset] : ColumnAlignment.Default);
+            }
+            if (cell != b.Cell || !markers.SequenceEqual(b.Markers))
+                result[i] = b with { Cell = cell, Markers = markers };
+        }
+        reader.Visit(blocks.Count, [], false);
+        return result.ToImmutable();
+    }
+
+    // 같은 부모 아래에서 기호가 같은 목록은 마크다운에서도 하나로 이어진다.
+    public static ImmutableList<Block> JoinLists(ImmutableList<Block>.Builder blocks)
+    {
+        var active = new List<PathStep>();
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var b = blocks[i];
+            int k = b.Path.Shared();
+            if (k < active.Count && k < b.Path.Length && b.Path[k].List is { } list &&
+                active[k].List?.Marker == list.Marker)
+            {
+                blocks[i] = b = b with { Path = b.Path.SetItem(k, new(ContainerKind.List)) };
+                k++;
+            }
+            if (active.Count < k) throw new InvalidDataException("상위 컨테이너가 없습니다.");
+            active.RemoveRange(k, active.Count - k);
+            for (int d = k; d < b.Path.Length; d++) active.Add(b.Path[d]);
+        }
+        return blocks.ToImmutable();
+    }
+
     public static int Shared(this ImmutableArray<PathStep> path)
     {
         int i = 0;
@@ -42,8 +126,14 @@ internal static class ContainerPaths
     public static ImmutableArray<PathStep> Continued(this ImmutableArray<PathStep> path) =>
         [.. path.Select(step => step.Continue())];
 
+    internal sealed record Legacy(Kind Kind, int Depth, int Number, char NumberDelimiter, bool Done,
+        string? Source, TableCell? Cell)
+    {
+        public bool IsList => Kind is Kind.Number or Kind.Bullet or Kind.Task;
+    }
+
     // v1 편집 상태를 변환할 때만 깊이와 머리글의 열 정보를 사용한다.
-    public static ImmutableArray<ImmutableArray<PathStep>> FromLegacy(IReadOnlyList<Block> blocks)
+    public static ImmutableArray<ImmutableArray<PathStep>> FromLegacy(IReadOnlyList<Legacy> blocks)
     {
         var result = ImmutableArray.CreateBuilder<ImmutableArray<PathStep>>(blocks.Count);
         var lists = new List<ListInfo>();

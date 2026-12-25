@@ -60,148 +60,238 @@ public static partial class Markdown
         return doc.Blocks is [{ IsMermaid: true } block] && block.Source == input ? block.Text : text;
     }
 
+    // 바깥 기호를 제거한 뒤에도 원문과 줄 위치는 그대로 둔다.
+    private sealed class InputLine(Match match)
+    {
+        public string Raw { get; } = match.Groups[1].Value;
+        public string Text { get; set; } = match.Groups[1].Value;
+        public string Eol { get; } = match.Groups[2].Value;
+        public string Margin => Raw[..(Raw.Length - Text.Length)];
+        public bool Blank => Text.AsSpan().Trim(" \t").IsEmpty;
+    }
+
     public static Document Read(string source)
     {
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
         if (newline == "") newline = "\n";
-        var lines = Lines.Matches(source);
-        int count = lines.Count - 1; // 마지막에 길이 0으로 일치하는 항목은 편집할 문단에서 제외한다.
-        string Raw(int index) => lines[index].Groups[1].Value;
-        string Eol(int index) => lines[index].Groups[2].Value;
-        bool Blank(int index) => Raw(index).AsSpan().Trim(" \t").IsEmpty;
-        int i = 0;
-        while (i < count && Blank(i)) i++;
-        string preamble = source[..lines[i].Index];
+        var lines = Lines.Matches(source).Where(m => m.Length > 0).Select(m => new InputLine(m)).ToArray();
         var blocks = ImmutableList.CreateBuilder<Block>();
-        var path = new ListPath();
-        while (i < count)
+        string Raw(int i) => lines[i].Text;
+        string Eol(int i) => lines[i].Eol;
+        int first = 0;
+        while (first < lines.Length && lines[first].Blank) first++;
+        var preamble = string.Concat(lines.Take(first).Select(l => l.Raw + l.Eol));
+        int consumed = first;
+
+        void Finish(int before, int start, int last, ImmutableArray<PathStep> outer)
         {
-            int start = lines[i].Index;
-            string raw = Raw(i);
-            Block block;
-            int column = 0;
-            var fence = Fence.Match(raw);
-            if (fence.Success)
-            {
-                string marker = fence.Groups[1].Value;
-                int end = i + 1;
-                for (; end < count; end++)
+            if (consumed < start && before > 0)
+                blocks[before - 1] = blocks[before - 1] with
                 {
-                    var close = Raw(end).Trim();
-                    if (close.Length >= marker.Length && close.All(c => c == marker[0])) break;
-                }
-                int stop = Math.Min(count, end);
-                string body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1).Select(Raw));
-                block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
-                    { UnclosedFence = end == count ? marker : null };
-                i = Math.Min(end, count - 1);
+                    Eol = blocks[before - 1].Eol + string.Concat(lines[consumed..start].Select(l => l.Raw + l.Eol))
+                };
+            int line = start;
+            var continued = outer.Continued();
+            for (int j = before; j < blocks.Count; j++)
+            {
+                var b = blocks[j];
+                int end = b.Leaf == Kind.Cell ? line + (b.Divider == null ? 0 : 1) : last;
+                blocks[j] = b with
+                {
+                    Path = [.. (j == before ? outer : continued), .. b.Path],
+                    Margins = b.Leaf == Kind.Cell && b.Source == "" ? [] :
+                        [.. lines[line..(end + 1)].Select(l => l.Margin)]
+                };
+                if (b.Leaf == Kind.Cell && b.Eol != "") line += line == start ? 2 : 1;
             }
-            else if (i + 1 < count && ReadTable(lines, ref i, blocks))
+            consumed = last + 1;
+        }
+
+        void ReadRange(int begin, int end, ImmutableArray<PathStep> outer)
+        {
+            if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                throw new InvalidDataException("마크다운이 너무 깊이 중첩되어 있습니다.");
+            int initial = blocks.Count;
+            char previousMarker = '\0';
+            for (int i = begin; i < end;)
             {
-                int end = lines[i].Index + Raw(i).Length;
-                while (++i < count && Blank(i)) { }
-                blocks[^1] = blocks[^1] with { Eol = source[end..lines[i].Index] };
-                path.Visit(blocks[^1]);
-                continue;
-            }
-            else if (Rule.IsMatch(raw))
-                block = new(Kind.Rule, Rich.Plain(""), "");
-            else
-            {
-                var m = ListPrefix.Match(raw);
-                int depth = 0;
-                if (m.Success)
+                var path = blocks.Count == initial ? outer : outer.Continued();
+                int start = i, before = blocks.Count;
+                if (lines[i].Blank)
                 {
-                    int indent = Columns(m.Groups["indent"].ValueSpan);
-                    depth = path.DepthAt(indent);
-                    if (indent - path.ParentColumn(depth) <= 3) column = ContentColumn(m, indent);
-                }
-                if (column == 0)
-                {
-                    m = Prefix.Match(raw);
-                    depth = 0;
-                }
-                var g = m.Groups;
-                Kind kind = g["title"].Success ? Kind.H1 + g["title"].Length - 1 :
-                    g["quote"].Success ? Kind.Quote : g["task"].Success ? Kind.Task :
-                    g["bullet"].Success ? Kind.Bullet : g["number"].Success ? Kind.Number : Kind.Body;
-                string text = raw[m.Length..];
-                if (kind is >= Kind.H1 and <= Kind.H6 && ClosingHashes.Match(text) is { Success: true } hashes)
-                    text = text[..hashes.Index].TrimEnd(' ', '\t');
-                var map = ImmutableArray.CreateBuilder<SourceLine>();
-                var visible = new StringBuilder();
-                var ink = ImmutableArray.CreateBuilder<Ink>();
-                while (true)
-                {
-                    bool more = i + 1 < count && !Blank(i + 1) && Continues(kind, Raw(i), Raw(i + 1), column) &&
-                        !(kind == Kind.Body && i + 2 < count && TableHeader(Raw(i + 1), Raw(i + 2)) != null);
-                    string part = text;
-                    bool hard = false;
-                    if (more)
+                    if (i == begin && (begin + 1 == end || outer is [.., { Kind: ContainerKind.Item }]))
                     {
-                        hard = part.EndsWith("  ", StringComparison.Ordinal);
-                        part = part.TrimEnd(' ', '\t');
-                        if (!hard && part.EndsWith('\\') && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
+                        blocks.Add(new(Kind.Body, Rich.Plain(""), Eol(i), Raw(i)));
+                        Finish(before, i, i, path);
+                    }
+                    i++;
+                    continue;
+                }
+                var m = Prefix.Match(Raw(i));
+                if (m.Groups["quote"].Success)
+                {
+                    previousMarker = '\0';
+                    bool lazy = false, inTable = false;
+                    string? openFence = null;
+                    while (i < end)
+                    {
+                        var q = Prefix.Match(Raw(i));
+                        if (q.Groups["quote"].Success)
                         {
-                            part = part[..^1];
+                            lines[i].Text = Raw(i)[q.Length..];
+                            // 기호 없는 다음 줄은 문단 안에서만 허용된다. 표와 펜스는 인용 경계에서 닫힌다.
+                            string quoteText = Raw(i);
+                            if (openFence != null)
+                            {
+                                string close = quoteText.Trim();
+                                if (close.Length >= openFence.Length && close.All(c => c == openFence[0])) openFence = null;
+                                lazy = false;
+                            }
+                            else
+                            {
+                                var opening = Fence.Match(quoteText);
+                                if (opening.Success) openFence = opening.Groups[1].Value;
+                                inTable = i > start && TableHeader(Raw(i - 1), quoteText) != null ||
+                                    inTable && !lines[i].Blank && !Interrupts(quoteText);
+                                lazy = !inTable && !lines[i].Blank && !Interrupts(quoteText) && !quoteText.Contains('|');
+                            }
+                        }
+                        else if (!lazy || lines[i].Blank || Interrupts(Raw(i)) || Raw(i).Contains('|')) break;
+                        i++;
+                    }
+                    ReadRange(start, i, [.. path, PathStep.Quote]);
+                    continue;
+                }
+                var list = ListPrefix.Match(Raw(i));
+                if (list.Success && Columns(list.Groups["indent"].ValueSpan) <= 3 && !Rule.IsMatch(Raw(i)))
+                {
+                    int column = ContentColumn(list, Columns(list.Groups["indent"].ValueSpan));
+                    var number = list.Groups["number"];
+                    char symbol = number.Success ? Raw(i)[number.Index + number.Length] : list.Groups["bullet"].Value[0];
+                    var step = previousMarker == symbol ? new PathStep(ContainerKind.List) :
+                        PathStep.ListStart(new(symbol, number.Success ? int.Parse(number.Value) : 1));
+                    previousMarker = symbol;
+                    var task = list.Groups["task"];
+                    lines[i].Text = Raw(i)[list.Length..];
+                    bool empty = lines[i].Blank;
+                    bool paragraphOpen = !empty && !Interrupts(Raw(i)) && !Raw(i).Contains('|');
+                    i++;
+                    int next = i;
+                    while (next < end)
+                    {
+                        if (lines[next].Blank) { next++; continue; }
+                        if (empty && next > i) break;
+                        int cut = 0, indent = 0;
+                        while (indent < column && cut < Raw(next).Length && Raw(next)[cut] is ' ' or '\t')
+                            indent = Raw(next)[cut++] == '\t' ? indent + 4 - indent % 4 : indent + 1;
+                        if (indent < column)
+                        {
+                            if (!paragraphOpen || next != i || !Continues(Raw(i - 1), Raw(next))) break;
+                            cut = 0;
+                        }
+                        lines[next].Text = Raw(next)[cut..];
+                        paragraphOpen = paragraphOpen && next == i && !Interrupts(Raw(next)) && !Raw(next).Contains('|');
+                        i = ++next;
+                        empty = false;
+                    }
+                    ReadRange(start, i, [.. path, step, PathStep.Item(task.Success ? task.Value is "x" or "X" : null)]);
+                    continue;
+                }
+
+                previousMarker = '\0';
+                var fence = Fence.Match(Raw(i));
+                Block block;
+                if (fence.Success)
+                {
+                    string marker = fence.Groups[1].Value;
+                    int stop = i + 1;
+                    for (; stop < end; stop++)
+                    {
+                        var close = Raw(stop).Trim();
+                        if (close.Length >= marker.Length && close.All(c => c == marker[0])) break;
+                    }
+                    var body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1).Select(Raw));
+                    block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
+                        { UnclosedFence = stop == end ? marker : null };
+                    i = Math.Min(stop, end - 1);
+                }
+                else if (i + 1 < end && ReadTable(Raw, Eol, end, ref i, blocks))
+                {
+                    Finish(before, start, i, path);
+                    i++;
+                    continue;
+                }
+                else if (Rule.IsMatch(Raw(i))) block = new(Kind.Rule, Rich.Plain(""), "");
+                else
+                {
+                    Kind kind = m.Groups["title"].Success ? Kind.H1 + m.Groups["title"].Length - 1 : Kind.Body;
+                    string text = Raw(i)[m.Length..];
+                    if (kind != Kind.Body && ClosingHashes.Match(text) is { Success: true } hashes)
+                        text = text[..hashes.Index].TrimEnd(' ', '\t');
+                    var map = ImmutableArray.CreateBuilder<SourceLine>();
+                    var visible = new StringBuilder();
+                    var ink = ImmutableArray.CreateBuilder<Ink>();
+                    while (true)
+                    {
+                        bool more = kind == Kind.Body && i + 1 < end && !lines[i + 1].Blank &&
+                            Continues(Raw(i), Raw(i + 1)) && !(i + 2 < end && TableHeader(Raw(i + 1), Raw(i + 2)) != null);
+                        string part = text;
+                        bool hard = false;
+                        if (more)
+                        {
+                            hard = part.EndsWith("  ", StringComparison.Ordinal);
+                            part = part.TrimEnd(' ', '\t');
+                            if (!hard && part.EndsWith('\\') && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
+                            {
+                                part = part[..^1];
+                                hard = true;
+                            }
+                        }
+                        bool paragraph = path.IsEmpty || path[^1].Kind == ContainerKind.Item &&
+                            (!path[^1].IsStart || end - begin > 1) ||
+                            path[^1].Kind == ContainerKind.Quote && end - begin > 1;
+                        var content = kind == Kind.Body && paragraph && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
+                            ? Rich.Plain("") : Parse(part);
+                        if (more && content.Text.EndsWith('\n'))
+                        {
+                            content = content.Slice(0, content.Length - 1);
                             hard = true;
                         }
+                        if (more || map.Count > 0) map.Add(new(visible.Length, content.Length, Raw(i), more ? Eol(i) : ""));
+                        visible.Append(content.Text);
+                        ink.AddRange(content.Styles);
+                        if (!more) break;
+                        visible.Append(hard ? '\n' : ' ');
+                        ink.Add(default);
+                        text = Raw(++i).TrimStart(' ', '\t');
                     }
-                    var content = kind == Kind.Body && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
-                        ? Rich.Plain("") : Parse(part);
-                    // <br> 바로 뒤의 개행은 줄바꿈으로 중복해서 세지 않는다.
-                    if (more && content.Text.EndsWith('\n'))
-                    {
-                        content = content.Slice(0, content.Length - 1);
-                        hard = true;
-                    }
-                    if (kind == Kind.Body && (more || map.Count > 0))
-                        map.Add(new(visible.Length, content.Length, Raw(i), more ? Eol(i) : ""));
-                    visible.Append(content.Text);
-                    ink.AddRange(content.Styles);
-                    if (!more) break;
-                    visible.Append(hard ? '\n' : ' ');
-                    ink.Add(default);
-                    text = Raw(++i);
-                    if (kind == Kind.Quote) text = text[Prefix.Match(text).Length..];
-                    else text = text.TrimStart(' ', '\t');
+                    block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "") { Lines = map.ToImmutable() };
                 }
-                // GFM은 같은 구분 기호로 이어지는 목록의 첫 번호만 시작값으로 사용한다.
-                var marker = g["number"];
-                char delimiter = marker.Success ? raw[marker.Index + marker.Length] : '.';
-                int number = kind != Kind.Number ? 1 : path.Number(depth, delimiter, int.Parse(marker.Value));
-                block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "",
-                    Done: g["task"].Value is "x" or "X", Number: number, Depth: depth)
-                    { Lines = map.ToImmutable(), NumberDelimiter = delimiter, OriginalParentColumn = path.ParentColumn(depth) };
+                string inner = string.Concat(Enumerable.Range(start, i - start).Select(n => Raw(n) + Eol(n))) + Raw(i);
+                blocks.Add(block with { Source = inner, Eol = Eol(i) });
+                Finish(before, start, i, path);
+                i++;
             }
-            int contentEnd = lines[i].Index + Raw(i).Length;
-            i++;
-            while (i < count && Blank(i)) i++;
-            blocks.Add(block with
+            if (blocks.Count == initial)
             {
-                Source = source[start..contentEnd], Eol = source[contentEnd..lines[i].Index],
-                OriginalTightStart = blocks.Count > 0 && blocks[^1].Eol is "\n" or "\r\n" or "\r" &&
-                    NeedsListGap(blocks[^1], block)
-            });
-            path.Visit(blocks[^1], column);
+                blocks.Add(new(Kind.Body, Rich.Plain(""), Eol(begin), ""));
+                Finish(initial, begin, begin, outer);
+            }
         }
+
+        if (first < lines.Length) ReadRange(first, lines.Length, []);
         if (blocks.Count == 0) blocks.Add(new(Kind.Body, Rich.Plain(""), "", ""));
-        return new(blocks.ToImmutable(), newline, preamble);
+        else if (consumed < lines.Length)
+            blocks[^1] = blocks[^1] with { Eol = blocks[^1].Eol + string.Concat(lines[consumed..].Select(l => l.Raw + l.Eol)) };
+        return WithOriginalPrefixes(new(blocks.ToImmutable(), newline, preamble));
     }
 
-    private static bool Continues(Kind kind, string current, string next, int column = 2)
-    {
-        if (kind == Kind.Quote) return Prefix.Match(next).Groups["quote"].Success;
-        if (kind is Kind.Bullet or Kind.Task or Kind.Number)
-        {
-            string trimmed = next.TrimStart(' ', '\t');
-            return Columns(next.AsSpan(0, next.Length - trimmed.Length)) >= column && !Prefix.IsMatch(trimmed);
-        }
-        if (kind != Kind.Body || Prefix.IsMatch(next) || Fence.IsMatch(next) || Rule.IsMatch(next)) return false;
-        // 주변 문단을 편집해도 파이프로 시작하는 줄과 들여쓴 코드가 문단에 합쳐지지 않도록 한다.
-        return !current.TrimStart(' ', '\t').StartsWith('|') && !next.TrimStart(' ', '\t').StartsWith('|') &&
-            !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
-    }
+    private static bool Interrupts(string text) =>
+        Prefix.IsMatch(text) || Fence.IsMatch(text) || Rule.IsMatch(text) || TableBoundary.IsMatch(text);
+
+    private static bool Continues(string current, string next) => !Interrupts(next) &&
+        !current.TrimStart(' ', '\t').StartsWith('|') && !next.TrimStart(' ', '\t').StartsWith('|') &&
+        !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
 
     // GFM에서 밑줄 묶음의 바깥쪽은 줄 경계, 공백, 구두점 또는 기호여야 한다.
     // 여는 쪽과 닫는 쪽 모두 같은 기준을 쓰며 별표는 단어 안에서도 허용한다.
@@ -260,6 +350,11 @@ public static partial class Markdown
                     i = end + close.Length;
                     continue;
                 }
+            }
+            else if (c == '&' && text.AsSpan(i).StartsWith(TabEntity))
+            {
+                c = '\t';
+                i += TabEntity.Length - 1;
             }
             else if (c == '&' && text.AsSpan(i).StartsWith(SpaceEntity))
             {
@@ -399,125 +494,224 @@ public static partial class Markdown
         return -1;
     }
 
+    // 첫 줄에는 새 항목의 기호를, 그 뒤에는 같은 폭의 들여쓰기를 쓴다.
+    private static (string First, string Following) Prefixes(Block b, int? levels = null, List<int>? widths = null)
+    {
+        var first = new StringBuilder();
+        var rest = new StringBuilder();
+        int item = 0;
+        for (int d = 0; d < (levels ?? b.Path.Length); d++)
+        {
+            var step = b.Path[d];
+            if (step.Kind == ContainerKind.Quote)
+            {
+                first.Append("> ");
+                rest.Append("> ");
+            }
+            if (step.Kind != ContainerKind.Item) continue;
+            var marker = b.Markers[item++];
+            string text = marker.Ordered ? $"{marker.Number}{marker.Symbol} " : $"{marker.Symbol} ";
+            int width = (!step.IsStart || levels != null) && widths != null ? widths[item - 1] : text.Length;
+            rest.Append(' ', width);
+            if (!step.IsStart) first.Append(' ', width);
+            else
+            {
+                first.Append(text);
+                if (step.Done is bool done) first.Append(done ? "[x] " : "[ ] ");
+            }
+        }
+        return (first.ToString(), rest.ToString());
+    }
+
+    internal static (string Source, ImmutableArray<string> Margins) SplitLegacySource(string source, Kind kind)
+    {
+        var margins = ImmutableArray.CreateBuilder<string>();
+        string inner = Lines.Replace(source, line =>
+        {
+            string text = line.Groups[1].Value;
+            int length = kind == Kind.Quote ? Prefix.Match(text).Length :
+                margins.Count == 0 ? ListPrefix.Match(text).Length : text.Length - text.TrimStart(' ', '\t').Length;
+            margins.Add(text[..length]);
+            return line.Value[length..];
+        });
+        return (inner, margins.ToImmutable());
+    }
+
+    internal static Document WithOriginalPrefixes(Document doc)
+    {
+        var blocks = doc.Blocks.ToBuilder();
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var b = blocks[i];
+            if (b.Path.IsEmpty) continue;
+            blocks[i] = b with
+            {
+                OriginalPrefix = Prefixes(b).First,
+                OriginalTightStart = i > 0 && blocks[i - 1].Eol is "\n" or "\r\n" or "\r" &&
+                    NeedsListGap(blocks[i - 1], b)
+            };
+        }
+        return new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
+    }
+
+    // 보존한 글머리의 공백 폭은 새로 추가한 문단과 표 행에도 적용한다.
+    private static void MeasureItems(Block b, string prefix, List<int> widths)
+    {
+        int cursor = 0, item = 0;
+        foreach (var step in b.Path)
+        {
+            if (step.Kind == ContainerKind.Quote)
+            {
+                int at = prefix.IndexOf('>', cursor);
+                if (at >= 0)
+                {
+                    cursor = at + 1;
+                    if (cursor < prefix.Length && prefix[cursor] is ' ' or '\t') cursor++;
+                }
+            }
+            if (step.Kind != ContainerKind.Item) continue;
+            if (step.IsStart)
+            {
+                var marker = ListPrefix.Match(prefix[cursor..]);
+                int width = marker.Success ? ContentColumn(marker, Columns(marker.Groups["indent"].ValueSpan)) : 2;
+                if (widths.Count == item) widths.Add(width);
+                else widths[item] = width;
+                cursor += marker.Length;
+            }
+            else
+            {
+                int column = 0;
+                while (column < widths[item] && cursor < prefix.Length && prefix[cursor] is ' ' or '\t')
+                    column += prefix[cursor++] == '\t' ? 4 - column % 4 : 1;
+            }
+            item++;
+        }
+    }
+
+    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths)
+    {
+        if (b.Path.IsEmpty) { output.Append(value); return; }
+        var (first, rest) = Prefixes(b, widths: widths);
+        bool keep = b.Source != null && !b.Margins.IsEmpty && b.OriginalPrefix == Prefixes(b).First;
+        // 원문에 모든 번호가 1이어도 첫 항목을 복사해 새 목록을 시작하면 실제 번호를 써야 한다.
+        if (keep && b.IsList && b.Path[^2].IsStart && b.Marker is { Ordered: true } &&
+            ListPrefix.Match(b.Margins[0]).Groups["number"] is { Success: true } number &&
+            int.Parse(number.Value) != b.Number) keep = false;
+        if (!keep && b.Source != null && b.IsList && !b.Margins.IsEmpty && !b.Quoted &&
+            ListPrefix.Match(b.Margins[0]) is { Success: true } original && original.Groups["number"].Success &&
+            b.Marker is { Ordered: true })
+        {
+            var gap = original.Groups["gap"].Value;
+            first = first[..^1] + gap;
+        }
+        if (b.Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true }))
+        {
+            MeasureItems(b, keep ? b.Margins[0] : first, widths);
+            rest = Prefixes(b, widths: widths, levels: b.Path.Length).Following;
+        }
+        int i = 0;
+        foreach (Match line in Lines.Matches(value))
+        {
+            if (line.Length == 0 && i > 0) break;
+            output.Append(keep && i < b.Margins.Length ? b.Margins[i] : i == 0 ? first : rest);
+            output.Append(line.Value);
+            i++;
+        }
+    }
+
     public static string Write(Document doc)
     {
         var output = new StringBuilder(doc.Preamble);
-        var path = new ListPath();
+        var widths = new List<int>();
         for (int i = 0; i < doc.Blocks.Count; i++)
         {
             var block = doc.Blocks[i];
+            string value;
             if (block.Cell != null)
             {
-                path.Visit(block);
-                WriteTableRow(output, doc, ref i);
-                block = doc.Blocks[i];
+                var row = new StringBuilder();
+                WriteTableRow(row, doc, ref i);
+                value = row.ToString();
             }
-            else if (block.IsList)
-                output.Append(SerializeList(block, doc.NewLine, path));
-            else
-            {
-                path.Visit(block);
-                if (block.Kind == Kind.Body && string.IsNullOrEmpty(block.Source) &&
-                    block.Text.AsSpan().Trim(' ').IsEmpty &&
-                    block.Content.Styles.All(s => s.Link == null && !s.Has(Mark.Code | Mark.Strike)))
-                {
-                    // 공백만 입력한 일반 문단도 가운데에서는 한 줄을 차지한다.
-                    if (i + 1 < doc.Blocks.Count) output.Append(SpaceEntity);
-                }
-                else
-                    output.Append(Serialize(block, doc.NewLine));
-            }
+            else if (block.IsList && block.Leaf == Kind.Body && block.Length == 0 && i + 1 < doc.Blocks.Count &&
+                doc.Blocks[i + 1].Path.Shared() == block.Path.Length && doc.Blocks[i + 1].Path.Length == block.Path.Length)
+                value = SpaceEntity;
+            else if (block.Leaf == Kind.Body && !block.IsList && (block.Kind != Kind.Quote ||
+                !block.Path[^1].IsStart || i + 1 < doc.Blocks.Count && doc.Blocks[i + 1].Path.Shared() >= block.Path.Length) &&
+                string.IsNullOrEmpty(block.Source) && block.Text.AsSpan().Trim(' ').IsEmpty &&
+                block.Content.Styles.All(s => s.Link == null && !s.Has(Mark.Code | Mark.Strike)))
+                value = i + 1 < doc.Blocks.Count || !block.Path.IsEmpty ? SpaceEntity : "";
+            else value = Serialize(block, doc.NewLine);
             bool last = i == doc.Blocks.Count - 1;
-            // 파일 끝은 닫는 펜스를 대신한다. 원문 뒤에 다른 블록이 생긴 경우에만 직접 닫는다.
-            if (!last && block.Source != null && block.UnclosedFence is { } marker)
-                output.Append(doc.NewLine).Append(marker);
-            if (!last && block.IsList && block.Length == 0 && doc.Blocks[i + 1].Depth > block.Depth &&
-                block.Eol is not ("\n" or "\r\n" or "\r"))
+            if (!last && block.Source != null && block.UnclosedFence is { } fence)
+                value += doc.NewLine + fence;
+            WriteMargins(output, block, value, widths);
+            var left = doc.Blocks[i];
+            if (last) { output.Append(left.Eol); continue; }
+            var right = doc.Blocks[i + 1];
+            string gap = left.Eol.Length == 0 ? doc.NewLine : left.Eol;
+            bool single = gap is "\n" or "\r\n" or "\r";
+            if (left.IsList && left.Length == 0 && right.Path.Shared() >= left.Path.Length &&
+                right.Path.Length > left.Path.Length) gap = doc.NewLine;
+            else if (single && NeedsParagraphGap(left, right)) gap += gap;
+
+            // 구분용 빈 줄은 양쪽에 공통인 인용 안에 놓는다. 별개의 인용 사이에서는 완전히 비운다.
+            var separator = Prefixes(right, right.Path.Shared(), widths).Following.TrimEnd();
+            if (gap.Contains('>') || separator.Length > 0)
             {
-                output.Append(doc.NewLine);
-                continue;
+                var breaks = Lines.Matches(gap);
+                for (int n = 0; n < breaks.Count - 1; n++)
+                {
+                    var line = breaks[n];
+                    if (n > 0)
+                    {
+                        var raw = line.Groups[1].Value;
+                        output.Append(raw.Count(c => c == '>') == separator.Count(c => c == '>') ? raw : separator);
+                    }
+                    output.Append(line.Groups[2].Value);
+                }
             }
-            output.Append(block.Eol);
-            if (!last && block.Eol is "\n" or "\r\n" or "\r" && NeedsParagraphGap(block, doc.Blocks[i + 1], path))
-                output.Append(block.Eol);
+            else output.Append(gap);
         }
         return output.ToString();
     }
 
-    // GFM에서 빈 항목과 1 이외의 번호는 앞 문단을 바로 끊지 못한다.
     private static bool NeedsListGap(Block left, Block right) =>
         right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth) &&
         (right.Kind == Kind.Number && right.Number != 1 || right.Length == 0 && right.Kind != Kind.Task);
 
-    private static bool NeedsParagraphGap(Block left, Block right, ListPath path)
+    private static bool NeedsParagraphGap(Block left, Block right)
     {
         if (left.Cell != null && right.Cell is { Header: false }) return false;
+        if (left.Cell != null && right.Cell is { First: true }) return true;
         if (left.Cell != null || right.Cell != null) return left.Source == null || right.Source == null;
-        // 내어쓰기만으로 기존 형제가 새 부모와 자식이 될 수 있다. 원래 붙어 있던 원문만 예외로 둔다.
         if (NeedsListGap(left, right))
-            return !right.OriginalTightStart || left.Source == null || right.Source == null || right.OriginalNumber != right.Number ||
-                right.OriginalParentColumn != path.ParentColumn(right.Depth);
-        if (right.Kind != Kind.Body) return false;
-        if (left.Source == null || right.Source == null)
-            return left.Kind is Kind.Body or Kind.Quote || left.IsList;
-
-        // 붙여넣으면 서로 다른 원문이 새로 이웃할 수 있다. 읽을 때 두 줄이 합쳐지는
-        // 경우만 띄워서 표의 행이나 들여쓴 코드 사이의 개행은 그대로 둔다.
-        return Continues(left.Kind, left.Lines.IsEmpty ? left.Source : left.Lines[^1].Raw,
+            return !right.OriginalTightStart || left.Source == null || right.Source == null ||
+                right.OriginalPrefix != Prefixes(right).First;
+        if (right.Leaf != Kind.Body || right.Path.Shared() < right.Path.Length)
+        {
+            int shared = right.Path.Shared();
+            return shared < right.Path.Length && shared < left.Path.Length &&
+                right.Path[shared].Kind == ContainerKind.Quote && left.Path[shared].Kind == ContainerKind.Quote;
+        }
+        if (left.Leaf != Kind.Body) return false;
+        if (left.Source == null || right.Source == null) return true;
+        return Continues(left.Lines.IsEmpty ? left.Source : left.Lines[^1].Raw,
             right.Lines.IsEmpty ? right.Source : right.Lines[0].Raw);
     }
 
-    private static string SerializeList(Block b, string nl, ListPath path)
-    {
-        int parent = path.ParentColumn(b.Depth);
-        if (b.Source is not { } source)
-        {
-            int column = parent + (b.Kind == Kind.Number ? b.NumberMarker.Length + 1 : 2);
-            path.Visit(b, column);
-            return Serialize(b, nl, parent, column);
-        }
-
-        // 같은 항목을 옮기거나 번호가 바뀌어도 원문의 기호, 본문, 개행은 그대로 둔다.
-        var match = ListPrefix.Match(source);
-        var margin = match.Groups["indent"];
-        int indent = Columns(margin.ValueSpan);
-        int oldColumn = ContentColumn(match, indent);
-        var number = match.Groups["number"];
-        if (number.Success && (b.Number != b.OriginalNumber ||
-            !path.ContinuesNumber(b.Depth, b.NumberDelimiter) && int.Parse(number.Value) != b.Number))
-            source = source[..number.Index] + b.Number + source[(number.Index + number.Length)..];
-        if (parent != b.OriginalParentColumn || path.DepthAt(indent) != b.Depth)
-        {
-            indent = parent;
-            source = new string(' ', indent) + source[margin.Length..];
-        }
-        int newColumn = ContentColumn(ListPrefix.Match(source), indent);
-        path.Visit(b, newColumn);
-        if (oldColumn == newColumn) return source;
-        // 9.에서 10.으로 넘어가는 경우처럼 본문 시작 열이 달라지면 이어지는 줄도 맞춘다.
-        return Regex.Replace(source, @"(?<=[\r\n])[ \t]+", m =>
-            new string(' ', newColumn + Math.Max(0, Columns(m.ValueSpan) - oldColumn)));
-    }
-
-    private static string Serialize(Block b, string nl, int indent = 0, int column = 0)
+    private static string Serialize(Block b, string nl)
     {
         if (b.Source is { } source) return source;
-        if (b.Kind == Kind.Rule) return "---";
-        if (b.Kind == Kind.Code)
+        if (b.Leaf == Kind.Rule) return "---";
+        if (b.Leaf == Kind.Code)
         {
             string fence = new('`', Math.Max(3, LongestTick(b.Text) + 1));
             return fence + b.Language + nl + b.Text.Replace("\n", nl) + nl + fence;
         }
-        string prefix = b.Kind switch
-        {
-            >= Kind.H1 and <= Kind.H6 => new string('#', b.Kind - Kind.H1 + 1) + " ",
-            Kind.Quote => "> ",
-            Kind.Bullet => "- ",
-            Kind.Number => b.NumberMarker + " ",
-            Kind.Task => b.Done ? "- [x] " : "- [ ] ", _ => ""
-        };
-        string continuation = b.Kind == Kind.Quote ? "> " : new string(' ', column);
-        var output = new StringBuilder().Append(' ', indent).Append(prefix);
+        string continuation = "";
+        var output = new StringBuilder();
+        if (b.Leaf is >= Kind.H1 and <= Kind.H6) output.Append('#', b.Leaf - Kind.H1 + 1).Append(' ');
         int start = 0;
         foreach (var line in b.Lines)
         {
@@ -530,14 +724,14 @@ public static partial class Markdown
                 // 수정하지 않은 줄 앞의 원래 줄 경계를 복원한다.
                 int boundary = line.Start - 1;
                 if (boundary == start || char.IsWhiteSpace(b.Text[boundary - 1])) continue;
-                WriteInline(output, b.Content.Slice(start, boundary - start), nl, b.Kind, continuation);
+                WriteInline(output, b.Content.Slice(start, boundary - start), nl, b.Leaf, continuation);
                 if (b.Text[boundary] == '\n') output.Append("  ");
                 output.Append(nl);
             }
             output.Append(line.Raw).Append(line.Eol);
             start = line.Start + line.Length + (line.Eol.Length > 0 ? 1 : 0);
         }
-        if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b.Kind, continuation);
+        if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b.Leaf, continuation);
         return output.ToString();
     }
 
@@ -710,6 +904,11 @@ public static partial class Markdown
                 for (int i = 0; i < s.Length; i++)
                 {
                     char c = s[i];
+                    if (!cell && c == '\t' && (a + i == 0 || a + i == rich.Length - 1))
+                    {
+                        output.Append(TabEntity);
+                        continue;
+                    }
                     if (spaces?[a + i] == true)
                     {
                         output.Append(SpaceEntity);
@@ -728,7 +927,7 @@ public static partial class Markdown
                         }
                     }
                     if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i) || ReadImageTag(s, i, out _) != null)) ||
-                        (c == '&' && (s.AsSpan(i).StartsWith(SpaceEntity) || cell && s.AsSpan(i).StartsWith(TabEntity)))) output.Append('\\');
+                        (c == '&' && (s.AsSpan(i).StartsWith(SpaceEntity) || s.AsSpan(i).StartsWith(TabEntity)))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c) ||
                         (c == '!' && i == s.Length - 1 && z < rich.Length && rich.Styles[z].Link != null && ink.Link == null))
                         output.Append('\\');

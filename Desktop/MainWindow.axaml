@@ -165,7 +165,7 @@
                 AutomationProperties.Name="목록 들여쓰기" ToolTip.Tip="목록 들여쓰기   Tab">
           <Path Classes="icon" StrokeLineCap="Round" Data="M4 5H20 M11 10H20 M11 14H20 M4 19H20 M4 9L7 12L4 15" />
         </Button>
-        <ToggleButton Grid.Column="18" Name="QuoteButton" Classes="tool" IsEnabled="{Binding !InTable}" Command="{Binding ToggleBlock}"
+        <ToggleButton Grid.Column="18" Name="QuoteButton" Classes="tool" Command="{Binding ToggleBlock}"
                       CommandParameter="{x:Static local:Kind.Quote}" IsChecked="{Binding Quote, Mode=OneWay}"
                       AutomationProperties.Name="인용문" ToolTip.Tip="인용문">
           <Path Classes="icon" StrokeThickness="0" Fill="{Binding $parent[Button].Foreground}"

@@ -112,6 +112,35 @@ public sealed partial class EditorSurface
     private Size arrangedSize;
     private Rect viewport;
     private double searchInset;
+    private readonly List<(int Start, int End, Rect Box)> quotes = [];
+    private readonly List<(int Index, ItemMarker Marker, double X)> markers = [];
+
+    // 경로 순서대로 여백을 배정하고 시작 블록에서만 장식을 배치한다.
+    private (double Left, double Width) ContainerBounds(int index, double x, double width)
+    {
+        var block = Editor.Doc.Blocks[index];
+        double end = x + width;
+        int item = 0;
+        for (int d = 0; d < block.Path.Length; d++)
+        {
+            var step = block.Path[d];
+            if (step.Kind == ContainerKind.Quote)
+            {
+                if (step.IsStart)
+                    quotes.Add((index, Editor.Doc.ContainerEnd(index, d), new Rect(x, 0, Math.Max(40, end - x), 0)));
+                x += 19;
+                end -= 19;
+            }
+            if (step.Kind == ContainerKind.Item)
+            {
+                var marker = block.Markers[item++];
+                x += marker.Ordered ? Math.Max(31, marker.Number.ToString().Length * 10 + 16) : 31;
+                if (step.IsStart) markers.Add((index, marker, x));
+            }
+        }
+        return (x, Math.Max(40, end - x));
+    }
+
     private double scroll, maxScroll, publishedOffset, publishedMaximum;
     private bool reveal = true;
 
@@ -197,28 +226,31 @@ public sealed partial class EditorSurface
         double x = Math.Round(viewport.Center.X - width / 2);
         double y = viewport.Top + Math.Max(39, searchInset + 15);
         rows.Clear();
+        quotes.Clear();
+        markers.Clear();
         int pos = 0;
         for (int index = 0; index < Editor.Doc.Blocks.Count; index++)
         {
             var block = Editor.Doc.Blocks[index];
+            var (left, available) = ContainerBounds(index, x, width);
+            if (block.Path.Any(s => s is { Kind: ContainerKind.Quote, IsStart: true })) y += 14;
             if (block.Cell != null)
             {
                 var table = TableRange.At(Editor.Doc, index);
-                LayoutTable(table, x, width, ref pos, ref y);
+                LayoutTable(table, left, available, ref pos, ref y);
                 index = table.End - 1;
                 continue;
             }
-            bool panel = block.Kind is Kind.Quote or Kind.Code;
+            bool panel = block.Kind == Kind.Code;
             var figure = SlotFor(block);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
-            double indent = block.IsList ? Math.Min(31 + 28d * block.Depth, Math.Max(31, width - 100))
-                : panel && figure == null ? 19 : 0;
-            double w = Math.Max(40, width - indent - (panel && figure == null ? 19 : 0));
+            double indent = panel && figure == null ? 19 : 0;
+            double w = Math.Max(40, available - indent * 2);
             var layout = Layout(block, figure == null ? w : Math.Max(20, w - 24));
             if (panel) y += 14;
             if (IsHeading(block) && pos > 0) y += 20;
-            rows.Add(new(block, layout, pos, x + indent, y, w, figure));
-            y += Math.Ceiling(rows[^1].Height) + (panel ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10);
+            rows.Add(new(block, layout, pos, left + indent, y, w, figure));
+            y += Math.Ceiling(rows[^1].Height) + (panel || block.Quoted ? 21 : block.Kind == Kind.Body ? 16 : block.IsList ? 7 : 10);
             pos += block.Length + 1;
         }
         double maximum = Math.Max(0, y + 80 - viewport.Bottom);

@@ -122,7 +122,7 @@ static class Formatting
         }
         var quote = new Editor(Markdown.Read("> 인용"));
         quote.Enter();
-        Eq(Markdown.Write(quote.Doc), "> \n\n> 인용", "인용 시작에서 나눠도 두 인용 문단 유지");
+        Eq(Markdown.Write(quote.Doc), "> &nbsp;\n>\n> 인용", "인용 시작에서 나눠도 한 인용 안에 두 문단 유지");
     }
 
     public static void Window(MainWindow window, Action<string> open,

@@ -27,7 +27,7 @@ internal sealed class RecoveryFile : IDisposable
         var entry = zip.GetEntry("header.json") ?? throw new InvalidDataException();
         using var stream = entry.Open();
         var header = JsonSerializer.Deserialize<RecoveryHeader>(stream);
-        if (header is not { Version: 1, Name.Length: > 0 }) throw new InvalidDataException();
+        if (header is not { Version: 1 or 2, Name.Length: > 0 }) throw new InvalidDataException();
         return header;
     }
 
@@ -42,7 +42,11 @@ internal sealed class RecoveryFile : IDisposable
     internal RecoveryPoint Read()
     {
         using var zip = ZipFile.OpenRead(Path);
-        return new(Header(zip), RecoveryFormat.Read(zip));
+        var header = Header(zip);
+        var document = RecoveryFormat.Read(zip, header.Version);
+        if ((uint)header.Anchor > document.Text.Length || (uint)header.Caret > document.Text.Length)
+            throw new InvalidDataException("복구본의 선택 위치가 문서 밖입니다.");
+        return new(header, document);
     }
 
     internal void Write(RecoveryPoint point)
@@ -50,7 +54,7 @@ internal sealed class RecoveryFile : IDisposable
         AtomicFile.Write(Path, stream =>
         {
             using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
-            using (var header = zip.CreateEntry("header.json").Open()) JsonSerializer.Serialize(header, point.Header);
+            using (var header = zip.CreateEntry("header.json").Open()) JsonSerializer.Serialize(header, point.Header with { Version = 2 });
             RecoveryFormat.Write(zip, point.Document);
         }, tmp =>
         {
@@ -152,7 +156,7 @@ internal sealed class RecoveryStore : IDisposable
         if (editor.Composition != null || ReferenceEquals(observed, editor.Doc)) return;
         if (!dirty) { Clear(); return; }
         observed = editor.Doc;
-        pending = new(new(1, name, path, bom, editor.Anchor, editor.Caret), editor.Doc);
+        pending = new(new(2, name, path, bom, editor.Anchor, editor.Caret), editor.Doc);
         // 계속 입력하는 동안에도 첫 변경에서 2초가 지나면 기록한다.
         Schedule();
     }

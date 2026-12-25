@@ -18,7 +18,7 @@ public sealed partial class EditorSurface : Control
     private bool dragging;
     private (int Start, int End)? dragOrigin;
     private bool dragByParagraph;
-    private int? pressedTask;
+    private (int Index, int Level)? pressedTask;
     private string? pressedLink;
     private string? hoveredLink;
     private IPointer? pressedPointer;
@@ -141,16 +141,14 @@ public sealed partial class EditorSurface : Control
         e.Handled = true;
     }
 
-    private int? TaskAt(Point point)
+    private (int Index, int Level)? TaskAt(Point point)
     {
         EnsureRows();
         if (!viewport.Contains(point)) return null;
-        for (int i = 0; i < rows.Count; i++)
+        foreach (var (index, marker, x) in markers)
         {
-            var row = rows[i];
-            if (row.Y > point.Y) break;
-            if (row.Block.Kind == Kind.Task && new Rect(row.X - 33, row.MarkerY - 13, 26, 26).Contains(point))
-                return i;
+            if (marker.Done != null && new Rect(x - 33, rows[index].MarkerY - 13, 26, 26).Contains(point))
+                return (index, marker.Level);
         }
         return null;
     }
@@ -336,8 +334,8 @@ public sealed partial class EditorSurface : Control
             ShowLinkHint(null);
             Model.OpenLink(link);
         }
-        else if (task is int index && TaskAt(e.GetPosition(this)) == index)
-            Editor.Check(index);
+        else if (task is { } hit && TaskAt(e.GetPosition(this)) == hit)
+            Editor.Check(hit.Index, hit.Level);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -355,7 +353,7 @@ public sealed partial class EditorSurface : Control
         {
             if (ctrl && e.Key is Key.B or Key.I or Key.E or Key.K or Key.X or Key.Z or Key.Y or Key.F or Key.H)
                 e.Handled = true;
-            if (e.Key == Key.Tab && (Editor.Current.IsList || Editor.Current.Cell != null)) e.Handled = true;
+            if (e.Key == Key.Tab && (Editor.Current.InList || Editor.Current.Cell != null)) e.Handled = true;
             return;
         }
         if (e.Key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl) return;
@@ -396,7 +394,7 @@ public sealed partial class EditorSurface : Control
             case Key.Tab when !ctrl && Editor.Current.Cell != null:
                 Editor.TabCell(shift);
                 break;
-            case Key.Tab when !ctrl && Editor.Current.IsList:
+            case Key.Tab when !ctrl && Editor.Current.InList:
                 if (shift) Command(Model.Outdent);
                 else Command(Model.Indent);
                 return;

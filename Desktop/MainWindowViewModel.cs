@@ -106,10 +106,10 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     public bool InTable => Editor.Current.Cell != null;
     public bool CanUseTable => InTable || Editor.CanInsertTable;
     public string TableActionLabel => InTable ? "표 편집" : "표 삽입";
-    public bool Bullet => Editor.Current.Kind == Kind.Bullet;
-    public bool Number => Editor.Current.Kind == Kind.Number;
-    public bool TaskList => Editor.Current.Kind == Kind.Task;
-    public bool Quote => Editor.Current.Kind == Kind.Quote;
+    public bool Bullet => Editor.Current.Marker?.Style == Kind.Bullet;
+    public bool Number => Editor.Current.Marker?.Style == Kind.Number;
+    public bool TaskList => Editor.Current.Marker?.Style == Kind.Task;
+    public bool Quote => Editor.Current.Quoted;
     public string ParagraphStyle => Editor.Current.IsMermaid ? "Mermaid" : Title(Editor.Current.Kind);
     public string DiagramAction => Editor.Current.IsMermaid ? "Mermaid 편집" : "Mermaid 삽입";
     public string ImageAction => Editor.SelectedImage != null ? "이미지 편집" : "이미지 삽입";
@@ -188,7 +188,11 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     public void Indent() => Edit(() => Editor.Indent());
     public void Outdent() => Edit(() => Editor.Indent(outdent: true));
     public void SetStyle(Kind kind) => Edit(() => Editor.SetKind(kind));
-    public void ToggleBlock(Kind kind) => Edit(() => Editor.SetKind(Editor.Current.Kind == kind ? Kind.Body : kind));
+    public void ToggleBlock(Kind kind) => Edit(() =>
+    {
+        if (kind == Kind.Quote) Editor.ToggleQuote();
+        else Editor.SetKind(Editor.Current.Kind == kind ? Kind.Body : kind);
+    });
 
     public void EditLink() => Edit(() =>
     {

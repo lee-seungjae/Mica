@@ -18,9 +18,14 @@ public static class RecoveryFormat
         string? DocumentName = null);
     private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
-    private sealed record Paragraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
+    private sealed record OldParagraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
         bool Done, int Number, string Language, int Depth, ImmutableArray<SourceLine> Lines, Cell? Cell,
         string? UnclosedFence, char NumberDelimiter, int OriginalNumber, int OriginalParentColumn, bool OriginalTightStart);
+    private sealed record OldBody(string NewLine, string Preamble, OldParagraph[] Blocks);
+    private sealed record Paragraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source, string Language,
+        ImmutableArray<SourceLine> Lines, string? UnclosedFence, bool OriginalTightStart,
+        ImmutableArray<PathStep> Path, ImmutableArray<string> Margins, string? OriginalPrefix,
+        string? Divider, string? Extra);
     private sealed record Body(string NewLine, string Preamble, Paragraph[] Blocks);
 
     public static void Write(ZipArchive archive, Document document)
@@ -44,16 +49,53 @@ public static class RecoveryFormat
             return new(image.Alt, image.Target, image.Title, image.Directory, image.Width, data, image.DocumentName);
         }
 
-        var blocks = document.Blocks.Select(b => new Paragraph(b.Kind, b.Text,
+        var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
             b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Link,
-                SaveImage(r.Style.Image))).ToArray(), b.Eol, b.Source, b.Done, b.Number, b.Language, b.Depth, b.Lines,
-            b.Cell is { } c ? new(c.Column, c.Header, c.Alignment, c.Divider, c.Extra) : null,
-            b.UnclosedFence, b.NumberDelimiter, b.OriginalNumber, b.OriginalParentColumn, b.OriginalTightStart)).ToArray();
+                SaveImage(r.Style.Image))).ToArray(), b.Eol, b.Source, b.Language,
+            b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
+            b.Divider, b.Extra)).ToArray();
         using var output = archive.CreateEntry("document.json", CompressionLevel.Fastest).Open();
         JsonSerializer.Serialize(output, new Body(document.NewLine, document.Preamble, blocks));
     }
 
-    public static Document Read(ZipArchive archive)
+    private static Body Upgrade(OldBody old)
+    {
+        var shapes = old.Blocks.Select(b =>
+        {
+            if (b == null || b.Depth < 0 || (b.Kind == Kind.Cell) != (b.Cell != null))
+                throw new InvalidDataException();
+            return new ContainerPaths.Legacy(b.Kind, b.Depth, b.Number, b.NumberDelimiter, b.Done, b.Source,
+                b.Cell is { } c ? new(c.Column, c.Header, c.Alignment) : null);
+        }).ToArray();
+        var paths = ContainerPaths.FromLegacy(shapes);
+        var reader = new PathReader();
+        var blocks = new Paragraph[shapes.Length];
+        for (int i = 0; i < blocks.Length; i++)
+        {
+            var b = old.Blocks[i];
+            var path = paths[i];
+            reader.Visit(i, path, b.Kind == Kind.Cell);
+            if (b.Cell is { } cell)
+            {
+                int offset = i - reader.Start(0), columns = reader[0].Columns!.Value.Length;
+                if (cell.Column != offset % columns || cell.Header != (offset < columns) ||
+                    !Enum.IsDefined(cell.Alignment)) throw new InvalidDataException();
+            }
+            var source = b.Source;
+            ImmutableArray<string> margins = [];
+            var kind = b.Kind;
+            if (shapes[i].IsList || kind == Kind.Quote)
+            {
+                if (source != null) (source, margins) = Markdown.SplitLegacySource(source, kind);
+                kind = Kind.Body;
+            }
+            blocks[i] = new(kind, b.Text, b.Runs, b.Eol, source, b.Language, b.Lines, b.UnclosedFence,
+                b.OriginalTightStart, path, margins, null, b.Cell?.Divider, b.Cell?.Extra);
+        }
+        return new(old.NewLine, old.Preamble, blocks);
+    }
+
+    public static Document Read(ZipArchive archive, int? version = null)
     {
         var images = new Dictionary<int, ImmutableArray<byte>>();
         DocumentImage? LoadImage(Picture? picture)
@@ -80,12 +122,17 @@ public static class RecoveryFormat
         }
 
         using var source = archive.GetEntry("document.json")?.Open() ?? throw new InvalidDataException();
-        var body = JsonSerializer.Deserialize<Body>(source, ReadOptions) ?? throw new InvalidDataException();
+        using var json = JsonDocument.Parse(source);
+        var root = json.RootElement;
+        bool legacy = version == 1 || version == null && root.TryGetProperty("Blocks", out var saved) &&
+            saved.ValueKind == JsonValueKind.Array && saved.GetArrayLength() > 0 && saved[0].TryGetProperty("Depth", out _);
+        var body = legacy ? Upgrade(root.Deserialize<OldBody>(ReadOptions) ?? throw new InvalidDataException())
+            : root.Deserialize<Body>(ReadOptions) ?? throw new InvalidDataException();
         if (body.Blocks.Length == 0 || body.NewLine is not ("\n" or "\r" or "\r\n")) throw new InvalidDataException();
         var blocks = ImmutableList.CreateBuilder<Block>();
         foreach (var b in body.Blocks)
         {
-            if (b == null || !Enum.IsDefined(b.Kind) || (b.Kind == Kind.Cell) != (b.Cell != null) || b.Depth < 0 ||
+            if (b == null || !Enum.IsDefined(b.Kind) || b.Margins.IsDefault || b.Margins.Any(m => m == null) ||
                 b.Lines.IsDefault || b.Lines.Any(line => line.Start < 0 || line.Length < 0 ||
                     line.Start > b.Text.Length - line.Length))
                 throw new InvalidDataException();
@@ -100,30 +147,14 @@ public static class RecoveryFormat
             }
             if (styles.Count != b.Text.Length) throw new InvalidDataException();
             blocks.Add(new Block(b.Kind, new Rich(b.Text, styles.MoveToImmutable()), b.Eol, b.Source,
-                b.Done, b.Number, b.Language, b.Depth)
+                b.Language)
             {
-                Lines = b.Lines, UnclosedFence = b.UnclosedFence, NumberDelimiter = b.NumberDelimiter,
-                OriginalNumber = b.OriginalNumber, OriginalParentColumn = b.OriginalParentColumn,
-                OriginalTightStart = b.OriginalTightStart,
-                Cell = b.Cell is { } c ? new(c.Column, c.Header, c.Alignment) { Divider = c.Divider, Extra = c.Extra } : null
+                Path = b.Path, Lines = b.Lines, UnclosedFence = b.UnclosedFence,
+                OriginalTightStart = b.OriginalTightStart, OriginalPrefix = b.OriginalPrefix,
+                Margins = b.Margins, Divider = b.Divider, Extra = b.Extra
             });
         }
         var document = new Document(blocks.ToImmutable(), body.NewLine, body.Preamble);
-        // 손상된 표가 편집 화면에서 잘못된 셀을 참조하지 않도록 행과 열을 먼저 검사한다.
-        for (int i = 0; i < document.Blocks.Count; i++)
-        {
-            if (document.Blocks[i].Cell is not { } first) continue;
-            if (!first.First) throw new InvalidDataException();
-            var table = TableRange.At(document, i);
-            if ((table.End - i) % table.Columns != 0) throw new InvalidDataException();
-            for (int j = i; j < table.End; j++)
-            {
-                var cell = document.Blocks[j].Cell!;
-                if (cell.Column != (j - i) % table.Columns || cell.Header != (j - i < table.Columns) ||
-                    !Enum.IsDefined(cell.Alignment)) throw new InvalidDataException();
-            }
-            i = table.End - 1;
-        }
-        return document;
+        return legacy ? Markdown.WithOriginalPrefixes(document) : document;
     }
 }
