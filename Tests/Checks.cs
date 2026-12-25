@@ -264,6 +264,24 @@ static class Checks
         Eq(Markdown.Write(hard.Doc), "한  \n\\<b>", "강제 개행 뒤 태그가 별도 블록으로 갈리지 않음");
         Verify(hard);
 
+        foreach (var (left, right, expected) in new[]
+        {
+            (Mark.Italic, Mark.Strike, "_나무_<del>글</del>"),
+            (Mark.Strike, Mark.Italic, "<del>나무</del>_글_"),
+            (Mark.Bold, Mark.Strike, "**나무**<del>글</del>"),
+            (Mark.Strike, Mark.Bold, "<del>나무</del>**글**"),
+            (Mark.Bold, Mark.Bold | Mark.Strike, "**나무~~글~~**")
+        })
+        {
+            var editor = Type("나무글");
+            editor.Select(0, 2);
+            editor.Toggle(left);
+            editor.Select(2, 3);
+            editor.Toggle(right);
+            Eq(Markdown.Write(editor.Doc), expected, "GFM에서 인접한 취소선과 강조 기호를 글자로 남기지 않음");
+            Verify(editor);
+        }
+
         var slash = Type(@"**\**");
         Eq(slash.Doc.Text, @"\", "역슬래시 하나를 굵게 입력");
         Eq(slash.Current.Content.Styles.Single().Marks, Mark.Bold, "역슬래시의 굵게 서식");

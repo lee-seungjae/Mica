@@ -823,7 +823,7 @@ public static partial class Markdown
 
     // 서식이 교차하면 같은 서식도 여러 쌍으로 나뉜다. 각 쌍의 실제 이웃을 보고
     // 공백이나 구두점 때문에 마크다운 기호가 문자로 남는 경계만 바꾼다.
-    private static void ResolveMarkers(List<string> parts, int open, int close)
+    private static void ResolveMarkers(List<string> parts, int open, int close, HashSet<int>? switches)
     {
         string marker = parts[open];
         if (marker == "[") return;
@@ -837,7 +837,10 @@ public static partial class Markdown
         static bool Invalid(char outside, char inside) =>
             char.IsWhiteSpace(inside) || (Word(outside) && Punctuation(inside));
 
-        if (!Invalid(left, first) && !Invalid(right, last))
+        // GFM에서 _나무_~~글~~처럼 서식이 바로 교대하면 강조 기호가 본문에 남을 수 있다.
+        // 바깥 서식 안에서 취소선만 켜거나 끈 경우에는 기존 마크다운 기호를 유지한다.
+        bool adjacent = marker == "~~" && switches != null && (switches.Contains(open) || switches.Contains(close + 1));
+        if (!adjacent && !Invalid(left, first) && !Invalid(right, last))
         {
             if (marker != "_" || (!Word(left) && !Word(right))) return;
             // 단어 안에서는 밑줄 대신 별표를 쓸 수 있지만 굵게 기호와 붙으면 모호해진다.
@@ -859,6 +862,7 @@ public static partial class Markdown
         var output = new StringBuilder();
         var parts = new List<string>();
         var openings = new Stack<int>();
+        HashSet<int>? switches = null;
         var pairs = new List<(int Open, int Close)>();
         var active = new List<(string Open, string Close)>();
         void Update(List<(string Open, string Close)> next)
@@ -870,6 +874,9 @@ public static partial class Markdown
                 pairs.Add((openings.Pop(), parts.Count));
                 parts.Add(active[i].Close);
             }
+            if (shared < active.Count && shared < next.Count &&
+                (active[shared].Open == "~~" || next[shared].Open == "~~"))
+                (switches ??= []).Add(parts.Count);
             for (int i = shared; i < next.Count; i++)
             {
                 openings.Push(parts.Count);
@@ -944,7 +951,7 @@ public static partial class Markdown
             parts.Add(output.ToString());
         }
         Update([]);
-        foreach (var (open, close) in pairs) ResolveMarkers(parts, open, close);
+        foreach (var (open, close) in pairs) ResolveMarkers(parts, open, close, switches);
         return string.Concat(parts);
     }
 }
