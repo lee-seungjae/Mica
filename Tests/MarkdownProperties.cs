@@ -4,6 +4,13 @@ using Mica;
 
 internal static class MarkdownProperties
 {
+    private const Mark OptionalSpaceMarks = Mark.Bold | Mark.Italic;
+
+    // 공백만 입력한 일반 문단은 빈 문단이 된다. 링크나 눈에 보이는 서식이 있으면 그대로 비교한다.
+    private static bool EmptyParagraph(Block block) =>
+        block.Kind == Kind.Body && block.Text.AsSpan().Trim(' ').IsEmpty &&
+        block.Content.Styles.All(s => s.Link == null && (s.Marks & ~OptionalSpaceMarks) == 0);
+
     private sealed class Result
     {
         public HashSet<string> Errors { get; } = [];
@@ -35,7 +42,7 @@ internal static class MarkdownProperties
             // 마지막 빈 일반 문단 하나만 사라질 수 있다. 그 앞의 블록은 모두 검사한다.
             stage = "비교";
             result.LastEmptyOmitted = doc.Blocks.Count == read.Blocks.Count + 1 &&
-                doc.Blocks[^1] is { Kind: Kind.Body, Length: 0 };
+                EmptyParagraph(doc.Blocks[^1]);
             // 문단이 합쳐지거나 갈라지면 같은 인덱스가 다른 블록을 가리킨다.
             // 뒤로 밀린 항목을 서식이나 목록 번호 오류로 중복 보고하지 않는다.
             if (!result.LastEmptyOmitted && doc.Blocks.Count != read.Blocks.Count)
@@ -48,6 +55,11 @@ internal static class MarkdownProperties
                 if (before.Kind != after.Kind) result.Errors.Add("BlockKind");
                 else if (before.Depth != after.Depth || before.NumberMarker != after.NumberMarker || before.Done != after.Done ||
                          before.Language != after.Language) result.Errors.Add("BlockAttribute");
+                if (EmptyParagraph(before))
+                {
+                    if (after.Length != 0) result.Errors.Add("Text");
+                    continue;
+                }
                 if (before.Text != after.Text)
                 {
                     result.Errors.Add("Text");
@@ -60,8 +72,11 @@ internal static class MarkdownProperties
                     var a = before.Content.Styles[i];
                     var b = after.Content.Styles[i];
                     if (a.Link != b.Link) result.Errors.Add("Link");
-                    if (a.Marks != b.Marks)
-                        result.Errors.Add(char.IsWhiteSpace(before.Text[i]) ? "WhitespaceMarks" : "Marks");
+                    // 일반 공백의 굵게·기울임이 빠지는 경우만 허용한다. 새 서식이 생겨도 오류다.
+                    if (a.Marks == b.Marks) continue;
+                    if (before.Text[i] == ' ' && (b.Marks & ~a.Marks) == 0 &&
+                        ((a.Marks ^ b.Marks) & ~OptionalSpaceMarks) == 0) continue;
+                    result.Errors.Add(char.IsWhiteSpace(before.Text[i]) ? "WhitespaceMarks" : "Marks");
                 }
             }
         }
