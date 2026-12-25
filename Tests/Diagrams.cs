@@ -49,6 +49,26 @@ internal static class Diagrams
         edges.Select(Source.Length, edges.Doc.Start(2));
         edges.Insert("새 글");
         Eq(Markdown.Write(edges.Doc), Fenced + "\n\n새 글\n\n" + Fenced, "protect unselected diagram boundaries");
+        const string table = "| 가 | 나 |\n| --- | --- |\n| 다 | 라 |";
+        var between = Markdown.Read(Fenced + "\n\n" + table + "\n\n" + Fenced);
+        int left = Source.Length, right = between.Start(5);
+        foreach (var (start, end, expected) in new[]
+        {
+            (left, between.Text.Length, Fenced + "\n\n한"),
+            (right, 0, "한\n\n" + Fenced),
+            (left, right, Fenced + "\n\n한\n\n" + Fenced),
+            (left, between.Start(1) + 1, Fenced + "\n\n" + table.Replace("가", "한") + "\n\n" + Fenced)
+        })
+        {
+            var replace = new Editor(between);
+            replace.Select(start, end);
+            replace.Insert("한");
+            Eq(Markdown.Write(replace.Doc), expected, "표와 도표 경계의 선택만 교체");
+            replace.Undo();
+            Eq((replace.Doc, replace.Anchor, replace.Caret), (between, start, end), "표와 도표 사이 선택 복원");
+            replace.Paste(Markdown.Read("**한**"));
+            Eq(Markdown.Write(replace.Doc), expected.Replace("한", "**한**"), "서식 붙여넣기도 선택 밖 도표 원문 유지");
+        }
         var standalone = new Editor(Markdown.Read(Fenced));
         Eq(standalone.Step(true), Source.Length, "atomic right");
         Eq(standalone.Step(true, byWord: true), Source.Length, "단어 단위로 그림 오른쪽으로 이동");

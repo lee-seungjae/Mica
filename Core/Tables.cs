@@ -189,6 +189,8 @@ public sealed partial class Editor
             if (a == b && (i != first || inserted.Length == 0)) kept.Add(block);
             else
             {
+                // 선택에 포함된 도표를 대신해 입력한 글은 도표 소스가 아닌 본문에 둔다.
+                if (block.IsMermaid && a == 0 && b == block.Length) block = block.As(Kind.Body);
                 var content = block.Content.Slice(0, a);
                 if (i == first) content += inserted;
                 kept.Add(block.Edit(content + block.Content.Tail(b)));

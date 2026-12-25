@@ -15,9 +15,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             on ? new(On | mark, Off & ~mark) : new(On & ~mark, Off | mark);
     }
 
-    private record State(Document Doc, int Anchor, int Caret, TypingMarks Pending = default, Ink? ImeReplacement = null)
+    private record State(Document Doc, int Anchor, int Caret, TypingMarks Pending = default, State? ImeReplacement = null)
     {
-        // 선택을 지운 직후의 임시 서식은 실행 취소나 다시 실행으로 되살리지 않는다.
+        // 선택을 지운 직후의 임시 교체 정보는 실행 취소나 다시 실행으로 되살리지 않는다.
         public State WithoutImeReplacement() => ImeReplacement == null ? this : this with { ImeReplacement = null };
     }
     public event Action? Changed;
@@ -95,7 +95,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         {
             // 조합 중에는 임시 캐럿 위치와 관계없이 조합을 시작한 자리의 서식을 표시한다.
             var state = beforeComposition ?? Snapshot;
-            if (state.ImeReplacement is { } replacement) return replacement;
+            state = state.ImeReplacement ?? state;
             var (i, at) = state.Doc.Locate(Math.Min(state.Anchor, state.Caret));
             var line = state.Doc.Blocks[i];
             var styles = line.Content.Styles;
@@ -254,6 +254,19 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         return new(Doc.Change(i, count, left, right), from, from);
     }
 
+    // 도표는 한 덩어리로 선택된다. 양 끝에 걸쳤을 뿐 선택에 포함되지 않은 도표는 제외한다.
+    private (int First, int From, int Last, int To) TrimDiagramEdges(int first, int from, int last, int to)
+    {
+        if (first < last && from == Doc.Blocks[first].Length && Doc.Blocks[first].IsMermaid)
+        {
+            first++;
+            from = 0;
+        }
+        if (first < last && to == 0 && Doc.Blocks[last].IsMermaid)
+            to = Doc.Blocks[--last].Length;
+        return (first, from, last, to);
+    }
+
     private State Replace(string text, bool lineBreak = false) => Replace(Start, End, text, lineBreak);
 
     private State Replace(int from, int to, string text, bool lineBreak = false)
@@ -263,8 +276,12 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var (j, b) = doc.Locate(to);
         var first = doc.Blocks[i];
         var last = doc.Blocks[j];
-        if (first.Cell != null || last.Cell != null)
-            return ReplaceCells(i, a, j, b, Rich.Plain(text, lineBreak ? default : Style));
+        // 도표 가장자리에서 선택한 경우 실제로 교체할 첫 블록이나 마지막 블록이 표일 수 있다.
+        // 이때 일반 문단처럼 양 끝을 합치면 셀 일부만 남고 도표 원문도 바뀔 수 있다.
+        var range = TrimDiagramEdges(i, a, j, b);
+        if (doc.Blocks[range.First].Cell != null || doc.Blocks[range.Last].Cell != null)
+            return ReplaceCells(range.First, range.From, range.Last, range.To,
+                Rich.Plain(text, lineBreak ? default : Style));
         if (i < j && !first.IsMermaid && !last.IsMermaid && (first.Kind == Kind.Code || last.Kind == Kind.Code))
         {
             // 일반 입력도 IME의 선택 교체와 같이 삭제 후 남은 블록에 입력한다.
@@ -284,24 +301,19 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 return new(doc.Change(i, j - i + 1, first with { Eol = last.Eol }), from, from);
         }
         int insertion = from;
-        // 선택 범위가 도표 경계에서 시작하거나 끝나면 범위 밖의 도표를 합치지 않는다.
-        if (i < j && first.IsMermaid && a == first.Length)
+        if (i < j && (range.First != i || range.Last != j))
         {
-            if (i + 1 == j && last.IsMermaid && b == 0)
+            if (range.First == j && last.IsMermaid && b == 0)
             {
                 if (text.Length == 0) return Snapshot;
                 var between = new Block(Kind.Body, Rich.Plain(text), ParagraphGap);
                 int end = to + text.Length;
                 return new(doc.Change(j, 0, between), end, end);
             }
-            first = doc.Blocks[++i];
-            insertion++;
-            a = 0;
-        }
-        if (i < j && last.IsMermaid && b == 0)
-        {
-            last = doc.Blocks[--j];
-            b = last.Length;
+            if (range.First != i) insertion++;
+            (i, a, j, b) = range;
+            first = doc.Blocks[i];
+            last = doc.Blocks[j];
         }
         if (first.IsMermaid && from == to && first.Length > 0)
         {
@@ -341,10 +353,18 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var deleted = Replace("");
         // 보호된 블록 경계만 선택했다면 조합을 취소해도 되돌릴 삭제가 없다.
         if (ReferenceEquals(deleted, Snapshot)) return;
-        Apply(deleted with { ImeReplacement = Style });
+        Apply(deleted with { ImeReplacement = Snapshot.WithoutImeReplacement() });
     }
 
     public void EndImeReplacement() => Snapshot = Snapshot.WithoutImeReplacement();
+
+    // 표나 목록을 먼저 삭제하면 그 자리가 다른 셀이나 문단으로 바뀔 수 있다.
+    // 미리보기와 확정은 일반 입력처럼 원래 선택 범위에 적용하고, 취소할 때만 삭제 직후로 돌아간다.
+    private void ReplaceComposition(string text)
+    {
+        if (Snapshot.ImeReplacement is { } selected) Snapshot = selected;
+        Snapshot = Replace(text);
+    }
 
     public void Compose(string text, int a, int b)
     {
@@ -354,7 +374,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         // 입력기에 따라 선택 영역 삭제 요청 없이 바로 조합 문자가 들어오기도 한다.
         if (HasSelection) BeginImeReplacement();
         beforeComposition = Snapshot;
-        Snapshot = Replace(text);
+        ReplaceComposition(text);
         int from = Caret - text.Length;
         Composition = (from, from + text.Length);
         Select(from + Math.Clamp(a, 0, text.Length), from + Math.Clamp(b, 0, text.Length));
@@ -377,9 +397,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (text == "" && !HasSelection) return;
         text = text.ReplaceLineEndings("\n");
         bool typed = shortcuts && text.Length > 0 && !text.Contains('\n');
-        var next = Replace(text);
-        if (Snapshot.ImeReplacement != null) Snapshot = next;
-        else Apply(next, typed && !HasSelection);
+        if (Snapshot.ImeReplacement != null) ReplaceComposition(text);
+        else Apply(Replace(text), typed && !HasSelection);
         if (typed) InputRule();
     }
 
@@ -389,13 +408,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         var (first, from) = Doc.Locate(Start);
         var (last, to) = Doc.Locate(End);
-        if (first < last && from == Doc.Blocks[first].Length && Doc.Blocks[first].IsMermaid)
-        {
-            first++;
-            from = 0;
-        }
-        if (first < last && to == 0 && Doc.Blocks[last].IsMermaid)
-            to = Doc.Blocks[--last].Length;
+        (first, from, last, to) = TrimDiagramEdges(first, from, last, to);
         if (first < last && to == 0 && Doc.Blocks[last - 1].IsList)
             to = Doc.Blocks[--last].Length;
         var blocks = ImmutableList.CreateBuilder<Block>();
@@ -504,6 +517,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 if (k > 0 && !pictures) content += Rich.Plain(part.Cell is { Column: > 0 } ? "\t" : "\n");
                 content += part.Content;
             }
+            (i, a, j, b) = TrimDiagramEdges(i, a, j, b);
             Apply(ReplaceCells(i, a, j, b, content));
             return;
         }

@@ -192,6 +192,31 @@ static class Composition
         Key(PhysicalKey.KeyZ, ctrl);
         Expect(sample.Text);
 
+        const string withTable = "앞\n\n| 가 | 나 |\n| --- | --- |\n| 다 | 라 |\n\n## 뒤";
+        foreach (bool deleteFirst in new[] { false, true })
+        {
+            open(withTable);
+            var editor = view.Editor;
+            int tableStart = editor.Doc.Start(1), tableEnd = editor.Doc.Start(5) - 1;
+            editor.Select(tableEnd, tableStart);
+            if (deleteFirst) Start();
+            window.Ime.Compose("ㅎ", 1);
+            Checks.Eq(editor.CommittedInput.Text, "앞\n뒤", "표를 선택해 조합하면 먼저 표만 삭제");
+            Checks.Eq(editor.Doc.Text, "앞\nㅎ\n뒤", "표를 대체할 조합 문자는 다음 제목과 분리");
+            Preedit();
+            Commit("한");
+            Expect("앞\n한\n뒤");
+            Checks.Eq(Markdown.Write(editor.Doc), "앞\n\n한\n\n## 뒤", "표 위치에 본문을 쓰고 제목 유지");
+            Key(PhysicalKey.KeyZ, ctrl);
+            Checks.Eq(Markdown.Write(editor.Doc), withTable, "한 번에 원래 표 복원");
+            Checks.Eq((editor.Anchor, editor.Caret), (tableEnd, tableStart), "표를 역방향으로 선택한 상태 복원");
+            window.Ime.Compose("ㅎ", 1);
+            window.Ime.CancelComposition();
+            Expect("앞\n뒤");
+            Key(PhysicalKey.KeyZ, ctrl);
+            Checks.Eq(Markdown.Write(editor.Doc), withTable, "조합 취소 뒤 실행 취소로 표 복원");
+        }
+
         Reset();
         Key(PhysicalKey.End, KeyModifiers.None);
         Point At(int offset)
