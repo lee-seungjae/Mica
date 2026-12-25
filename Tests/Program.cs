@@ -222,6 +222,33 @@ Eq(window.StatusLabel.Text, "저장 완료", "saved status binding");
 Key(PhysicalKey.S, ctrl);
 Eq(Encoding.UTF8.GetString(output.ReadAllBytes()), "# 한\n\n**본문**", "save file");
 
+foreach (var (key, modifiers, mark) in new[]
+{
+    (PhysicalKey.I, ctrl, Mark.Italic),
+    (PhysicalKey.X, ctrl | RawInputModifiers.Shift, Mark.Strike)
+})
+{
+    Key(PhysicalKey.N, ctrl);
+    foreach (char ch in "**bold** plain") Text(ch.ToString());
+    ime.Selection = new TextSelection(2, 7);
+    Eq(workspace.Editor.SelectedText, "ld pl", "굵게와 일반 텍스트에 걸친 선택");
+    Key(key, modifiers);
+    var saved = new MemoryFile("overlap.md", "");
+    files.NextSave = saved;
+    Key(PhysicalKey.S, ctrl);
+    var markdown = Encoding.UTF8.GetString(saved.ReadAllBytes());
+    Eq(markdown, mark == Mark.Italic ? "**bo<em>ld</em>**<em> pl</em>ain" : "**bo~~ld~~**<del> pl</del>ain",
+        "공백을 포함한 서식 경계 저장");
+    files.NextOpen = saved;
+    Key(PhysicalKey.O, ctrl);
+    Eq(workspace.Editor.Doc.Text, "bold plain", "다시 열면 서식 기호 없이 표시");
+    for (int i = 0; i < 10; i++)
+    {
+        var expected = (i < 4 ? Mark.Bold : Mark.Plain) | (i is >= 2 and < 7 ? mark : Mark.Plain);
+        Eq(workspace.Editor.Current.Content.Styles[i].Marks, expected, $"다시 연 문서의 {i}번 문자 서식");
+    }
+}
+
 Key(PhysicalKey.N, ctrl);
 Text("첫 줄");
 var firstLine = workspace.GetCaretRect();

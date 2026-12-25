@@ -96,6 +96,7 @@ static class Checks
         whitespace.Select(0, 5);
         whitespace.Toggle(Mark.Italic);
         Eq(Markdown.Read(Markdown.Write(whitespace.Doc)).Text, "단어 강조", "multiple marks");
+        InlineRoundTrips();
         var literal = Type("# ");
         literal.Undo();
         Eq(Markdown.Read(Markdown.Write(literal.Doc)).Text, "# ", "literal prefix");
@@ -128,5 +129,67 @@ static class Checks
         Eq(Markdown.Write(multiple.Doc), "**하abc**\n\n**def**", "multi-line format");
         multiple.Undo();
         Eq(Markdown.Write(multiple.Doc), "하abc\n\ndef", "undo multi-line format");
+    }
+
+    private static void InlineRoundTrips()
+    {
+        static void Verify(Editor editor)
+        {
+            var saved = Markdown.Write(editor.Doc);
+            var reopened = Markdown.Read(saved);
+            Eq(reopened.Text, editor.Doc.Text, $"원문 복원 {saved}");
+            Eq(reopened.Blocks.Single().Content.Styles.SequenceEqual(editor.Current.Content.Styles),
+                true, $"공백을 포함한 글자별 서식 복원 {saved}");
+            Eq(Markdown.Write(reopened), saved, "재저장 시 원문 유지");
+        }
+
+        foreach (var (input, start, end, mark) in new[]
+        {
+            ("**bold** plain", 0, 4, Mark.Italic),
+            ("_italic_", 1, 3, Mark.Bold),
+            ("`code`", 1, 3, Mark.Bold),
+            ("**bold** plain", 2, 10, Mark.Italic),
+            ("**bold** plain", 2, 10, Mark.Strike),
+            ("앞 **굵게**  뒤쪽", 8, 3, Mark.Italic),
+            ("_기울임_ 글씨", 1, 5, Mark.Bold),
+            ("~~취소~~ 선", 1, 4, Mark.Italic),
+            ("**abcd**ef", 2, 5, Mark.Italic)
+        })
+        {
+            var editor = Type(input);
+            editor.Select(start, end);
+            editor.Toggle(mark);
+            Verify(editor);
+        }
+
+        var slash = Type(@"**\**");
+        Eq(slash.Doc.Text, @"\", "역슬래시 하나를 굵게 입력");
+        Eq(slash.Current.Content.Styles.Single().Marks, Mark.Bold, "역슬래시의 굵게 서식");
+        Eq(Markdown.Write(slash.Doc), @"**\\**", "닫는 별표 앞의 역슬래시 이스케이프");
+        Verify(slash);
+        foreach (var mark in new[] { Mark.Bold, Mark.Italic, Mark.Strike })
+        foreach (string text in new[] { @"\\", @"글\", @"\*", "**", "~~", "<em>문자</em>", "</strong>", "<del>" })
+        {
+            var editor = Type("");
+            editor.Insert(text, false);
+            editor.Select(0, text.Length);
+            editor.Toggle(mark);
+            Verify(editor);
+        }
+        Eq(Markdown.Parse(@"**a\**b**").Text, "a**b", "홀수 개의 역슬래시는 별표를 이스케이프");
+        Eq(Markdown.Parse("**a `**` b**").Text, "a ** b", "코드 속 별표는 바깥 서식을 닫지 않음");
+        Eq(Markdown.Parse("<em>한`</em>`글</em>").Text, "한</em>글", "코드 속 태그는 문자로 유지");
+        Eq(Markdown.Parse("<em>미완성").Text, "<em>미완성", "짝이 없는 태그 보존");
+        Eq(Markdown.Parse(@"<del> \<del>남김\</del></del>").Text, " <del>남김</del>", "이스케이프한 태그 보존");
+        var link = new Editor(Markdown.Read("[**bold** plain](https://example.org)"));
+        link.Select(2, 7);
+        link.Toggle(Mark.Italic);
+        Verify(link);
+        var lines = new Editor(Markdown.Read("__첫 줄__  \r\n**bold** plain\r\n마지막 _줄_\n"));
+        int offset = lines.Doc.Text.IndexOf("bold", StringComparison.Ordinal);
+        lines.Select(offset + 2, offset + 7);
+        lines.Toggle(Mark.Strike);
+        Eq(Markdown.Write(lines.Doc), "__첫 줄__  \r\n**bo~~ld~~**<del> pl</del>ain\r\n마지막 _줄_\n",
+            "교차 서식이 있는 줄만 다시 쓰고 이웃 줄의 기호와 개행은 보존");
     }
 }

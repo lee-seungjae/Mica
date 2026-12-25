@@ -14,6 +14,7 @@ public static class Markdown
     private const string Escapable = @"\`*_~[]#>-+.!()|<&";
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
 
     public static Document Read(string source)
@@ -138,6 +139,20 @@ public static class Markdown
                 c = '\n';
                 i += tag.Length - 1;
             }
+            else if (c == '<' && MarkTag.Match(text, i) is { Success: true } open && !open.Groups["closing"].Success)
+            {
+                string name = open.Groups["name"].Value;
+                string close = $"</{name}>";
+                int start = i + open.Length;
+                int end = FindClose(text, start, close);
+                if (end >= start)
+                {
+                    var mark = name switch { "strong" => Mark.Bold, "em" => Mark.Italic, _ => Mark.Strike };
+                    Add(Parse(text[start..end], parent.Set(mark, true), depth + 1));
+                    i = end + close.Length;
+                    continue;
+                }
+            }
             else if (c == '&' && text.AsSpan(i).StartsWith("&nbsp;"))
             {
                 c = '\u00a0';
@@ -182,17 +197,43 @@ public static class Markdown
         return new(value.ToString(), styles.ToImmutable());
     }
 
+    // 인라인 코드 안에서는 역슬래시도 문자 그대로 읽고, 길이가 같은 백틱 묶음만 짝으로 인정한다.
+    private static int FindCodeClose(string text, int start, int width)
+    {
+        for (int i = text.IndexOf('`', start); i >= 0;)
+        {
+            int end = i + 1;
+            while (end < text.Length && text[end] == '`') end++;
+            if (end - i == width) return i;
+            i = text.IndexOf('`', end);
+        }
+        return -1;
+    }
+
     private static int FindClose(string text, int start, string token)
     {
-        for (int j = start; (j = text.IndexOf(token, j, StringComparison.Ordinal)) >= 0; j++)
+        if (token[0] == '`') return FindCodeClose(text, start, token.Length);
+        for (int j = start; j < text.Length; j++)
         {
-            int end = j + token.Length;
-            if (token[0] == '`')
+            // 역슬래시 두 개는 문자 하나이므로 그 뒤의 닫는 기호는 유효하다.
+            if (text[j] == '\\' && j + 1 < text.Length && Escapable.Contains(text[j + 1]))
             {
-                if (end == text.Length || text[end] != '`') return j;
+                j++;
                 continue;
             }
-            if (text[j - 1] == '\\' || char.IsWhiteSpace(text[j - 1])) continue;
+            if (text[j] == '`')
+            {
+                int ticks = 1;
+                while (j + ticks < text.Length && text[j + ticks] == '`') ticks++;
+                // 코드에 들어 있는 별표나 닫는 태그가 바깥 서식을 끝내지 않도록 건너뛴다.
+                int close = FindCodeClose(text, j + ticks, ticks);
+                j = (close >= 0 ? close : j) + ticks - 1;
+                continue;
+            }
+            if (text[j] != token[0] || !text.AsSpan(j).StartsWith(token, StringComparison.Ordinal)) continue;
+            if (token[0] == '<') return j;
+            if (char.IsWhiteSpace(text[j - 1])) continue;
+            int end = j + token.Length;
             if (token.Length == 1 && end < text.Length && text[end] == token[0]) { j++; continue; }
             if (token.Length == 2 && end < text.Length && text[end] == token[0] &&
                 text.AsSpan(start, j - start).Contains(token[0])) return j + 1;
@@ -316,17 +357,59 @@ public static class Markdown
         return rich with { Styles = styles.ToImmutable() };
     }
 
+    // 서식이 교차하면 같은 서식도 여러 쌍으로 나뉜다. 각 쌍의 실제 이웃을 보고
+    // 공백이나 구두점 때문에 마크다운 기호가 문자로 남는 경계만 바꾼다.
+    private static void ResolveMarkers(List<string> parts, int open, int close)
+    {
+        string marker = parts[open];
+        if (marker == "[") return;
+        char left = open == 0 ? ' ' : parts[open - 1][^1];
+        char first = parts[open + 1][0];
+        char last = parts[close - 1][^1];
+        char right = close == parts.Count - 1 ? ' ' : parts[close + 1][0];
+
+        static bool Punctuation(char c) => char.IsPunctuation(c) || char.IsSymbol(c);
+        static bool Word(char c) => !char.IsWhiteSpace(c) && !Punctuation(c);
+        static bool Invalid(char outside, char inside) =>
+            char.IsWhiteSpace(inside) || (Word(outside) && Punctuation(inside));
+
+        if (!Invalid(left, first) && !Invalid(right, last))
+        {
+            if (marker != "_" || (!Word(left) && !Word(right))) return;
+            // 단어 안에서는 밑줄 대신 별표를 쓸 수 있지만 굵게 기호와 붙으면 모호해진다.
+            if (left != '*' && right != '*' && first != '*' && last != '*')
+            {
+                parts[open] = parts[close] = "*";
+                return;
+            }
+        }
+        string tag = marker switch { "**" => "strong", "_" => "em", _ => "del" };
+        parts[open] = $"<{tag}>";
+        parts[close] = $"</{tag}>";
+    }
+
     // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
     private static string Inline(Rich rich)
     {
         var output = new StringBuilder();
+        var parts = new List<string>();
+        var openings = new Stack<int>();
+        var pairs = new List<(int Open, int Close)>();
         var active = new List<(string Open, string Close)>();
         void Update(List<(string Open, string Close)> next)
         {
             int shared = 0;
             while (shared < active.Count && shared < next.Count && active[shared] == next[shared]) shared++;
-            for (int i = active.Count - 1; i >= shared; i--) output.Append(active[i].Close);
-            for (int i = shared; i < next.Count; i++) output.Append(next[i].Open);
+            for (int i = active.Count - 1; i >= shared; i--)
+            {
+                pairs.Add((openings.Pop(), parts.Count));
+                parts.Add(active[i].Close);
+            }
+            for (int i = shared; i < next.Count; i++)
+            {
+                openings.Push(parts.Count);
+                parts.Add(next[i].Open);
+            }
             active = next;
         }
         foreach (var (a, z, ink) in TrimMarkEdges(rich).Runs())
@@ -338,6 +421,7 @@ public static class Markdown
             if (ink.Has(Mark.Strike)) marks.Add(("~~", "~~"));
             string s = rich.Text[a..z];
             Update(marks);
+            output.Clear();
             if (ink.Has(Mark.Code))
             {
                 string ticks = new('`', LongestTick(s) + 1);
@@ -349,14 +433,16 @@ public static class Markdown
                 for (int i = 0; i < s.Length; i++)
                 {
                     char c = s[i];
-                    if ((c == '<' && BreakTag.IsMatch(s, i)) ||
+                    if ((c == '<' && (BreakTag.IsMatch(s, i) || MarkTag.IsMatch(s, i))) ||
                         (c == '&' && s.AsSpan(i).StartsWith("&nbsp;"))) output.Append('\\');
                     if ("\\*`_~[]".Contains(c)) output.Append('\\');
                     output.Append(c);
                 }
             }
+            parts.Add(output.ToString());
         }
         Update([]);
-        return output.ToString();
+        foreach (var (open, close) in pairs) ResolveMarkers(parts, open, close);
+        return string.Concat(parts);
     }
 }
