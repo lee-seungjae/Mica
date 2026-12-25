@@ -614,7 +614,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 return;
             }
         }
-        else if (!target.IsEmpty && !first.IsMermaid)
+        // 항목 끝에서 삽입하면 first는 마지막 자식이다. 도표 뒤에서도 원래 항목의 경로를 잇는다.
+        else if (!target.IsEmpty && (insertAfter || !first.IsMermaid))
         {
             if (keepTask) target = target.Continued();
             for (int k = 0; k < blocks.Count; k++)

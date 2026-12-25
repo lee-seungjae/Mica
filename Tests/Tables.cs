@@ -18,11 +18,16 @@ static class Tables
             true, "인라인 서식과 링크, 이미지 유지");
     }
 
-    private static void InsertAfterChildTable()
+    private static void InsertAfterListChildren()
     {
         const string twoColumns = "- 항목\n\n  | a | b |\n  |---|---|\n  | 1 | |";
+        const string diagram = "- 항목\n\n  ```mermaid\n  graph TD\n  ```";
         foreach (var source in new[]
         {
+            diagram,
+            diagram + "\n\n- 다음",
+            "> " + diagram.Replace("\n", "\n> "),
+            "- 부모\n  " + diagram.Replace("\n", "\n  ") + "\n\n- 다음",
             twoColumns,
             twoColumns.Replace("| 1 | |", "| 1 | 2 |"),
             "- 항목\n\n  | a |\n  |---|\n  | |",
@@ -32,21 +37,27 @@ static class Tables
         {
             var before = Markdown.Read(source);
             int at = before.SubtreeEnd(0);
-            var original = TableRange.At(before, at - 1);
+            var last = before.Blocks[at - 1];
 
             void CheckInsertion(Editor e)
             {
                 var saved = Markdown.Write(e.Doc);
                 foreach (var doc in new[] { e.Doc, Markdown.Read(saved) })
                 {
-                    Eq(TableRange.At(doc, original.Start), original, "빈 셀을 포함한 기존 표의 모든 행 유지");
+                    if (last.IsMermaid)
+                        Eq((doc.Blocks[at - 1].IsMermaid, doc.Blocks[at - 1].Text), (true, last.Text), "기존 도표 원문 유지");
+                    else
+                    {
+                        var original = TableRange.At(before, at - 1);
+                        Eq(TableRange.At(doc, original.Start), original, "빈 셀을 포함한 기존 표의 모든 행 유지");
+                    }
                     Eq(doc.Blocks[at].ItemLevel, before.Blocks[0].ItemLevel, "삽입을 요청한 목록 항목의 깊이 유지");
                     Eq(doc.ContainerStart(at, doc.Blocks[at].ItemLevel), 0, "새 블록을 원래 항목 안에 삽입");
                     if (at < before.Blocks.Count)
                         Eq(doc.Blocks[^1].Path.SequenceEqual(before.Blocks[^1].Path), true, "뒤의 형제 항목이 같은 목록에 남음");
                 }
                 e.Undo();
-                Eq(e.Doc, before, "삽입 한 번 취소로 기존 표와 목록 복원");
+                Eq(e.Doc, before, "삽입 한 번 취소로 기존 목록과 자식 블록 복원");
                 Eq(e.Caret, 2, "삽입 전 항목 끝으로 캐럿 복원");
                 e.Redo();
                 Eq(Markdown.Write(e.Doc), saved, "다시 실행하면 같은 위치에 삽입");
@@ -55,11 +66,11 @@ static class Tables
             var table = new Editor(before);
             table.Move(2);
             table.InsertTable(1, 1);
-            Eq(table.Caret, table.Doc.Start(at), "마지막 셀의 내용과 무관하게 새 표의 첫 셀에 캐럿");
+            Eq(table.Caret, table.Doc.Start(at), "새 표의 첫 셀에 캐럿");
             CheckInsertion(table);
             table.Insert("확인");
             Eq(table.Doc.Blocks[at].Text, "확인", "이어 쓴 글자는 새 표에 입력");
-            Eq(table.Doc.Blocks[at - 1].Text, before.Blocks[at - 1].Text, "기존 표의 마지막 셀 내용 유지");
+            Eq(table.Doc.Blocks[at - 1].Text, last.Text, "기존 자식 블록의 내용 유지");
             RoundTrip(table.Doc);
 
             var picture = new Editor(before);
@@ -67,7 +78,13 @@ static class Tables
             var image = new DocumentImage("그림", "a.png");
             picture.InsertImages([image]);
             CheckInsertion(picture);
-            Eq(Markdown.Read(Markdown.Write(picture.Doc)).Blocks[at].Content.OnlyImage, image, "표 뒤 그림 재열기");
+            Eq(Markdown.Read(Markdown.Write(picture.Doc)).Blocks[at].Content.OnlyImage, image, "자식 블록 뒤 그림 재열기");
+
+            var pasted = new Editor(before);
+            pasted.Move(2);
+            pasted.Paste("![그림](a.png)");
+            CheckInsertion(pasted);
+            Eq(pasted.Doc.Blocks[at].Content.OnlyImage, image, "마크다운 그림 붙여넣기");
         }
     }
 
@@ -148,7 +165,7 @@ static class Tables
     {
         SelectionBoundaries();
         ReplaceRuleAndTable();
-        InsertAfterChildTable();
+        InsertAfterListChildren();
         const string source = "# 표\r\n\r\nA  |   B\r\n :--| --: \r\n1|2\r\n|__굵게__ | [표시](https://example.org) |\r\n\r\n끝";
         var e = new Editor(Markdown.Read(source));
         Eq(Markdown.Write(e.Doc), source, "바꾸지 않은 표의 원문 보존");
