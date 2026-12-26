@@ -5,8 +5,19 @@ namespace Mica;
 public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule, Cell }
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
 
+// 링크의 글자들이 주소와 제목을 공유한다. 제목에는 원문의 구분 기호와 앞 공백도 포함한다.
+internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false);
+
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
 {
+    internal LinkTarget? Target { get; init; } = Link == null ? null : new(Link);
+    public string? Link
+    {
+        get => Target?.Url;
+        init => Target = value == null ? null : new(value);
+    }
+
+    internal Ink Common(Ink other) => new Ink(Marks & other.Marks) { Target = Target == other.Target ? Target : null };
     public bool Has(Mark flag) => (Marks & flag) != 0;
     public Ink Set(Mark flag, bool on) => this with { Marks = on ? Marks | flag : Marks & ~flag };
 }

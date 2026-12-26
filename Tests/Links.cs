@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Mica;
 using static Checks;
 
@@ -67,9 +68,70 @@ static class Links
         }
     }
 
+    private const string Titled = """[제주](<https://example.org> "제목")""";
+
+    private static void LinkTitles()
+    {
+        foreach (string target in new[]
+        {
+            "<https://example.org> \"제목\"", "https://example.org \"한 줄 제목\"",
+            "https://example.org '제목'", "https://example.org (제목)",
+            "https://example.org \"그가 말한 \\\"제목\\\" (1)\"", "https://example.org ''"
+        })
+        {
+            string raw = $"[제주]({target})";
+            var e = new Editor(Markdown.ReadFile(raw));
+            Eq(e.CurrentLink, "https://example.org", "링크 제목은 주소에서 제외");
+            Eq(Markdown.Write(e.Doc), raw, "편집 전 링크 원문 유지");
+            e.Move(2);
+            e.Insert("!");
+            string saved = Markdown.Write(e.Doc);
+            Eq(saved, raw + "!", "같은 줄을 편집해도 주소와 제목 보존");
+            e = new Editor(Markdown.ReadFile(saved));
+            e.ReplaceMatches(new SearchResults(e.Doc, "제주"), "한라산");
+            Eq(Markdown.Write(e.Doc), $"[한라산]({target})!", "다시 열고 표시 글자를 바꿔도 제목 유지");
+            e.Undo();
+            e.Move(1);
+            e.Insert("글");
+            Eq(Markdown.Write(e.Doc), $"[제글주]({target})!", "링크 안의 글자도 제목을 이어받음");
+        }
+
+        var picture = new Editor(Markdown.Read($"[![사진](a.png '그림')]({Address} '링크')"));
+        picture.Move(1);
+        picture.Insert("!");
+        Eq(Markdown.Write(picture.Doc), $"[![사진](a.png '그림')]({Address} '링크')!", "그림과 링크의 제목을 따로 유지");
+
+        var bold = new Editor(Markdown.Read($"**[제주]({Address} '제**목')**"));
+        Eq(bold.Doc.Text, "제주", "제목의 별표가 링크 바깥의 굵기 서식을 닫지 않음");
+        bold.Move(1);
+        bold.Insert("글");
+        Eq(Markdown.Write(bold.Doc), $"[**제글주**]({Address} '제**목')", "제목 안의 기호와 본문 서식 유지");
+
+        string pair = $"[**가**나]({Address} '첫째')[다라]({Address} '둘째')";
+        var links = new Editor(Markdown.Read(pair));
+        links.Move(2);
+        Eq(links.Style.Link, null, "제목이 다른 두 링크 사이에는 일반 글자 입력");
+        links.Move(1);
+        links.SetLink("https://example.net");
+        Eq(Markdown.Write(links.Doc), $"[**가**나](https://example.net '첫째')[다라]({Address} '둘째')",
+            "서식이 달라도 같은 링크의 주소만 변경");
+        links.SetLink(null);
+        Eq(Markdown.Write(links.Doc), $"**가**나[다라]({Address} '둘째')", "해제한 링크의 제목만 제거");
+        links.Undo();
+        links.Undo();
+        links.ReplaceMatches(new SearchResults(links.Doc, "가나"), "여행");
+        string replaced = $"[여행]({Address} '첫째')[다라]({Address} '둘째')";
+        Eq(Markdown.Write(links.Doc), replaced, "서식이 섞인 링크의 공통 제목 유지");
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, links.Doc);
+        using var archive = new ZipArchive(memory, ZipArchiveMode.Read);
+        Eq(Markdown.Write(RecoveryFormat.Read(archive)), replaced, "복구본에서도 제목이 다른 링크를 구분");
+    }
+
     public static void Model()
     {
         PlainAddresses();
+        LinkTitles();
         var editor = new Editor(Markdown.Read("앞**제주**도뒤"));
         editor.Select(4, 1);
         int changes = 0;
@@ -303,6 +365,19 @@ static class Links
         open(header + "| 1 | " + plain + " |");
         Click(At(surface.Editor.Doc.Start(3) + 4, 0.5), ctrl);
         Eq(launched[^1], new Uri(plain), "표 안의 평문 URL도 열기");
+        launched.Clear();
+        open(Titled);
+        Click(At(0, 0.5), ctrl);
+        Eq(launched.Single(), new Uri("https://example.org"), "제목이 있는 링크에서 주소만 브라우저에 전달");
+        Press(PhysicalKey.KeyK, ctrl);
+        Eq(window.Input("LinkAddress").Value, "https://example.org", "링크 편집란에 주소만 표시");
+        Press(PhysicalKey.Escape);
+        Press(PhysicalKey.End);
+        window.TextInput("!");
+        Eq(Markdown.Write(surface.Editor.Doc), Titled + "!", "링크 뒤 입력 시 꺾쇠 중복 방지");
+        open("[파일](<file:///tmp/local> '제목')");
+        Click(At(0, 0.5), ctrl);
+        Eq(launched.Count, 1, "제목이 있어도 로컬 파일 링크는 열지 않음");
         window.Model.LaunchUri = launch;
     }
 }

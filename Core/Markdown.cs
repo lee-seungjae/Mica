@@ -17,12 +17,15 @@ public static partial class Markdown
     private static readonly Regex Rule = new(
         @"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$");
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
+    private const string OptionalTitle =
+        """(?<title>[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^()\\\r\n])*\)))?""";
     private static readonly Regex ImageSyntax = new(
         """\G!\[(?<alt>(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\([ \t]*""" +
         """(?:<(?<path>[^<>]*)>|(?<path>(?:\\.|[^\s()\\]|\([^()]*\))+)|(?=\)))""" +
-        """(?<title>[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?[ \t]*\)""");
+        OptionalTitle + @"[ \t]*\)");
     private static readonly Regex LinkDestination = new(
-        @"\G\((?:<(?<url>[^<>\n]+)>|(?<url>(?:[^()\n]|\([^()\n]*\))+))\)");
+        @"\G\]\([ \t]*(?:(?<angled><(?<url>[^<>\r\n]+)>)|(?<url>(?:\\.|[^\s()\\<>]|\([^()\r\n]*\))+))" +
+        OptionalTitle + @"[ \t]*\)");
     private const string Escapable = @"\`*_~[]#>-+.!()|<&:=";
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -432,16 +435,14 @@ public static partial class Markdown
                 i += image.Length;
                 continue;
             }
-            else if (c == '[' && (i == 0 || text[i - 1] != '!' || i > 1 && text[i - 2] == '\\'))
+            else if (c == '[' && LinkAt(text, i) is { } link)
             {
-                // 표시 글자 안의 이스케이프된 대괄호와 인라인 코드 안의 대괄호는 건너뛴다.
-                int end = FindClose(text, i + 1, "]");
-                if (end > i + 1 && LinkDestination.Match(text, end + 1) is { Success: true } link)
-                {
-                    Nested(i + 1, text[(i + 1)..end], parent with { Link = link.Groups["url"].Value });
-                    i = end + 1 + link.Length;
-                    continue;
-                }
+                var title = link.Groups["title"];
+                var target = new LinkTarget(link.Groups["url"].Value, title.Success ? title.Value : null,
+                    title.Success && link.Groups["angled"].Success);
+                Nested(i + 1, text[(i + 1)..link.Index], parent with { Target = target });
+                i = link.Index + link.Length;
+                continue;
             }
             else if (c is '*' or '_' or '~' or '`')
             {
@@ -502,6 +503,16 @@ public static partial class Markdown
         return -1;
     }
 
+    private static Match? LinkAt(string text, int start)
+    {
+        if (start > 0 && text[start - 1] == '!' && (start == 1 || text[start - 2] != '\\')) return null;
+        // 표시 글자 안의 이스케이프된 대괄호와 인라인 코드 안의 대괄호는 건너뛴다.
+        int end = FindClose(text, start + 1, "]");
+        if (end <= start + 1) return null;
+        var link = LinkDestination.Match(text, end);
+        return link.Success ? link : null;
+    }
+
     private static int FindClose(string text, int start, string token)
     {
         if (token[0] == '`') return FindCodeClose(text, start, token.Length);
@@ -528,6 +539,12 @@ public static partial class Markdown
             if (text[j] == '!' && ImageSyntax.Match(text, j) is { Success: true } image)
             {
                 j += image.Length - 1;
+                continue;
+            }
+            // 링크의 표시 글자나 제목 안에 있는 기호는 바깥 서식을 닫지 않는다.
+            if (token[0] != ']' && text[j] == '[' && LinkAt(text, j) is { } link)
+            {
+                j = link.Index + link.Length - 1;
                 continue;
             }
             if (text[j] == '`')
@@ -1031,11 +1048,12 @@ public static partial class Markdown
         foreach (var (a, z, ink) in TrimMarkEdges(rich).Runs())
         {
             var marks = new List<(string, string)>();
-            if (ink.Link is { } url)
+            if (ink.Target is { } target)
             {
                 // 주소 안의 괄호가 링크를 닫지 않도록 목적지를 꺾쇠로 감싼다.
-                if (url.IndexOfAny(['(', ')', ' ']) >= 0) url = "<" + url + ">";
-                marks.Add(("[", "](" + url + ")"));
+                string url = target.Url;
+                if (target.Angled || url.IndexOfAny(['(', ')', ' ']) >= 0) url = "<" + url + ">";
+                marks.Add(("[", "](" + url + target.Title + ")"));
             }
             if (ink.Has(Mark.Bold)) marks.Add(("**", "**"));
             if (ink.Has(Mark.Italic)) marks.Add(("_", "_"));

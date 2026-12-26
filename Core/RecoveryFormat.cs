@@ -16,7 +16,8 @@ public static class RecoveryFormat
     // 문서별 이미지 폴더를 도입하기 전의 복구본에는 문서 이름이 없다.
     private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
         string? DocumentName = null);
-    private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image);
+    private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image,
+        string? LinkTitle = null, bool LinkAngled = false);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
     private sealed record OldParagraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
         bool Done, int Number, string Language, int Depth, ImmutableArray<SourceLine> Lines, Cell? Cell,
@@ -52,7 +53,8 @@ public static class RecoveryFormat
 
         var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
             b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Link,
-                SaveImage(r.Style.Image))).ToArray(), b.Eol, b.Source, b.Language,
+                SaveImage(r.Style.Image), r.Style.Target?.Title, r.Style.Target?.Angled ?? false)).ToArray(),
+            b.Eol, b.Source, b.Language,
             b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
             b.Divider, b.Extra)).ToArray();
         var assets = document.IsSource ? document.SourceImages.Select(SaveImage).ToArray() : null;
@@ -144,7 +146,10 @@ public static class RecoveryFormat
                 if (r == null || r.Length <= 0 || r.Length > b.Text.Length - styles.Count ||
                     r.Image != null && (r.Length != 1 || b.Text[styles.Count] != '\uFFFC'))
                     throw new InvalidDataException();
-                var ink = new Ink(r.Marks, r.Link, LoadImage(r.Image));
+                var ink = new Ink(r.Marks, Image: LoadImage(r.Image))
+                {
+                    Target = r.Link == null ? null : new(r.Link, r.LinkTitle, r.LinkAngled)
+                };
                 for (int i = 0; i < r.Length; i++) styles.Add(ink);
             }
             if (styles.Count != b.Text.Length) throw new InvalidDataException();

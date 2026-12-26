@@ -112,10 +112,11 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             }
 
             // 서식마다 양옆이 같을 때만 이어받는다. 블록 가장자리의 바깥쪽은 평문이다.
-            // 직접 켠 서식은 커서를 옮길 때까지 우선하지만 링크 주소는 항상 양옆에서 구한다.
+            // 직접 켠 서식은 커서를 옮길 때까지 우선하지만 링크는 항상 양옆에서 구한다.
             var left = at > 0 ? styles[at - 1] : default;
             var right = at < line.Length ? styles[at] : default;
-            return new(state.Pending.Resolve(left.Marks & right.Marks), left.Link == right.Link ? left.Link : null);
+            var common = left.Common(right);
+            return common with { Marks = state.Pending.Resolve(common.Marks) };
         }
     }
 
@@ -813,34 +814,35 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     public bool CanEditLink => !SourceMode && Current.Kind is not (Kind.Code or Kind.Rule) &&
         !Doc.Text.AsSpan(Start, End - Start).Contains('\n');
 
-    public string? CurrentLink => CanEditLink ? LinkRange().Url : null;
+    public string? CurrentLink => CanEditLink ? LinkRange().Target?.Url : null;
 
-    // 한 링크 안에서도 글자별 서식은 다를 수 있다. 주소가 같은 구간을 한 번에 편집한다.
-    private (int From, int To, string? Url) LinkRange()
+    // 한 링크 안에서도 글자별 서식은 다를 수 있다. 주소와 제목이 같은 구간을 한 번에 편집한다.
+    private (int From, int To, LinkTarget? Target) LinkRange()
     {
         int from = Doc.Locate(Start).Offset, to = from + End - Start;
         var styles = Current.Content.Styles;
-        string? url = from < styles.Length ? styles[from].Link : null;
-        if (!HasSelection && url == null && from > 0) url = styles[from - 1].Link;
-        if (url == null) return (from, to, null);
+        var target = from < styles.Length ? styles[from].Target : null;
+        if (!HasSelection && target == null && from > 0) target = styles[from - 1].Target;
+        if (target == null) return (from, to, null);
         for (int i = from; i < to; i++)
-            if (styles[i].Link != url) return (from, to, null);
-        while (from > 0 && styles[from - 1].Link == url) from--;
-        while (to < styles.Length && styles[to].Link == url) to++;
-        return (from, to, url);
+            if (styles[i].Target != target) return (from, to, null);
+        while (from > 0 && styles[from - 1].Target == target) from--;
+        while (to < styles.Length && styles[to].Target == target) to++;
+        return (from, to, target);
     }
 
     public void SetLink(string? url, string? label = null)
     {
         if (!CanEditLink || Composition != null) return;
         var (from, to, previous) = LinkRange();
-        if (previous == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
+        if (previous?.Url == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
+        var target = url == null ? null : previous == null ? new LinkTarget(url) : previous with { Url = url };
         var block = Current;
         var content = block.Content;
         if (from == to)
         {
             if (string.IsNullOrWhiteSpace(label) || label.IndexOfAny(['\r', '\n']) >= 0) return;
-            var inserted = Rich.Plain(label, Style with { Link = url });
+            var inserted = Rich.Plain(label, Style with { Target = target });
             var updated = content.Slice(0, from) + inserted + content.Tail(to);
             int pos = Caret + label.Length;
             Apply(new(Doc.Change(Row, 1, block.Edit(updated)), pos, pos, Snapshot.Pending));
@@ -848,7 +850,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         }
 
         var styles = content.Styles.ToBuilder();
-        for (int i = from; i < to; i++) styles[i] = styles[i] with { Link = url };
+        for (int i = from; i < to; i++) styles[i] = styles[i] with { Target = target };
         var edited = block.Edit(content with { Styles = styles.ToImmutable() });
         Apply(Snapshot with { Doc = Doc.Change(Row, 1, edited) });
     }

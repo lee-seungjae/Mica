@@ -95,10 +95,7 @@ public sealed class SearchResults
                 // 일치 구간 전체에 공통인 서식과 링크만 바뀐 글자에 이어 준다.
                 var ink = block.Content.Styles[hit.Offset];
                 for (int k = hit.Offset + 1; k < cursor; k++)
-                {
-                    var other = block.Content.Styles[k];
-                    ink = new(ink.Marks & other.Marks, ink.Link == other.Link ? ink.Link : null);
-                }
+                    ink = ink.Common(block.Content.Styles[k]);
                 for (int k = 0; k < replacement.Length; k++) styles.Add(ink);
             }
             if (cursor == 0) continue;
