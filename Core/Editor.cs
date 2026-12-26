@@ -782,7 +782,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         {
             int start = left.LastIndexOf('<');
             if (start < 0 || start > 0 && left[start - 1] == '\\' ||
-                Markdown.AutoLinkAt(left, start) is not { } auto || start + auto.Url.Length + 2 != at) return;
+                Markdown.AutoLinkAt(left, start) is not { } auto || start + auto.SourceLength + 2 != at) return;
             // 인라인 코드와 마크다운 링크 목적지를 입력하는 도중에는 꺾쇠를 지우지 않는다.
             var before = left.AsSpan(0, start);
             if (before.TrimEnd().EndsWith("](") || before.Count('`') % 2 != 0) return;
@@ -791,7 +791,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 value.Styles.AsSpan(start, at - start).ContainsAnyExcept(style)) return;
             var link = Rich.Plain(auto.Url, style with { Target = auto });
             var content = value.Slice(0, start) + link + value.Tail(at);
-            Apply(new(Doc.Change(i, 1, row.Edit(content)), Caret - 2, Caret - 2, Snapshot.Pending));
+            int nextCaret = Caret - (at - start) + link.Length;
+            Apply(new(Doc.Change(i, 1, row.Edit(content)), nextCaret, nextCaret, Snapshot.Pending));
             return;
         }
         if (left[^1] is not ('*' or '_' or '~' or '`')) return;
@@ -852,7 +853,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (!CanEditLink || Composition != null) return;
         var (from, to, previous) = LinkRange();
         if (previous?.Url == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
-        var target = url == null ? null : previous == null ? new LinkTarget(url) : previous with { Url = url, AutoLink = false };
+        var target = url == null ? null : new LinkTarget(url, previous?.Title, previous?.Angled ?? false);
         var block = Current;
         var content = block.Content;
         if (from == to)

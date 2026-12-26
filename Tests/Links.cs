@@ -180,6 +180,81 @@ static class Links
 
     private const string Titled = """[제주](<https://example.org> "제목")""";
 
+    private static void LinkReferences()
+    {
+        const string prefix = "https://example.org/?a=1";
+        foreach (var (literal, encoded, decoded) in new[]
+        {
+            ("&copy;=2", "&amp;copy;=2", "©=2"),
+            ("&amp;b=2", "&amp;amp;b=2", "&b=2"),
+            ("&amp;copy;=2", "&amp;amp;copy;=2", "&copy;=2"),
+            ("&notin;=2", "&amp;notin;=2", "∉=2"),
+            ("&#169;=2", "&amp;#169;=2", "©=2"),
+            ("&#x1F44B;=2", "&amp;#x1F44B;=2", "👋=2"),
+            ("&b=2", "&b=2", "&b=2"),
+            ("&bogus;=2", "&bogus;=2", "&bogus;=2"),
+            ("%26copy%3B=2", "%26copy%3B=2", "%26copy%3B=2"),
+            ("&b=2&copy;=3&amp;d=4", "&b=2&amp;copy;=3&amp;amp;d=4", "&b=2©=3&d=4")
+        })
+        {
+            var editor = Type("연결");
+            editor.Select(0, 2);
+            editor.SetLink(prefix + literal);
+            string saved = Markdown.Write(editor.Doc);
+            Eq(saved, $"[연결]({prefix}{encoded})", $"직접 지정한 주소의 문자 참조만 보호 {literal}");
+            var again = new Editor(Markdown.ReadFile(saved));
+            Eq(again.CurrentLink, prefix + literal, "저장 후 Ctrl+K로 지정한 목적지 유지");
+            again.Move(1);
+            again.Insert("글");
+            Eq(Markdown.Write(again.Doc), $"[연글결]({prefix}{encoded})", "표시 글자만 바꾸면 이중 변환 방지");
+            Eq(new Editor(Markdown.ReadFile(Markdown.Write(again.Doc))).CurrentLink, prefix + literal, "반복 저장 후 주소 유지");
+
+            string raw = $"[연결]({prefix}{literal})";
+            var existing = new Editor(Markdown.ReadFile(raw));
+            Eq(existing.CurrentLink, prefix + decoded, $"기존 마크다운의 주소는 한 번만 해석 {literal}");
+            Eq(Markdown.Write(existing.Doc), raw, "수정하지 않은 원문 보존");
+            existing.Move(1);
+            existing.Insert("글");
+            Eq(Markdown.Write(existing.Doc), $"[연글결]({prefix}{literal})", "기존 목적지의 원문 표기 보존");
+        }
+
+        const string url = "https://example.org/한글(주소)?a=1&copy;=2";
+        var titled = new Editor(Markdown.ReadFile($"[이전](<{prefix}&amp;b=2> \"제목\")"));
+        titled.SetLink(url);
+        Eq(Markdown.Write(titled.Doc), "[이전](<https://example.org/한글(주소)?a=1&amp;copy;=2> \"제목\")",
+            "목적지를 바꾸면 새 주소를 보호하고 꺾쇠와 제목 유지");
+        titled.SetSourceMode(true);
+        titled.ReplaceMatches(new(titled.Doc, "&amp;copy;"), "&notin;");
+        titled.SetSourceMode(false);
+        Eq(titled.Current.Content.Styles[0].Link, url.Replace("&copy;", "∉"), "소스에서 바꾼 목적지를 본문에서 해석");
+
+        const string auto = "<https://example.org/?a=1&amp;b=2>";
+        foreach (var editor in new[] { Type(auto), new Editor(Markdown.ReadFile(auto)) })
+        {
+            Eq((editor.Doc.Text, editor.CurrentLink), (prefix + "&b=2", prefix + "&b=2"), "꺾쇠 주소와 표시 글자 동기화");
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!");
+            Eq(Markdown.Write(editor.Doc), auto + "!", "꺾쇠 주소 뒤의 글자 위치와 원문 보존");
+        }
+        var typed = Type(auto);
+        Eq(typed.Caret, (prefix + "&b=2").Length, "문자 참조가 짧아진 만큼 단축 입력 커서 보정");
+        typed.Move(prefix.Length + 1);
+        typed.Insert("new");
+        Eq(Markdown.Write(typed.Doc), $"<{prefix}&newb=2>", "꺾쇠 안의 주소를 바꾸면 이전 표기를 재사용하지 않음");
+        Eq(Markdown.ReadFile(prefix + "&copy;=2").Text, prefix + "&copy;=2", "평문 URL은 그대로 유지");
+
+        const string rawLink = "[연결](https://example.org/?a=1&copy;=2)";
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true))
+            RecoveryFormat.Write(zip, Markdown.ReadFile(rawLink));
+        using var archive = new ZipArchive(memory, ZipArchiveMode.Read);
+        var restored = new Editor(RecoveryFormat.Read(archive));
+        restored.Move(1);
+        restored.Insert("글");
+        Eq(restored.CurrentLink, prefix + "©=2", "복구 후에도 목적지 유지");
+        Eq(Markdown.Write(restored.Doc), rawLink.Replace("연결", "연글결"), "복구 후 표시 글자를 고쳐도 주소 원문 유지");
+    }
+
     private static void LinkTitles()
     {
         foreach (string target in new[]
@@ -244,6 +319,7 @@ static class Links
         AutoLinkBoundaries();
         AngleLinks();
         LinkTitles();
+        LinkReferences();
         var editor = new Editor(Markdown.Read("앞**제주**도뒤"));
         editor.Select(4, 1);
         int changes = 0;
@@ -521,6 +597,24 @@ static class Links
         Eq(surface.Cursor, "text", "공백을 추가하면 한글은 링크에서 제외");
         Click(At(Tag.IndexOf('>') - 2, 0.9), ctrl);
         Eq(launched.Single(), new Uri("https://e.org"), "공백으로 분리한 주소 열기");
+        launched.Clear();
+        const string literal = "https://example.org/?a=1&copy;=2";
+        open("연결");
+        surface.Editor.Select(0, 2);
+        Press(PhysicalKey.KeyK, ctrl);
+        window.TextInput(literal);
+        Press(PhysicalKey.Enter);
+        string savedLink = Markdown.Write(surface.Editor.Doc);
+        Eq(savedLink, "[연결](https://example.org/?a=1&amp;copy;=2)", "Ctrl+K에서 입력한 문자 참조 보호");
+        open(savedLink);
+        Press(PhysicalKey.KeyK, ctrl);
+        Eq(window.Input("LinkAddress").Value, literal, "재열기 후 Ctrl+K에 입력한 원래 주소 표시");
+        Press(PhysicalKey.Escape);
+        Click(At(0, 0.5), ctrl);
+        open($"[연결]({literal})");
+        Click(At(0, 0.5), ctrl);
+        Eq(launched.Select(uri => uri.OriginalString).SequenceEqual([literal, literal.Replace("&copy;", "©")]),
+            true, "직접 입력한 주소와 기존 마크다운을 해석한 주소를 구분해 브라우저에 전달");
         launched.Clear();
         open(Titled);
         Click(At(0, 0.5), ctrl);

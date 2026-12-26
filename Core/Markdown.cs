@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -32,13 +33,31 @@ public static partial class Markdown
     private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");
     // 글자로 입력한 태그와 문자 참조는 GitHub가 HTML로 소비하지 않도록 시작 문자만 보호한다.
     // 비교식과 URL의 쿼리 문자열은 그대로 둔다. 편집기가 만드는 태그·엔티티는 이 경로를 지나지 않는다.
+    private const string CharacterReference = @"&(?:[A-Za-z][A-Za-z0-9]{1,31}|#[0-9]{1,7}|#[xX][A-Fa-f0-9]{1,6});";
     private static readonly Regex LiteralHtml = new(
-        @"\G(?:<(?:/?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>])|[!?])|&(?:[A-Za-z][A-Za-z0-9]{1,31}|#[0-9]{1,7}|#[xX][A-Fa-f0-9]{1,6});)");
+        @"\G(?:<(?:/?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>])|[!?])|" + CharacterReference + ")");
+    private static readonly Regex LinkReference = new(CharacterReference);
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
     private const string SpaceEntity = "&nbsp;";
 
     internal static bool EscapesLiteral(string text, int i) =>
         text[i] is '<' or '&' && (LiteralHtml.IsMatch(text, i) || AutoLinkAt(text, i) != null);
+
+    // 마크다운의 링크 목적지에서만 문자 참조를 한 번 푼다. 표시 글자만 바꾸면 원래 표기를 쓴다.
+    private static LinkTarget ReadLinkTarget(string raw, string? title = null, bool angled = false, bool autoLink = false)
+    {
+        string url = raw.Contains('&') ? LinkReference.Replace(raw, m => WebUtility.HtmlDecode(m.Value)) : raw;
+        return new(url, title, angled, autoLink, url == raw ? null : raw);
+    }
+
+    // Ctrl+K로 입력한 주소에서 문자 참조로 읽힐 &만 보호한다. 쿼리 구분자와 미등록 이름은 유지한다.
+    private static string WriteLinkUrl(LinkTarget target)
+    {
+        if (target.SourceUrl != null) return target.SourceUrl;
+        if (!target.Url.Contains('&')) return target.Url;
+        return LinkReference.Replace(target.Url, m =>
+            WebUtility.HtmlDecode(m.Value) == m.Value ? m.Value : "&amp;" + m.Value[1..]);
+    }
 
     // 꺾쇠 안에서는 문장 부호도 주소에 포함되므로 평문 URL의 끝을 추정하지 않는다.
     internal static LinkTarget? AutoLinkAt(string text, int start)
@@ -46,8 +65,8 @@ public static partial class Markdown
         if (!text.AsSpan(start).StartsWith("<http", StringComparison.OrdinalIgnoreCase)) return null;
         int end = text.AsSpan(start + 1).IndexOfAny('<', '>');
         if (end < 0 || text[start + 1 + end] != '>') return null;
-        string url = text.Substring(start + 1, end);
-        return PlainUrl.WebAddress(url) != null ? new(url, AutoLink: true) : null;
+        var target = ReadLinkTarget(text.Substring(start + 1, end), autoLink: true);
+        return PlainUrl.WebAddress(target.Url) != null ? target : null;
     }
 
     private static int Columns(ReadOnlySpan<char> spaces, int column = 0)
@@ -418,7 +437,7 @@ public static partial class Markdown
             else if (c == '<' && parent.Link == null && AutoLinkAt(text, i) is { } auto)
             {
                 Add(Rich.Plain(auto.Url, parent with { Target = auto }));
-                i += auto.Url.Length + 2;
+                i += auto.SourceLength + 2;
                 continue;
             }
             else if (c == '<' && BreakTag.Match(text, i) is { Success: true } tag)
@@ -469,7 +488,7 @@ public static partial class Markdown
             else if (c == '[' && LinkAt(text, i) is { } link)
             {
                 var title = link.Groups["title"];
-                var target = new LinkTarget(link.Groups["url"].Value, title.Success ? title.Value : null,
+                var target = ReadLinkTarget(link.Groups["url"].Value, title.Success ? title.Value : null,
                     title.Success && link.Groups["angled"].Success);
                 Nested(i + 1, text[(i + 1)..link.Index], parent with { Target = target });
                 i = link.Index + link.Length;
@@ -563,7 +582,7 @@ public static partial class Markdown
             }
             if (text[j] == '<' && AutoLinkAt(text, j) is { } auto)
             {
-                j += auto.Url.Length + 1;
+                j += auto.SourceLength + 1;
                 continue;
             }
             // 이미지 안의 대괄호나 별표는 바깥 링크와 서식을 닫지 않는다.
@@ -1090,11 +1109,12 @@ public static partial class Markdown
             var marks = new List<(string, string)>();
             string s = rich.Text[a..z];
             // 표시 글자와 주소가 달라졌거나 일부에만 서식이 있으면 일반 링크로 둘 다 보존한다.
-            bool auto = ink.Target is { AutoLink: true } && ink.Link == s && !ink.Has(Mark.Code);
-            if (!auto && ink.Target is { } target)
+            string? autoUrl = ink.Target is { AutoLink: true } auto && auto.Url == s && !ink.Has(Mark.Code)
+                ? WriteLinkUrl(auto) : null;
+            if (autoUrl == null && ink.Target is { } target)
             {
                 // 주소 안의 괄호가 링크를 닫지 않도록 목적지를 꺾쇠로 감싼다.
-                string url = target.Url;
+                string url = WriteLinkUrl(target);
                 if (target.Angled || url.IndexOfAny(['(', ')', ' ']) >= 0) url = "<" + url + ">";
                 marks.Add(("[", "](" + url + target.Title + ")"));
             }
@@ -1103,7 +1123,7 @@ public static partial class Markdown
             if (ink.Has(Mark.Strike)) marks.Add(("~~", "~~"));
             Update(marks);
             output.Clear();
-            if (auto) output.Append('<').Append(s).Append('>');
+            if (autoUrl != null) output.Append('<').Append(autoUrl).Append('>');
             else if (ink.Image is { Width: not null } resized)
                 output.Append(WriteImageTag(resized));
             else if (ink.Image is { } image)

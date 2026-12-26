@@ -6,7 +6,12 @@ public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Co
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
 
 // 링크의 글자들이 주소와 제목을 공유한다. 제목에는 원문의 구분 기호와 앞 공백도 포함한다.
-internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false, bool AutoLink = false);
+internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false, bool AutoLink = false,
+    string? SourceUrl = null)
+{
+    // 문자 참조를 풀면 표시 글자와 원문의 길이가 달라질 수 있다.
+    internal int SourceLength => (SourceUrl ?? Url).Length;
+}
 
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
 {
@@ -58,7 +63,7 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
             string label = Text[start..i];
             if (PlainUrl.WebAddress(label) == null) continue;
             updated ??= Styles.ToBuilder();
-            var replacement = target with { Url = label };
+            var replacement = new LinkTarget(label, AutoLink: true);
             for (int j = start; j < i; j++) updated[j] = Styles[j] with { Target = replacement };
         }
         return updated == null ? this : this with { Styles = updated.ToImmutable() };
