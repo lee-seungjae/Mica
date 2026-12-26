@@ -131,9 +131,30 @@ internal static class WindowManagement
                 "최대화 해제 시 최대화 직전의 위치와 크기로 복귀");
             again.Close();
 
+            var toMinimize = Open(Start());
+            var beforeMaximize = toMinimize.Window.GetPlacement();
+            toMinimize.Native.SendStateChanged(WindowState.Maximized);
+            toMinimize.Native.SendStateChanged(WindowState.Minimized);
+            toMinimize.Close();
+
+            var resumed = Open(Start());
+            Eq(resumed.Window.WindowState, WindowState.Maximized, "최대화 후 최소화한 채 닫아도 최대화 상태로 복원");
+            resumed.Native.SendStateChanged(WindowState.Minimized);
+            resumed.Close();
+
+            var restored = Open(Start());
+            Eq(restored.Window.WindowState, WindowState.Maximized, "최대화로 열린 창을 바로 최소화하고 닫아도 최대화 유지");
+            restored.Native.SendStateChanged(WindowState.Normal);
+            PumpUi();
+            Eq(restored.Window.GetPlacement(), beforeMaximize,
+                "최소화한 채 닫은 창도 최대화 해제 시 원래 위치와 크기로 복귀");
+            restored.Native.SendStateChanged(WindowState.Minimized);
+            restored.Close();
+
             var reduced = new Rect(-1200, 120, 1200, 800);
             screens.SetScreens([.. original, new Screen("왼쪽", new(-1200, 0, 1200, 920), reduced, 1.5, false)]);
             var clamped = Open(Start());
+            Eq(clamped.Window.WindowState, WindowState.Normal, "최대화를 해제한 뒤 최소화하고 닫으면 일반 창으로 복원");
             Eq((clamped.Window.Position, clamped.Window.ClientSize), (reduced.TopLeft, new Size(900, 680)),
                 "기존 화면이 작아져도 창이 들어가면 크기를 유지하고 벗어난 위치만 보정");
             clamped.Native.SendStateChanged(WindowState.Minimized);

@@ -35,7 +35,13 @@ internal sealed class WindowSettings(string path, Screens? screens)
     {
         WindowPlacement normal = default;
         bool maximized = false;
-        void Capture(Window w)
+        void CaptureState(Window w)
+        {
+            // 최소화한 채 닫으면 최소화 직전의 상태로 다시 연다.
+            if (w.WindowState != WindowState.Minimized) maximized = w.WindowState == WindowState.Maximized;
+        }
+
+        void CaptureBounds(Window w)
         {
             if (w.WindowState == WindowState.Normal) normal = w.GetPlacement();
         }
@@ -43,18 +49,20 @@ internal sealed class WindowSettings(string path, Screens? screens)
         window.Opened += w =>
         {
             normal = w.GetPlacement();
+            CaptureState(w);
             // AwAUI 0.3.23은 위치를 그대로 두고 크기만 바꾸면 최대화 전의 경계를 갱신하지 않을 수 있다.
             w.Host!.Root.LayoutCompleted += _ =>
             {
-                if (w.ClientSize != normal.Size) Capture(w);
+                if (w.ClientSize != normal.Size) CaptureBounds(w);
             };
         };
-        window.PositionChanged += Capture;
+        window.StateChanged += CaptureState;
+        window.PositionChanged += CaptureBounds;
         window.ClosingRequested += e =>
         {
             if (e.Cancel) return;
-            Capture(window);
-            maximized = window.WindowState == WindowState.Maximized;
+            CaptureBounds(window);
+            CaptureState(window);
         };
         return () => Save(new(normal.Position.X, normal.Position.Y, normal.Size.Width, normal.Size.Height, maximized));
     }
