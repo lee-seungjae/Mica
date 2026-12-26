@@ -18,6 +18,7 @@ static class BlockPaste
     {
         UnclosedFences();
         ParagraphBoundaries();
+        TableBoundaries();
         ListBoundaries();
 
         foreach (var clip in new[] { "**강조**", "첫째\n\n둘째", "- 항목", "| 열 |\n| --- |\n| 값 |" })
@@ -161,6 +162,30 @@ static class BlockPaste
         copy.Paste(original.CopySelection());
         Check(copy, $"{source}\n```\n\n뒤");
         Check(original, source);
+    }
+
+    private static void TableBoundaries()
+    {
+        const string header = "| a |\n|---|";
+        const string grid = "| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n| 3 | 4 |";
+        foreach (var (source, clip, expected) in new[]
+        {
+            ("---\n본문", header, $"---\n\n{header}\n\n본문"),
+            ("---\n\n본문", header, $"---\n\n{header}\n\n본문"),
+            ("***\r\n본문\r\n이어서", grid, $"***\r\n\r\n{grid}\r\n\r\n본문\r\n이어서"),
+            ("> ---\n> 본문", header, "> ---\n>\n> | a |\n> |---|\n>\n> 본문"),
+            ("- ***\n  본문\n- 형제", header, "- ***\n  | a |\n  |---|\n\n  본문\n- 형제"),
+            ("---\n# 제목", header, $"---\n\n{header}\n# 제목"),
+            ("---\n<div>본문</div>", header, $"---\n\n{header}\n<div>본문</div>")
+        })
+        {
+            var original = Markdown.ReadFile(source);
+            var edit = new Editor(original);
+            edit.Paste(clip);
+            Check(edit, expected);
+            edit.Undo();
+            Eq(Markdown.Write(edit.Doc), source, "표 붙여넣기 취소 시 구분선 뒤의 원래 간격 복원");
+        }
     }
 
     private static void ParagraphBoundaries()

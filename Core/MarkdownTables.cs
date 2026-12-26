@@ -70,6 +70,10 @@ public static partial class Markdown
         """/?[A-Za-z][\w-]*(?:[ \t]+[\w:.-]+(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*/?>[ \t]*$))""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static string[]? TableBodyFields(string line) =>
+        Prefix.IsMatch(line) || Fence.IsMatch(line) || Rule.IsMatch(line) || TableBoundary.IsMatch(line)
+            ? null : TableFields(line);
+
     private static bool ReadTable(Func<int, string> Raw, Func<int, string> Eol, int count, ref int index,
         ImmutableList<Block>.Builder blocks, Func<int, ImageOffsets>? offsets)
     {
@@ -104,9 +108,7 @@ public static partial class Markdown
         int padding = 0;
         while (index + 1 < count)
         {
-            string raw = Raw(index + 1);
-            if (Prefix.IsMatch(raw) || Fence.IsMatch(raw) || Rule.IsMatch(raw) ||
-                TableBoundary.IsMatch(raw) || TableFields(raw) is not { } fields) break;
+            if (TableBodyFields(Raw(index + 1)) is not { } fields) break;
             // 긴 머리글과 한 칸짜리 행이 반복되는 입력에서 빈 셀이 무제한으로 늘지 않게 한다.
             padding += Math.Max(0, alignments.Length - fields.Length);
             if (padding > 65536) break;

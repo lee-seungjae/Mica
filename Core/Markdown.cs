@@ -1047,7 +1047,14 @@ public static partial class Markdown
             right.Path.Shared() == right.Path.Length) return true;
         if (left.Cell != null && right.Cell is { Header: false }) return false;
         if (left.Cell != null && right.Cell is { First: true }) return true;
-        if (left.Cell != null || right.Cell != null) return left.Source == null || right.Source == null;
+        if (left.Cell != null || right.Cell != null)
+        {
+            if (left.Source == null || right.Source == null) return true;
+            // 원문이 있는 표를 붙여넣어도 같은 목록·인용 안의 다음 문단이 표 행으로 읽히면 빈 줄이 필요하다.
+            return right.Leaf == Kind.Body && left.Path.Length == right.Path.Length + 1 &&
+                right.Path.Shared() == right.Path.Length &&
+                TableBodyFields(right.Lines.IsEmpty ? right.Source : right.Lines[0].Raw) != null;
+        }
         // 독립된 img 태그로 시작한 HTML 블록이 같은 컨테이너의 다음 제목이나 목록을 삼키지 않게 한다.
         if (left.IsImageParagraph && right.Path.Shared() == left.Path.Length &&
             (left.Source == null || right.Source == null) &&
