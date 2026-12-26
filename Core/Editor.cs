@@ -778,6 +778,22 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             else Apply(new(Doc.Change(i, 1, block), pos, pos));
             return;
         }
+        if (left[^1] == '>')
+        {
+            int start = left.LastIndexOf('<');
+            if (start < 0 || start > 0 && left[start - 1] == '\\' ||
+                Markdown.AutoLinkAt(left, start) is not { } auto || start + auto.Url.Length + 2 != at) return;
+            // 인라인 코드와 마크다운 링크 목적지를 입력하는 도중에는 꺾쇠를 지우지 않는다.
+            var before = left.AsSpan(0, start);
+            if (before.TrimEnd().EndsWith("](") || before.Count('`') % 2 != 0) return;
+            var style = value.Styles[start];
+            if (style.Link != null || style.Has(Mark.Code) || style.Image != null ||
+                value.Styles.AsSpan(start, at - start).ContainsAnyExcept(style)) return;
+            var link = Rich.Plain(auto.Url, style with { Target = auto });
+            var content = value.Slice(0, start) + link + value.Tail(at);
+            Apply(new(Doc.Change(i, 1, row.Edit(content)), Caret - 2, Caret - 2, Snapshot.Pending));
+            return;
+        }
         if (left[^1] is not ('*' or '_' or '~' or '`')) return;
         if (InlineShortcut(row.Text, at) is not { } shortcut) return;
         var (open, token) = shortcut;
@@ -825,9 +841,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (!HasSelection && target == null && from > 0) target = styles[from - 1].Target;
         if (target == null) return (from, to, null);
         for (int i = from; i < to; i++)
-            if (styles[i].Target != target) return (from, to, null);
-        while (from > 0 && styles[from - 1].Target == target) from--;
-        while (to < styles.Length && styles[to].Target == target) to++;
+            if (!styles[i].SharesTarget(target)) return (from, to, null);
+        while (from > 0 && styles[from - 1].SharesTarget(target)) from--;
+        while (to < styles.Length && styles[to].SharesTarget(target)) to++;
         return (from, to, target);
     }
 
@@ -836,7 +852,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (!CanEditLink || Composition != null) return;
         var (from, to, previous) = LinkRange();
         if (previous?.Url == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
-        var target = url == null ? null : previous == null ? new LinkTarget(url) : previous with { Url = url };
+        var target = url == null ? null : previous == null ? new LinkTarget(url) : previous with { Url = url, AutoLink = false };
         var block = Current;
         var content = block.Content;
         if (from == to)

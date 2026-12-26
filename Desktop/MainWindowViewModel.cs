@@ -228,15 +228,10 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     internal void SetLink(string? url, string? label = null) => Edit(() => Editor.SetLink(url, label));
 
     // 파일에서 읽은 주소도 실행하기 직전에 검사한다. 로컬 파일이나 외부 앱을 여는 스킴은 허용하지 않는다.
-    internal static Uri? WebAddress(string address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" &&
-        uri.Host.Length != 0 && !address.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or '\\')
-            ? uri : null;
-
     internal void OpenLink(string address) => Run(async () =>
     {
         hint = null;
-        if (WebAddress(address) is not { } uri) status = "http 또는 https 웹 주소만 열 수 있습니다.";
+        if (PlainUrl.WebAddress(address) is not { } uri) status = "http 또는 https 웹 주소만 열 수 있습니다.";
         else if (!await LaunchUri(uri)) status = "브라우저에서 링크를 열 수 없습니다.";
     });
 

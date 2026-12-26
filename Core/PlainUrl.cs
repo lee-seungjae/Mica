@@ -8,6 +8,12 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
     internal bool SplitByStyle { get; init; }
     public bool TrailingEscape { get; init; }
 
+    // 표시용 자동 링크와 달리 실제로 열 주소는 전체를 검사한다.
+    public static Uri? WebAddress(string address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" &&
+        uri.Host.Length != 0 && !address.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or '\\')
+            ? uri : null;
+
     public static IEnumerable<PlainUrl> Find(string text, int start, int end)
     {
         for (int i = start; i < end; i++)

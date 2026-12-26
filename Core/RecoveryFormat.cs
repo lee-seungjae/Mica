@@ -17,7 +17,7 @@ public static class RecoveryFormat
     private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
         string? DocumentName = null);
     private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image,
-        string? LinkTitle = null, bool LinkAngled = false);
+        string? LinkTitle = null, bool LinkAngled = false, bool AutoLink = false);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
     private sealed record OldParagraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
         bool Done, int Number, string Language, int Depth, ImmutableArray<SourceLine> Lines, Cell? Cell,
@@ -53,7 +53,8 @@ public static class RecoveryFormat
 
         var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
             b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Link,
-                SaveImage(r.Style.Image), r.Style.Target?.Title, r.Style.Target?.Angled ?? false)).ToArray(),
+                SaveImage(r.Style.Image), r.Style.Target?.Title, r.Style.Target?.Angled ?? false,
+                r.Style.Target?.AutoLink ?? false)).ToArray(),
             b.Eol, b.Source, b.Language,
             b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
             b.Divider, b.Extra)).ToArray();
@@ -148,7 +149,7 @@ public static class RecoveryFormat
                     throw new InvalidDataException();
                 var ink = new Ink(r.Marks, Image: LoadImage(r.Image))
                 {
-                    Target = r.Link == null ? null : new(r.Link, r.LinkTitle, r.LinkAngled)
+                    Target = r.Link == null ? null : new(r.Link, r.LinkTitle, r.LinkAngled, r.AutoLink)
                 };
                 for (int i = 0; i < r.Length; i++) styles.Add(ink);
             }

@@ -6,7 +6,7 @@ public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Co
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
 
 // 링크의 글자들이 주소와 제목을 공유한다. 제목에는 원문의 구분 기호와 앞 공백도 포함한다.
-internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false);
+internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false, bool AutoLink = false);
 
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
 {
@@ -17,7 +17,10 @@ public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage
         init => Target = value == null ? null : new(value);
     }
 
-    internal Ink Common(Ink other) => new Ink(Marks & other.Marks) { Target = Target == other.Target ? Target : null };
+    // 같은 주소를 꺾쇠로 두 번 감싸면 각각 독립적으로 편집할 수 있어야 한다.
+    internal bool SharesTarget(LinkTarget? target) =>
+        target is { AutoLink: true } ? ReferenceEquals(Target, target) : Target == target;
+    internal Ink Common(Ink other) => new Ink(Marks & other.Marks) { Target = SharesTarget(other.Target) ? Target : null };
     public bool Has(Mark flag) => (Marks & flag) != 0;
     public Ink Set(Mark flag, bool on) => this with { Marks = on ? Marks | flag : Marks & ~flag };
 }
@@ -40,11 +43,33 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     public Rich Slice(int start, int length) => new(Text.Substring(start, length), Styles.Slice(start, length));
     public Rich Tail(int start) => Slice(start, Length - start);
     public static Rich operator +(Rich a, Rich b) => new(a.Text + b.Text, a.Styles.AddRange(b.Styles));
+
+    // 꺾쇠 자동 링크는 표시 글자 자체가 목적지다. 유효한 주소로 고쳤을 때 이전 주소가 남지 않게 한다.
+    internal Rich UpdateAutoLinks()
+    {
+        if (!Text.Contains("://", StringComparison.Ordinal)) return this;
+        ImmutableArray<Ink>.Builder? updated = null;
+        for (int i = 0; i < Length;)
+        {
+            if (Styles[i].Target is not { AutoLink: true } target) { i++; continue; }
+            int start = i++;
+            while (i < Length && Styles[i].SharesTarget(target)) i++;
+            if (Text.AsSpan(start, i - start).SequenceEqual(target.Url)) continue;
+            string label = Text[start..i];
+            if (PlainUrl.WebAddress(label) == null) continue;
+            updated ??= Styles.ToBuilder();
+            var replacement = target with { Url = label };
+            for (int j = start; j < i; j++) updated[j] = Styles[j] with { Target = replacement };
+        }
+        return updated == null ? this : this with { Styles = updated.ToImmutable() };
+    }
+
     public IEnumerable<(int Start, int End, Ink Style)> Runs()
     {
         for (int i = 0, end; i < Length; i = end)
         {
-            for (end = i + 1; end < Length && Styles[i].Image == null && Styles[i] == Styles[end]; end++) { }
+            for (end = i + 1; end < Length && Styles[i].Image == null && Styles[i].Marks == Styles[end].Marks &&
+                Styles[end].Image == null && Styles[end].SharesTarget(Styles[i].Target); end++) { }
             yield return (i, end, Styles[i]);
         }
     }
@@ -105,6 +130,7 @@ public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source =
     public bool IsMermaid => Kind == Kind.Code && Language.Equals("mermaid", StringComparison.OrdinalIgnoreCase);
     public Block Edit(Rich value)
     {
+        value = value.UpdateAutoLinks();
         var next = this with { Content = value, Source = null };
         if (Lines.IsEmpty) return next;
         int delta = value.Length - Length;

@@ -186,7 +186,7 @@ public sealed partial class EditorSurface
         if (hoveredLink == url) return;
         hoveredLink = url;
         string modifier = OperatingSystem.IsMacOS() ? "⌘" : "Ctrl";
-        Model.ShowHint(url == null ? null : MainWindowViewModel.WebAddress(url) == null
+        Model.ShowHint(url == null ? null : PlainUrl.WebAddress(url) == null
             ? $"열 수 없는 주소   {url}" : $"{modifier}+클릭으로 열기   {url}");
     }
 

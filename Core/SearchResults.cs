@@ -102,7 +102,8 @@ public sealed class SearchResults
             CopyUntil(block.Length);
             blocks[row] = block with
             {
-                Content = new(text.ToString(), styles.ToImmutable()), Source = null, Lines = lines.ToImmutable()
+                Content = new Rich(text.ToString(), styles.ToImmutable()).UpdateAutoLinks(),
+                Source = null, Lines = lines.ToImmutable()
             };
         }
         if (count == 0) return (Source, 0, 0);

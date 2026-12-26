@@ -95,7 +95,7 @@ internal sealed partial class MainWindow
     private void ApplyLink()
     {
         string url = address.Trim();
-        if (MainWindowViewModel.WebAddress(url) == null)
+        if (PlainUrl.WebAddress(url) == null)
         {
             linkError = true;
             Refresh();

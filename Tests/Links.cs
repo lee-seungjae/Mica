@@ -50,6 +50,73 @@ static class Links
         }
     }
 
+    private static void AngleLinks()
+    {
+        const string url = "https://example.org";
+        const string source = "<" + url + "> 와 " + url;
+        var pasted = Type("");
+        pasted.Paste(source);
+        foreach (var e in new[] { new Editor(Markdown.ReadFile(source)), Type(source), pasted })
+        {
+            Eq(e.Doc.Text, url + " 와 " + url, "꺾쇠를 감추고 두 주소만 표시");
+            Eq(e.Current.Content.Styles[0].Link, url, "꺾쇠 안의 주소를 링크로 인식");
+            Eq(e.Current.Content.Styles[^1].Link, null, "평문 주소에는 명시적 링크를 추가하지 않음");
+            e.Move(url.Length);
+            e.Insert("라고");
+            Eq(Markdown.Write(e.Doc), "<" + url + ">라고 와 " + url, "주소 뒤의 조사는 꺾쇠 밖에 저장");
+            e.SetSourceMode(true);
+            Eq(e.Doc.Text, "<" + url + ">라고 와 " + url, "소스 모드에는 꺾쇠 표시");
+            e.SetSourceMode(false);
+            Eq(e.Doc.Text, url + "라고 와 " + url, "본문으로 돌아오면 꺾쇠 숨김");
+        }
+
+        const string path = "https://example.org/한글_(x)?a=1&b=2!";
+        var link = Type("<" + path + ">");
+        Eq((link.CurrentLink, link.Caret), (path, path.Length), "꺾쇠 안의 문장 부호를 포함하고 커서는 주소 끝에 배치");
+        link.Undo();
+        Eq(link.Doc.Text, "<" + path + ">", "꺾쇠 단축 변환만 실행 취소");
+        Eq(Markdown.Read(Markdown.Write(link.Doc)).Text, link.Doc.Text, "변환 취소 후 문자 그대로 보존");
+        link.Redo();
+        link.Move(url.Length + 1);
+        link.Insert("새");
+        string edited = path.Replace("한글", "새한글");
+        Eq((link.CurrentLink, Markdown.Write(link.Doc)), (edited, $"<{edited}>"), "주소 편집 시 목적지와 꺾쇠 표기 동기화");
+        link.ReplaceMatches(new(link.Doc, "새한글"), "제주");
+        Eq(Markdown.Write(link.Doc), $"<{path.Replace("한글", "제주")}>", "찾아 바꾼 주소도 꺾쇠 유지");
+        link.SetLink(Other);
+        Eq(Markdown.Read(Markdown.Write(link.Doc)).Blocks[0].Content.Styles[0].Link, Other,
+            "목적지만 바꾼 경우 일반 링크로 저장");
+
+        foreach (var raw in new[] { $"**<{url}>**", $"<{url}><{url}>", $"\\<{url}>", $"`<{url}>`",
+            "<http://example.org/밑줄_>", "<https://example.org/잘못 된 주소>", "<file:///tmp/test>" })
+        {
+            var open = new Editor(Markdown.ReadFile(raw));
+            open.Move(open.Doc.Text.Length);
+            open.Insert("!");
+            Eq(Markdown.Write(open.Doc), raw + "!", $"같은 줄 편집 후 원문 유지 {raw}");
+            Eq(Markdown.ReadFile(Markdown.Write(open.Doc)).Text, open.Doc.Text, $"표시 글자 유지 {raw}");
+        }
+        Eq(Markdown.Read($"\\<{url}>").Text, $"<{url}>", "이스케이프한 꺾쇠 유지");
+        Eq(Markdown.Read($"`<{url}>`").Text, $"<{url}>", "인라인 코드의 꺾쇠 유지");
+        Eq(Markdown.Write(Type($"`<{url}>`").Doc), $"`<{url}>`", "코드를 직접 입력할 때도 꺾쇠 유지");
+        Eq(Type($"[글자](<{url}>)").Doc.Text, $"[글자](<{url}>)", "목적지 입력 중에는 꺾쇠 자동 변환 제외");
+        var adjacent = new Editor(Markdown.ReadFile($"<{url}><{url}>"));
+        adjacent.Move(url.Length);
+        adjacent.Insert(" ");
+        Eq(Markdown.Write(adjacent.Doc), $"<{url}> <{url}>", "같은 주소가 붙어 있어도 별개 링크로 편집");
+        var cell = Markdown.ReadFile($"| 주소 |\n| --- |\n| <{url}> |");
+        Eq(cell.Blocks[^1].Text, url, "표 안의 꺾쇠 자동 링크");
+
+        var restore = new Editor(Markdown.ReadFile(source));
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, restore.Doc);
+        using var archive = new ZipArchive(memory, ZipArchiveMode.Read);
+        var recovered = new Editor(RecoveryFormat.Read(archive));
+        recovered.Move(recovered.Doc.Text.Length);
+        recovered.Insert("!");
+        Eq(Markdown.Write(recovered.Doc), source + "!", "복구 후에도 자동 링크의 원래 표기 유지");
+    }
+
     private static void PlainAddresses()
     {
         foreach (string raw in new[]
@@ -175,6 +242,7 @@ static class Links
     {
         PlainAddresses();
         AutoLinkBoundaries();
+        AngleLinks();
         LinkTitles();
         var editor = new Editor(Markdown.Read("앞**제주**도뒤"));
         editor.Select(4, 1);
@@ -413,14 +481,18 @@ static class Links
         const string example = "https://example.org";
         const string both = "<" + example + "> 와 " + example;
         open(both);
-        int firstAddress = surface.Editor.Doc.Text.IndexOf(example, StringComparison.Ordinal);
-        Click(At(firstAddress + example.Length - 1, 0.9), ctrl);
+        Eq(surface.Editor.Doc.Text, example + " 와 " + example, "두 주소 모두 꺾쇠 없이 표시");
+        Click(At(example.Length - 1, 0.9), ctrl);
         Click(At(surface.Length - 1, 0.9), ctrl);
         Eq(launched.SequenceEqual([new Uri(example), new Uri(example)]), true, "꺾쇠 자동 링크와 평문 주소 모두 열기");
         Eq(Markdown.Write(surface.Editor.Doc), both, "링크를 열어도 꺾쇠와 평문 구분 유지");
         open("<" + example + ">라고 적었다");
         Click(At(surface.Editor.Doc.Text.IndexOf('라'), 0.1), ctrl);
         Eq(launched.Count, 2, "꺾쇠로 한정한 주소 바로 뒤의 조사는 링크에서 제외");
+        surface.Editor.Move("https://".Length);
+        window.TextInput("new.");
+        Click(At(0, 0.5), ctrl);
+        Eq(launched[^1], new Uri("https://new.example.org"), "자동 링크를 편집하면 새 주소 열기");
 
         launched.Clear();
         open("");

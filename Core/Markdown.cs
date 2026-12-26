@@ -38,7 +38,17 @@ public static partial class Markdown
     private const string SpaceEntity = "&nbsp;";
 
     internal static bool EscapesLiteral(string text, int i) =>
-        text[i] is '<' or '&' && LiteralHtml.IsMatch(text, i);
+        text[i] is '<' or '&' && (LiteralHtml.IsMatch(text, i) || AutoLinkAt(text, i) != null);
+
+    // 꺾쇠 안에서는 문장 부호도 주소에 포함되므로 평문 URL의 끝을 추정하지 않는다.
+    internal static LinkTarget? AutoLinkAt(string text, int start)
+    {
+        if (!text.AsSpan(start).StartsWith("<http", StringComparison.OrdinalIgnoreCase)) return null;
+        int end = text.AsSpan(start + 1).IndexOfAny('<', '>');
+        if (end < 0 || text[start + 1 + end] != '>') return null;
+        string url = text.Substring(start + 1, end);
+        return PlainUrl.WebAddress(url) != null ? new(url, AutoLink: true) : null;
+    }
 
     private static int Columns(ReadOnlySpan<char> spaces, int column = 0)
     {
@@ -393,6 +403,12 @@ public static partial class Markdown
             }
             if (c == '\\' && i + 1 < text.Length && Escapable.Contains(text[i + 1]))
                 c = text[++i];
+            else if (c == '<' && parent.Link == null && AutoLinkAt(text, i) is { } auto)
+            {
+                Add(Rich.Plain(auto.Url, parent with { Target = auto }));
+                i += auto.Url.Length + 2;
+                continue;
+            }
             else if (c == '<' && BreakTag.Match(text, i) is { Success: true } tag)
             {
                 c = '\n';
@@ -531,6 +547,11 @@ public static partial class Markdown
             if (text[j] == '\\' && j + 1 < text.Length && Escapable.Contains(text[j + 1]))
             {
                 j++;
+                continue;
+            }
+            if (text[j] == '<' && AutoLinkAt(text, j) is { } auto)
+            {
+                j += auto.Url.Length + 1;
                 continue;
             }
             // 이미지 안의 대괄호나 별표는 바깥 링크와 서식을 닫지 않는다.
@@ -1051,7 +1072,10 @@ public static partial class Markdown
         foreach (var (a, z, ink) in TrimMarkEdges(rich).Runs())
         {
             var marks = new List<(string, string)>();
-            if (ink.Target is { } target)
+            string s = rich.Text[a..z];
+            // 표시 글자와 주소가 달라졌거나 일부에만 서식이 있으면 일반 링크로 둘 다 보존한다.
+            bool auto = ink.Target is { AutoLink: true } && ink.Link == s && !ink.Has(Mark.Code);
+            if (!auto && ink.Target is { } target)
             {
                 // 주소 안의 괄호가 링크를 닫지 않도록 목적지를 꺾쇠로 감싼다.
                 string url = target.Url;
@@ -1061,10 +1085,10 @@ public static partial class Markdown
             if (ink.Has(Mark.Bold)) marks.Add(("**", "**"));
             if (ink.Has(Mark.Italic)) marks.Add(("_", "_"));
             if (ink.Has(Mark.Strike)) marks.Add(("~~", "~~"));
-            string s = rich.Text[a..z];
             Update(marks);
             output.Clear();
-            if (ink.Image is { Width: not null } resized)
+            if (auto) output.Append('<').Append(s).Append('>');
+            else if (ink.Image is { Width: not null } resized)
                 output.Append(WriteImageTag(resized));
             else if (ink.Image is { } image)
             {
