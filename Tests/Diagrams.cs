@@ -282,6 +282,19 @@ internal static class Diagrams
         Eq(Markdown.Write(window.Model.Editor.Doc), Fenced, "슬래시 메뉴에서 도표 원문 입력 후 삽입");
         window.Model.Undo();
         Eq((window.Model.Dirty, window.Model.Editor.CanUndo), (false, false), "도표 입력을 포함한 슬래시 명령 취소");
+
+        files.NextOpen = new MemoryFile("작업.md", Containers.DiagramTask);
+        window.Model.LoadFixture();
+        editor = window.Model.Editor;
+        editor.Move(editor.Doc.Start(2) - 1);
+        window.Clipboard!.SetTextAsync("![그림](image.png)").GetAwaiter().GetResult();
+        window.KeyDown(PhysicalKey.KeyV, ctrl);
+        window.KeyUp(PhysicalKey.KeyV, ctrl);
+        WaitForUi(() => !window.Model.Busy);
+        Eq(Markdown.Write(editor.Doc), Containers.DiagramTask.Replace("  - 자식2",
+            "\n  ![그림](image.png)\n\n  &nbsp;\n  - 자식2"), "도표 뒤에 붙여넣은 그림과 설명 문단을 한 항목 안에 저장");
+        window.Model.Undo();
+        Eq((Markdown.Write(editor.Doc), window.Model.Dirty), (Containers.DiagramTask, false), "그림 붙여넣기 취소");
         window.Close();
         PumpUi();
         lifetime.MainWindow!.Activate();

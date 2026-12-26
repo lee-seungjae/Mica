@@ -311,6 +311,44 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         return (first, from, last, to);
     }
 
+    // 도표의 코드는 나누지 않는다. 앞에 삽입하면 첫 블록이 목록·인용의 시작을 넘겨받고
+    // 도표는 같은 항목을 이어 간다. 뒤에 삽입할 때는 도표가 시작 경계를 그대로 갖는다.
+    private State InsertBesideDiagram(int index, bool before, IReadOnlyList<Block> parts, bool followImage = false)
+    {
+        var diagram = Doc.Blocks[index];
+        var continuation = diagram.Path.Continued();
+        var blocks = new List<Block>();
+        if (!before) blocks.Add(diagram with { Eol = ParagraphGap });
+        foreach (var part in parts)
+        {
+            var path = blocks.Count == 0 ? diagram.Path : continuation;
+            blocks.Add(part with { Path = [.. path, .. part.Path] });
+        }
+        int row = index + blocks.Count - 1;
+        int offset = blocks[^1].Length;
+        if (before)
+        {
+            blocks[^1] = blocks[^1] with { Eol = ParagraphGap };
+            blocks.Add(diagram with { Path = continuation });
+        }
+        else if (followImage)
+        {
+            // 그림 뒤에 같은 항목의 본문이 있을 때만 그 문단을 재사용한다.
+            row++;
+            offset = 0;
+            if (index + 1 == Doc.Blocks.Count || Doc.Blocks[index + 1] is not { Leaf: Kind.Body } next ||
+                !next.Path.SequenceEqual(continuation))
+            {
+                blocks[^1] = blocks[^1] with { Eol = ParagraphGap };
+                blocks.Add(new(Kind.Body, Rich.Plain(""), "") { Path = continuation });
+            }
+        }
+        blocks[^1] = blocks[^1] with { Eol = diagram.Eol };
+        var doc = Doc.Change(index, 1, blocks);
+        int at = doc.Start(row) + offset;
+        return new(doc, at, at);
+    }
+
     private State Replace(string text, bool lineBreak = false) => Replace(Start, End, text, lineBreak);
 
     private State Replace(int from, int to, string text, bool lineBreak = false, string? newLine = null)
@@ -369,15 +407,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             first = doc.Blocks[i];
             last = doc.Blocks[j];
         }
-        if (first.IsMermaid && from == to && first.Length > 0)
-        {
-            // 그림 앞뒤에 입력한 글은 별도 문단에 둔다.
-            var body = new Block(Kind.Body, Rich.Plain(text), a == 0 ? ParagraphGap : first.Eol);
-            doc = a == 0 ? doc.Change(i, 0, body)
-                : doc.Change(i, 1, first with { Eol = ParagraphGap }, body);
-            int at = from + (a == 0 ? 0 : 1) + text.Length;
-            return new(doc, at, at);
-        }
+        if (first.IsMermaid && from == to)
+            return InsertBesideDiagram(i, a < first.Length, [new(Kind.Body, Rich.Plain(text), "")]);
         if (first.IsMermaid) first = first.As(Kind.Body);
         var prefix = first.Content.Slice(0, a);
         var suffix = last.Content.Tail(b);
@@ -625,6 +656,16 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var target = first.Path;
         bool separateFirst = paste.Blocks[0].IsImageParagraph && !paste.StartsInline;
         bool separateLast = paste.Blocks[^1].IsImageParagraph && !paste.EndsInline;
+        newLine ??= EmptyBody ? paste.NewLine : Doc.NewLine;
+        // 내부 복사본은 마크다운 파싱을 거치지 않고 블록 사이의 간격을 직접 가져온다.
+        if (paste.NewLine != newLine)
+            for (int k = 0; k < blocks.Count; k++)
+                blocks[k] = blocks[k] with { Eol = blocks[k].Eol.ReplaceLineEndings(newLine) };
+        if (!HasSelection && first.IsMermaid)
+        {
+            Apply(InsertBesideDiagram(i, a < first.Length, blocks, separateLast));
+            return;
+        }
         bool images = separateFirst && separateLast && paste.Blocks.All(block => block.IsImageParagraph);
         bool afterRule = !HasSelection && first.Kind == Kind.Rule;
         bool insertAfter = afterRule || images && first is { Kind: Kind.Code, IsMermaid: false } ||
@@ -643,11 +684,6 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         Block Before(Block left, Block right) =>
             left with { Eol = left.IsList && right.IsList ? Doc.NewLine : ParagraphGap };
 
-        newLine ??= EmptyBody ? paste.NewLine : Doc.NewLine;
-        // 내부 복사본은 마크다운 파싱을 거치지 않고 블록 사이의 간격을 직접 가져온다.
-        if (paste.NewLine != newLine)
-            for (int k = 0; k < blocks.Count; k++)
-                blocks[k] = blocks[k] with { Eol = blocks[k].Eol.ReplaceLineEndings(newLine) };
         // 인용문을 잘라낸 자리에 다시 붙일 때 빈 인용과 붙여넣은 인용을 중복해서 열지 않는다.
         if (!insertAfter && i == j && first is { Kind: Kind.Quote, Length: 0 })
         {
@@ -1247,7 +1283,12 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             else SetKind(Kind.Body);
             return;
         }
-        if (after || row.Kind == Kind.Rule || row.IsMermaid)
+        if (row.IsMermaid)
+        {
+            Apply(InsertBesideDiagram(Row, false, [new(Kind.Body, Rich.Plain(""), "")]));
+            return;
+        }
+        if (after || row.Kind == Kind.Rule)
         {
             int tail = row.IsList ? Doc.SubtreeEnd(Row) - 1 : Row;
             var last = Doc.Blocks[tail];

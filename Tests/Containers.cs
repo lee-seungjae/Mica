@@ -223,6 +223,7 @@ static class Containers
         TaskFormatting();
         TaskBlocks();
         TaskChildren();
+        DiagramEdges();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
     }
@@ -611,6 +612,94 @@ static class Containers
         numbered.Paste(quote);
         Eq(Markdown.Write(numbered.Doc), nested, "제자리에 붙여넣어도 인용 깊이와 번호, 개행 유지");
         RoundTrip(numbered.Doc);
+    }
+
+    internal const string DiagramTask = "- [ ] 부모\n\n  ```mermaid\n  graph TD\n  ```\n  - 자식2\n- [ ] 둘째";
+
+    private static void DiagramEdges()
+    {
+        var picture = new DocumentImage("그림", "image.png");
+        foreach (string source in new[]
+        {
+            DiagramTask, DiagramTask.Replace("[ ] ", ""), DiagramTask.Replace("  - 자식2\n", ""),
+            "> 3. [x] 부모\r\n>\r\n>    ~~~mermaid\r\n>    graph TD\r\n>    ~~~\r\n>    - 자식\r\n> 4. 둘째",
+            "> ```mermaid\n> graph TD\n> ```\n> - 자식",
+            "- ```mermaid\n  graph TD\n  ```\n  - 자식\n- 둘째"
+        })
+        {
+            var original = Markdown.ReadFile(source);
+            int row = original.Blocks.FindIndex(b => b.IsMermaid);
+            var diagram = original.Blocks[row];
+            var path = diagram.Path.Continued();
+            foreach (bool before in new[] { false, true })
+            foreach (var (name, insert, image) in new (string, Action<Editor>, bool)[]
+            {
+                ("이미지 삽입", e => e.InsertImages([picture]), true),
+                ("이미지 붙여넣기", e => e.Paste("![그림](image.png)"), true),
+                ("평문 붙여넣기", e => e.Paste("본문"), false),
+                ("서식 붙여넣기", e => e.Paste("**본문**"), false),
+                ("직접 입력", e => e.Insert("본문"), false),
+                ("한글 조합", e => { e.Compose("본문", 2, 2); e.FinishComposition(); }, false)
+            })
+            {
+                var editor = new Editor(original);
+                int at = original.Start(row) + (before ? 0 : diagram.Length);
+                editor.Move(at);
+                insert(editor);
+                string test = $"도표 {(before ? "앞" : "뒤")} {name} {source}";
+                var blocks = editor.Doc.Blocks;
+                int added = image && !before ? 2 : 1;
+                Eq(blocks.Count, original.Blocks.Count + added, test + " 불필요한 항목 없음");
+                Eq(blocks[row].Path.SequenceEqual(diagram.Path), true, test + " 첫 블록의 시작 경계");
+                Eq(blocks.Skip(row + 1).Take(added).All(b => b.Path.SequenceEqual(path)), true, test + " 같은 경로 유지");
+                Eq(blocks.Skip(row + added + 1).SequenceEqual(original.Blocks.Skip(row + 1)), true, test + " 자식과 형제 유지");
+                var content = blocks[before ? row : row + 1].Content;
+                if (image) Eq(content.OnlyImage, picture, test + " 이미지");
+                else Eq(content.Text, "본문", test + " 본문");
+                Eq(blocks.Single(b => b.IsMermaid).Source, diagram.Source, test + " 도표 원문");
+                Eq(editor.Row, before ? row : row + added, test + " 입력 위치");
+                RoundTrip(editor.Doc);
+                var edited = editor.Doc;
+                editor.Undo();
+                Eq((editor.Doc, editor.Caret), (original, at), test + " 한 번에 취소");
+                editor.Redo();
+                Eq(editor.Doc, edited, test + " 다시 실행");
+            }
+
+            var enter = new Editor(original);
+            enter.Move(original.Start(row) + diagram.Length);
+            enter.Enter(after: true);
+            Eq((enter.Row, enter.Current.Text, enter.Current.Path.SequenceEqual(path)), (row + 1, "", true),
+                "Ctrl+Enter로 도표 바로 뒤에 같은 항목의 본문 삽입");
+            RoundTrip(enter.Doc);
+            enter.Undo();
+            Eq(enter.Doc, original, "도표 뒤 문단 삽입 취소");
+        }
+
+        var fragment = new Editor(Markdown.ReadFile(DiagramTask));
+        fragment.Move(fragment.Doc.Start(2) - 1);
+        fragment.Paste("**본문**\n\n> 인용");
+        RoundTrip(fragment.Doc);
+        var reopened = Markdown.ReadFile(Markdown.Write(fragment.Doc));
+        Eq((Shape(reopened.Blocks[2]), reopened.Blocks[2].Content.Styles[0].Marks),
+            ("L/I", Mark.Bold), "도표 뒤 여러 문단의 본문 서식 유지");
+        Eq((Shape(reopened.Blocks[3]), reopened.Blocks[3].Text),
+            ("L/I/Q*", "인용"), "붙여넣은 인용을 부모 항목 안에 유지");
+
+        string prefix = DiagramTask[..DiagramTask.IndexOf("\n  - 자식2", StringComparison.Ordinal)];
+        foreach (string tail in new[] { "\n\n  후속", "\n\n바깥", "" })
+        {
+            var editor = new Editor(Markdown.ReadFile(prefix + tail));
+            editor.Move(editor.Doc.Start(2) - 1);
+            editor.InsertImages([picture, picture]);
+            Eq((editor.Row, Shape(editor.Current), editor.Current.Text),
+                (4, "L/I", tail == "\n\n  후속" ? "후속" : ""), "같은 항목의 후속 문단만 그림 설명에 재사용");
+            Eq(editor.Caret, editor.Doc.Start(4), "두 번째 그림 뒤 문단의 첫 글자 앞에 입력");
+            RoundTrip(editor.Doc);
+            editor.Insert("설명");
+            Eq(Shape(editor.Current), "L/I", "그림 설명을 입력해도 부모 작업 항목 안에 유지");
+            RoundTrip(editor.Doc);
+        }
     }
 
     private static void ConvertListsToBody()
