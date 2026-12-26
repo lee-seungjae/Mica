@@ -1045,7 +1045,11 @@ public static partial class Markdown
             var right = doc.Blocks[i + 1];
             string gap = left.Eol.Length == 0 ? doc.NewLine : left.Eol;
             bool single = gap is "\n" or "\r\n" or "\r";
-            if (NeedsSingleBreak(left, right)) gap = doc.NewLine;
+            if (NeedsSingleBreak(left, right))
+            {
+                // 혼합 개행 파일에서 이미 한 줄인 간격은 원래의 개행을 유지한다.
+                if (!single) gap = doc.NewLine;
+            }
             else if (single && NeedsParagraphGap(left, right)) gap += gap;
 
             // 구분용 빈 줄은 양쪽에 공통인 인용 안에 놓는다. 별개의 인용 사이에서는 완전히 비운다.

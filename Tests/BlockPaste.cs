@@ -134,6 +134,10 @@ static class BlockPaste
         mixed.Move(1);
         mixed.Paste("- 가\n- 나");
         Check(mixed, "앞\r\n\r\n- 가\r\n- 나\r\n\r\n중간\n\n뒤");
+        var untouched = new Editor(Markdown.ReadFile("앞\r\n\r\n- \n  - 자식"));
+        untouched.Move(1);
+        untouched.Paste("글");
+        Check(untouched, "앞글\r\n\r\n- \n  - 자식");
         var copy = new Editor(Markdown.Read("- 가\r\n- 나"));
         copy.Select(0, copy.Doc.Text.Length);
         var target = Type("앞");
