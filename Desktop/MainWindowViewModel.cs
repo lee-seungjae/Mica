@@ -228,7 +228,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     internal void SetLink(string? url, string? label = null) => Edit(() => Editor.SetLink(url, label));
 
-    // 파일에서 읽은 주소도 실행 직전에 검사하고 웹 주소만 브라우저로 보낸다.
+    // 파일에서 읽은 주소도 외부 앱에 넘기기 직전에 다시 검사한다.
     internal void OpenLink(string address) => Run(async () =>
     {
         hint = null;
@@ -236,6 +236,9 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         {
             case { Web: { } uri }:
                 if (!await LaunchUri(uri)) status = "브라우저에서 링크를 열 수 없습니다.";
+                break;
+            case { Mail: { } mail }:
+                if (!await LaunchUri(mail)) status = "기본 메일 앱에서 새 메일을 열 수 없습니다.";
                 break;
             case { RelativePath: { } relative }:
                 if (file?.Directory is not { Length: > 0 } directory)
@@ -253,7 +256,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
                 else status = $"해당 제목을 찾을 수 없습니다.  {address}";
                 break;
             default:
-                status = "웹 주소, .md 상대 경로 또는 #앵커만 열 수 있습니다.";
+                status = "웹 주소, 수신자 한 명만 지정한 mailto:, .md 상대 경로 또는 #앵커만 열 수 있습니다.";
                 break;
         }
     });

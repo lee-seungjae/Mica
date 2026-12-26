@@ -759,11 +759,15 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     private static readonly Regex InlineEnd = new(
         @"(?<token>\*\*|~~|`|(?<!\*)\*(?!\*))(?<body>\S(?:.*?\S)?)\k<token>$");
 
-    private static (int Start, string Token)? InlineShortcut(string text, int at)
+    private static (int Start, string Token)? InlineShortcut(Rich value, int at)
     {
+        string text = value.Text;
         // 주소 안의 별표 등이 뒤 문장의 여는 기호로 잡히지 않게 단축키 검사에서만 가린다.
         // 주소 바깥에 직접 친 닫는 기호와 글자 위치는 그대로 둔다.
         char[]? masked = null;
+        for (int i = 0; i < at; i++)
+            if (text[i] is '*' or '_' or '~' or '`' && value.Styles[i].Target is { AutoLink: true })
+                (masked ??= text.ToCharArray())[i] = 'x';
         foreach (var url in PlainUrl.Find(text, 0, text.Length))
         {
             if (url.Start >= at) break;
@@ -858,9 +862,13 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 Markdown.AutoLinkAt(left, start) is not { } auto || start + auto.SourceLength + 2 != at) return;
             // 인라인 코드와 마크다운 링크 목적지를 입력하는 도중에는 꺾쇠를 지우지 않는다.
             var before = left.AsSpan(0, start);
-            if (before.TrimEnd().EndsWith("](") || before.Count('`') % 2 != 0) return;
+            if (before.TrimEnd().EndsWith("](")) return;
+            int ticks = 0;
+            for (int j = 0; j < start; j++)
+                if (before[j] == '`' && value.Styles[j].Target == null && !value.Styles[j].Has(Mark.Code)) ticks++;
+            if (ticks % 2 != 0) return;
             var style = value.Styles[start];
-            if (style.Link != null || style.Has(Mark.Code) || style.Image != null ||
+            if (style.Target != null || style.Has(Mark.Code) || style.Image != null ||
                 value.Styles.AsSpan(start, at - start).ContainsAnyExcept(style)) return;
             var link = Rich.Plain(auto.Url, style with { Target = auto });
             var content = value.Slice(0, start) + link + value.Tail(at);
@@ -869,7 +877,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             return;
         }
         if (left[^1] is not ('*' or '_' or '~' or '`')) return;
-        if (InlineShortcut(row.Text, at) is not { } shortcut) return;
+        if (InlineShortcut(value, at) is not { } shortcut) return;
         var (open, token) = shortcut;
         if (value.Styles[open].Has(Mark.Code) || open > 0 && left[open - 1] == '\\') return;
         var flag = token switch { "**" or "__" => Mark.Bold, "~~" => Mark.Strike, "`" => Mark.Code, _ => Mark.Italic };
@@ -904,7 +912,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     public bool CanEditLink => !SourceMode && Current.Kind is not (Kind.Code or Kind.Rule) &&
         !Doc.Text.AsSpan(Start, End - Start).Contains('\n');
 
-    public string? CurrentLink => CanEditLink ? LinkRange().Target?.Url : null;
+    public string? CurrentLink => CanEditLink ? LinkRange().Target?.Address : null;
 
     // 한 링크 안에서도 글자별 서식은 다를 수 있다. 주소와 제목이 같은 구간을 한 번에 편집한다.
     private (int From, int To, LinkTarget? Target) LinkRange()
@@ -913,7 +921,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var styles = Current.Content.Styles;
         var target = from < styles.Length ? styles[from].Target : null;
         if (!HasSelection && target == null && from > 0) target = styles[from - 1].Target;
-        if (target == null) return (from, to, null);
+        if (target?.Address == null) return (from, to, null);
         for (int i = from; i < to; i++)
             if (!styles[i].SharesTarget(target)) return (from, to, null);
         while (from > 0 && styles[from - 1].SharesTarget(target)) from--;
@@ -925,7 +933,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         if (!CanEditLink || Composition != null) return;
         var (from, to, previous) = LinkRange();
-        if (previous?.Url == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
+        if (previous?.Address == url || url != null && (string.IsNullOrWhiteSpace(url) || url.IndexOfAny(['\r', '\n']) >= 0)) return;
         var target = url == null ? null : new LinkTarget(url, previous?.Title, previous?.Angled ?? false);
         var block = Current;
         var content = block.Content;

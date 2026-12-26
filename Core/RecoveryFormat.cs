@@ -53,7 +53,7 @@ public static class RecoveryFormat
         }
 
         var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
-            b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Link,
+            b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Target?.Url,
                 SaveImage(r.Style.Image), r.Style.Target?.Title, r.Style.Target?.Angled ?? false,
                 r.Style.Target?.AutoLink ?? false, r.Style.Target?.SourceUrl)).ToArray(),
             b.Eol, b.Source, b.Language,

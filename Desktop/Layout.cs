@@ -282,7 +282,7 @@ public sealed partial class EditorSurface
             foreach (var (start, end, ink) in block.Content.Runs())
             {
                 int pos = start;
-                if (ink.Link == null && ink.Image == null && !ink.Has(Mark.Code))
+                if (!ink.HasLinkSyntax && ink.Image == null && !ink.Has(Mark.Code))
                 {
                     foreach (var url in PlainUrl.Find(block.Text, start, end))
                     {

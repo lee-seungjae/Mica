@@ -13,15 +13,18 @@ internal sealed record LinkTarget(string Url, string? Title = null, bool Angled 
 {
     // 문자 참조를 풀면 표시 글자와 원문의 길이가 달라질 수 있다.
     internal int SourceLength => (SourceUrl ?? Url).Length;
+    // 꺾쇠 안의 글자를 보존하면서 화면에서 사용할 목적지만 따로 구한다.
+    internal string? Address => AutoLink ? PlainUrl.AngleDestination(Url) : Url;
     internal string? TitleText => Markdown.DecodeLinkTitle(Title);
 }
 
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
 {
     internal LinkTarget? Target { get; init; } = Link == null ? null : new(Link);
+    public bool HasLinkSyntax => Target != null;
     public string? Link
     {
-        get => Target?.Url;
+        get => Target?.Address;
         init => Target = value == null ? null : new(value);
     }
 
@@ -52,10 +55,9 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     public Rich Tail(int start) => Slice(start, Length - start);
     public static Rich operator +(Rich a, Rich b) => new(a.Text + b.Text, a.Styles.AddRange(b.Styles));
 
-    // 자동 링크는 표시 글자가 목적지다. www. 주소에만 생략된 스킴을 다시 붙인다.
+    // 표시 글자를 편집했을 때 이전 자동 링크의 주소로 잘못 연결되지 않게 한다.
     internal Rich UpdateAutoLinks()
     {
-        if (!Text.Contains("://", StringComparison.Ordinal) && !Text.Contains("www.", StringComparison.Ordinal)) return this;
         ImmutableArray<Ink>.Builder? updated = null;
         for (int i = 0; i < Length;)
         {
@@ -64,11 +66,11 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
             while (i < Length && Styles[i].SharesTarget(target)) i++;
             if (Text.AsSpan(start, i - start).SequenceEqual(target.Url)) continue;
             string label = Text[start..i];
-            if (label.StartsWith("www.", StringComparison.Ordinal)) label = "http://" + label;
+            if (target.Angled && label.StartsWith("www.", StringComparison.Ordinal)) label = "http://" + label;
             if (label == target.Url) continue;
-            if (PlainUrl.WebAddress(label) == null) continue;
             updated ??= Styles.ToBuilder();
-            var replacement = new LinkTarget(label, Angled: target.Angled, AutoLink: true);
+            var replacement = PlainUrl.IsAngleAddress(label)
+                ? new LinkTarget(label, Angled: target.Angled, AutoLink: true) : null;
             for (int j = start; j < i; j++) updated[j] = Styles[j] with { Target = replacement };
         }
         return updated == null ? this : this with { Styles = updated.ToImmutable() };

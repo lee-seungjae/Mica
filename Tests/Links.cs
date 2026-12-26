@@ -420,6 +420,7 @@ static class Links
         PlainUrlReferences();
         AutoLinkBoundaries();
         AngleLinks();
+        AutoLinks.Model();
         LinkTitles();
         LinkReferences();
         DocumentLinks();
@@ -706,6 +707,56 @@ static class Links
         window.TextInput("new.");
         Click(At(0, 0.5), ctrl);
         Eq(launched[^1], new Uri("https://new.example.org"), "자동 링크를 편집하면 새 주소 열기");
+
+        const string recipient = "team+dev@example.org";
+        const string mail = "mailto:" + recipient;
+        foreach (string raw in new[] { recipient, $"<{recipient}>", mail, $"<{mail}>", $"[문의]({mail})" })
+        {
+            launched.Clear();
+            open(raw);
+            string visible = raw.StartsWith('[') ? "문의" : raw.Trim('<', '>');
+            Click(At(0, 0.5));
+            Eq(launched.Count, 0, "일반 클릭은 메일 앱을 열지 않음");
+            Click(At(visible.Length - 1, 0.8), ctrl);
+            Eq(launched.Single().OriginalString, mail, "메일 앱에 단일 수신자 전달");
+            surface.Editor.Select(0, surface.Length);
+            Press(PhysicalKey.KeyC, ctrl);
+            Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), visible, "메일 복사는 화면에 보이는 글자만 전달");
+        }
+        open("<team@example.org>으로");
+        launched.Clear();
+        surface.Editor.Move(4);
+        window.TextInput("+dev");
+        Click(At(recipient.Length, 0.2), ctrl);
+        Click(At(0, 0.5), ctrl);
+        Eq(launched.Single().OriginalString, mail, "편집한 주소만 열고 뒤의 조사는 제외");
+        Press(PhysicalKey.KeyK, ctrl);
+        Eq(window.Input("LinkAddress").Value, mail, "링크 편집창에는 메일 목적지 표시");
+        Press(PhysicalKey.Escape);
+
+        launched.Clear();
+        foreach (string raw in new[] { "xmpp:team@example.org", "<xmpp:team@example.org>",
+            "mailto:team@example.org?subject=hello", "<mailto:team@example.org?body=text>",
+            "[메일](mailto:team@example.org?bcc=other@example.org)", "<mailto:team@example.org,other@example.org>" })
+        {
+            open(raw);
+            window.MouseMove(At(0, 0.5), ctrl);
+            Eq(surface.Cursor, "pointer", $"실행하지 않는 주소도 링크로 표시 {raw}");
+            Click(At(0, 0.5), ctrl);
+            Eq(launched.Count, 0, $"외부 앱 실행 차단 {raw}");
+        }
+        foreach (string raw in new[] { "<irc://team@example.org>", "<file:///tmp/notes.md>",
+            "`team@example.org`", "~~~\nteam@example.org\n~~~" })
+        {
+            open(raw);
+            window.MouseMove(At(7, 0.5), ctrl);
+            Eq(surface.Cursor, "text", $"코드와 표시 전용 URI 안에서는 이메일 자동 링크 생략 {raw}");
+            Click(At(7, 0.5), ctrl);
+            Eq(launched.Count, 0, $"코드와 표시 전용 URI는 열지 않음 {raw}");
+        }
+        open(@"<https://example.org/a\*>");
+        Click(At(surface.Length - 1, 0.8), ctrl);
+        Eq(launched.Single().OriginalString, "https://example.org/a%5C*", "마지막 별표까지 클릭하고 역슬래시는 인코딩");
 
         launched.Clear();
         open("");

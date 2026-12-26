@@ -69,11 +69,11 @@ public static partial class Markdown
     // 꺾쇠 안에서는 문장 부호도 주소에 포함되므로 평문 URL의 끝을 추정하지 않는다.
     internal static LinkTarget? AutoLinkAt(string text, int start)
     {
-        if (!text.AsSpan(start).StartsWith("<http", StringComparison.OrdinalIgnoreCase)) return null;
-        int end = text.AsSpan(start + 1).IndexOfAny('<', '>');
-        if (end < 0 || text[start + 1 + end] != '>') return null;
-        var target = ReadLinkTarget(text.Substring(start + 1, end), autoLink: true);
-        return PlainUrl.WebAddress(target.Url) != null ? target : null;
+        if (text[start] != '<') return null;
+        var rest = text.AsSpan(start + 1);
+        int end = rest.IndexOfAny('<', '>');
+        if (end < 0 || rest[end] != '>' || !PlainUrl.IsAngleAddress(rest[..end])) return null;
+        return ReadLinkTarget(rest[..end].ToString(), autoLink: true);
     }
 
     private static int Columns(ReadOnlySpan<char> spaces, int column = 0)
@@ -1126,7 +1126,7 @@ public static partial class Markdown
         foreach (var (start, end, ink) in rich.Runs())
         {
             int cursor = start;
-            if (ink.Link == null && !ink.Has(Mark.Code) && rich.Text.AsSpan(start, end - start).Contains('&'))
+            if (ink.Target == null && !ink.Has(Mark.Code) && rich.Text.AsSpan(start, end - start).Contains('&'))
             {
                 foreach (var url in PlainUrl.Find(rich.Text, start, end))
                 {
@@ -1189,7 +1189,7 @@ public static partial class Markdown
             // 표시 글자와 주소가 달라졌거나 일부에만 서식이 있으면 일반 링크로 둘 다 보존한다.
             string? autoUrl = ink.Target is { AutoLink: true } auto && auto.Url == s && !ink.Has(Mark.Code)
                 ? auto.SourceUrl ?? ProtectReferences(auto.Url) : null;
-            if (autoUrl == null && ink.Target is { } target)
+            if (autoUrl == null && ink.Target is { Address: { } destinationUrl } target)
             {
                 // 강제 개행에 걸친 강조를 링크 직후에 다시 열면 개행 앞에 기호만 남는다.
                 // 표시 글자 전체와 이웃이 공유하는 강조는 링크 바깥에서 이어 쓴다.
@@ -1204,7 +1204,8 @@ public static partial class Markdown
                     outside &= adjacent;
                 }
                 AddMarks(outside);
-                string destination = WriteDestination(target.Url, target.SourceUrl, target.Angled, target.Title, singleLine);
+                string destination = WriteDestination(destinationUrl, target.AutoLink ? null : target.SourceUrl,
+                    target.Angled, target.Title, singleLine);
                 marks.Add(("[", "](" + destination + ")"));
                 AddMarks(ink.Marks & ~outside);
             }

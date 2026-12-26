@@ -201,6 +201,7 @@ public sealed partial class EditorSurface
         {
             null => $"열 수 없는 주소   {url}",
             { Anchor: not null } => $"{modifier}+클릭으로 이동   {url}",
+            { Mail: not null } => $"{modifier}+클릭으로 메일 쓰기   {url}",
             _ => $"{modifier}+클릭으로 열기   {url}"
         });
     }

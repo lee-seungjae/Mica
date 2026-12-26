@@ -1,6 +1,8 @@
+using System.Text.RegularExpressions;
+
 namespace Oonmo;
 
-// 자동 링크는 서식이나 저장 데이터가 아니다. 파서와 편집기, 화면이 같은 글자 범위를 사용한다.
+// 평문 자동 링크는 서식을 추가하지 않고 화면과 편집기에서 같은 글자 범위를 사용한다.
 public readonly record struct PlainUrl(int Start, int End, string Address)
 {
     // 문장 끝의 밑줄도 이스케이프하면 역슬래시가 주소에 붙는다. 클릭 범위와 별도로 보존한다.
@@ -8,6 +10,43 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
     internal bool SplitByStyle { get; init; }
     internal bool TrailingReference { get; init; }
     public bool TrailingEscape { get; init; }
+
+    // GFM §6.8의 꺾쇠 안에서는 등록되지 않은 스킴이나 역슬래시도 허용한다.
+    private static readonly Regex AbsoluteUri = new(@"\A[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\x00-\x20\x7f<>]*\z");
+    private const string DomainLabel = @"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
+    private const string Domain = "@" + DomainLabel + @"(?:\." + DomainLabel + @")*\z";
+    private static readonly Regex Email = new(
+        @"\A[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+" + Domain);
+    private static readonly Regex SingleRecipient = new(@"\A[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*" + Domain);
+
+    internal static bool IsAngleAddress(ReadOnlySpan<char> text) =>
+        AbsoluteUri.IsMatch(text) || Email.IsMatch(text);
+
+    // GitHub에서 링크를 제거하는 URI도 꺾쇠 표기는 저장할 수 있게 목적지만 생략한다.
+    internal static string? AngleDestination(string label)
+    {
+        if (!label.Contains(':')) return "mailto:" + label;
+        if (label.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
+            label.StartsWith("xmpp:", StringComparison.OrdinalIgnoreCase)) return label;
+        if (!label.StartsWith("https:", StringComparison.OrdinalIgnoreCase) &&
+            !label.StartsWith("http:", StringComparison.OrdinalIgnoreCase)) return null;
+        // 브라우저가 경로의 역슬래시를 슬래시로 바꾸지 않도록 전달할 때만 인코딩한다.
+        int slash = label.IndexOf('\\');
+        if (slash < 0) return label;
+        int authority = label.IndexOf("://", StringComparison.Ordinal);
+        if (authority < 0 || slash < authority + 3 ||
+            !label.AsSpan(authority + 3, slash - authority - 3).ContainsAny('/', '?', '#')) return label;
+        return label.Replace("\\", "%5C");
+    }
+
+    // 외부 메일 앱에는 매개변수나 인코딩한 구분자가 없는 수신자 한 명만 넘긴다.
+    public static Uri? MailAddress(string address)
+    {
+        const string scheme = "mailto:";
+        if (!address.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!SingleRecipient.IsMatch(address.AsSpan(scheme.Length))) return null;
+        return Uri.TryCreate(address, UriKind.Absolute, out var uri) ? uri : null;
+    }
 
     // 표시용 자동 링크와 달리 실제로 열 주소는 전체를 검사한다.
     public static Uri? WebAddress(string address) =>
@@ -19,10 +58,60 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
     {
         for (int i = start; i < end; i++)
         {
-            if (At(text, i, end) is not { } url) continue;
+            var found = text[i] == '@' ? EmailAt(text, start, i, end) : At(text, i, end);
+            if (found is not { } url) continue;
             if (!url.SplitByStyle) yield return url;
             i = url.LiteralEnd - 1;
+            start = url.LiteralEnd;
         }
+    }
+
+    // GFM §6.9의 평문 이메일은 꺾쇠 안과 달리 도메인에 점이 필요하다.
+    // @에서만 앞뒤로 훑어 긴 영문 문장을 글자마다 다시 검사하지 않는다.
+    private static PlainUrl? EmailAt(string text, int from, int at, int limit)
+    {
+        static bool DomainChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '-' or '_';
+        static bool LocalChar(char c) => DomainChar(c) || c is '.' or '+';
+        int start = at;
+        while (start > from && LocalChar(text[start - 1])) start--;
+        if (start == at) return null;
+        // 서식이나 퍼센트 인코딩으로 잘린 주소의 뒷부분만 다른 수신자로 열지 않는다.
+        if (start > 0 && (text[start - 1] == '%' || start == from && LocalChar(text[start - 1]))) return null;
+        int end = at + 1;
+        bool dot = false;
+        while (end < limit && DomainChar(text[end]))
+        {
+            while (end < limit && DomainChar(text[end])) end++;
+            if (end + 1 >= limit || text[end] != '.' || !DomainChar(text[end + 1])) break;
+            dot = true;
+            end++;
+        }
+        if (!dot || text[end - 1] is '-' or '_') return null;
+        if (end == limit && limit < text.Length && (DomainChar(text[end]) || text[end] == '.')) return null;
+
+        var before = text.AsSpan(0, start);
+        bool xmpp = before.EndsWith("xmpp:", StringComparison.OrdinalIgnoreCase);
+        bool mailto = before.EndsWith("mailto:", StringComparison.OrdinalIgnoreCase);
+        if (xmpp) start -= "xmpp:".Length;
+        if (mailto) start -= "mailto:".Length;
+        if (start < from) return null;
+        int addressStart = start;
+        if (xmpp && end < limit && text[end] == '/')
+        {
+            // GitHub는 연속된 경로를 포함하고, @가 있는 리소스는 그 부분만 링크로 표시한다.
+            int resource = ++end;
+            while (end < limit && (char.IsAsciiLetterOrDigit(text[end]) || text[end] is '@' or '.' or '/')) end++;
+            while (end > resource && text[end - 1] == '.') end--;
+            if (text.AsSpan(resource, end - resource).Contains('@')) start = resource;
+        }
+        int literalEnd = end;
+        // 평문에서는 ? 앞까지만 밑줄을 긋되, 실행 검사에서 매개변수나 추가 수신자를 놓치지 않는다.
+        if (mailto && end + 1 < limit && text[end] is '?' or ',' or ';' or '%' or '#' && !char.IsWhiteSpace(text[end + 1]))
+        {
+            while (literalEnd < limit && !char.IsWhiteSpace(text[literalEnd])) literalEnd++;
+        }
+        string address = xmpp || mailto ? text[addressStart..literalEnd] : "mailto:" + text[start..end];
+        return new(start, end, address) { LiteralEnd = literalEnd };
     }
 
     internal static PlainUrl? At(string text, int start, int limit, bool source = false)
