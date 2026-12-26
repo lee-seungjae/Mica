@@ -6,6 +6,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
     // 문장 끝의 밑줄도 이스케이프하면 역슬래시가 주소에 붙는다. 클릭 범위와 별도로 보존한다.
     internal int LiteralEnd { get; init; }
     internal bool SplitByStyle { get; init; }
+    internal bool TrailingReference { get; init; }
     public bool TrailingEscape { get; init; }
 
     // 표시용 자동 링크와 달리 실제로 열 주소는 전체를 검사한다.
@@ -56,6 +57,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
             (!source || text[end - 1] == '\\');
         if (escape && source) end--;
         int literalEnd = end;
+        bool trailingReference = false;
         // GFM은 짝이 있는 괄호를 경로에 남기고, 주소를 감싼 괄호와 끝의 문장부호는 제외한다.
         while (!escape && end > start)
         {
@@ -67,6 +69,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
                 while (i > start && char.IsAsciiLetter(text[i - 1])) i--;
                 if (i > start && i < end - 1 && text[i - 1] == '&')
                 {
+                    trailingReference = true;
                     literalEnd = end = i - 1;
                     continue;
                 }
@@ -87,6 +90,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
         return new(start, end, address)
         {
             LiteralEnd = literalEnd,
+            TrailingReference = trailingReference,
             TrailingEscape = escape,
             SplitByStyle = literalEnd == limit && limit < text.Length && !char.IsWhiteSpace(text[limit])
         };

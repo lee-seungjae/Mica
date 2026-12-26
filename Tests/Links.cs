@@ -178,6 +178,60 @@ static class Links
         }
     }
 
+    private static void PlainUrlReferences()
+    {
+        const string url = "https://e.org/path?a=1";
+        foreach (string raw in new[]
+        {
+            url + "&copy; 끝", url + "&amp;!", url + "&bogus; 끝", url + "&copy;&amp; 끝",
+            url + "&copy;* 끝", "(" + url + ")&copy; 끝", url + "&copy;=2&amp; 끝",
+            "http://e.org/a_b&copy; 끝", "www.e.org/path_(x)&copy; 끝", "**www.e.org/a_b&copy;** 끝",
+            url + @"\&copy; 끝", url + @"\\&amp; 끝", url + "&copy; 와 www.e.org/p&amp; 끝"
+        })
+        {
+            var original = Markdown.ReadFile(raw);
+            Eq(Markdown.Write(original), raw, "편집하지 않은 평문 주소의 원문 보존");
+            var editor = new Editor(original);
+            string? first = null;
+            for (int i = 0; i < 3; i++)
+            {
+                editor.Move(editor.Doc.Text.Length);
+                editor.Insert("!");
+                string saved = Markdown.Write(editor.Doc);
+                first ??= saved;
+                Eq(saved, first + new string('!', i), $"반복 저장할 때 URL 경계의 이스케이프 유지 {raw}");
+                editor = new Editor(Markdown.ReadFile(saved));
+                Eq(editor.Doc.Text, original.Text + new string('!', i + 1), $"재열기 후 URL과 문자 참조 유지 {raw}");
+                Eq(editor.Doc.Blocks[0].Content.Styles.Take(original.Text.Length)
+                    .SequenceEqual(original.Blocks[0].Content.Styles), true, "재열기 후에도 자동 링크는 평문으로 편집");
+            }
+        }
+
+        foreach (string reference in new[] { "&copy;", "&nbsp;", "&amp;" })
+        {
+            var typed = Type(url + reference);
+            string saved = Markdown.Write(typed.Doc);
+            Eq(saved, $"<{url}>\\{reference}", "클릭 주소 밖에서 문자 참조를 보호");
+            Eq(Markdown.ReadFile(saved).Text, typed.Doc.Text, "직접 입력한 문자 참조 그대로 복원");
+        }
+        foreach (string link in new[] { "[www.e.org](http://example.net)", "[www.e.org](http://www.e.org \"제목\")" })
+        {
+            string source = link + @"\&copy; 끝";
+            var explicitLink = new Editor(Markdown.ReadFile(source));
+            explicitLink.Move(explicitLink.Doc.Text.Length);
+            explicitLink.Insert("!");
+            Eq(Markdown.Write(explicitLink.Doc), source + "!", "별도 목적지나 제목이 있는 링크는 그대로 유지");
+        }
+
+        foreach (string suffix in new[] { "&b=2", "&copy;=2", "&#169;", "&#xA9;", "%26copy%3B" })
+        {
+            var edit = new Editor(Markdown.ReadFile(url + suffix + " 끝"));
+            edit.Move(edit.Doc.Text.Length);
+            edit.Insert("!");
+            Eq(Markdown.Write(edit.Doc), url + suffix + " 끝!", "주소 안의 쿼리와 숫자 참조는 평문으로 유지");
+        }
+    }
+
     private const string Titled = """[제주](<https://example.org> "제목")""";
 
     private static void LinkReferences()
@@ -340,6 +394,7 @@ static class Links
     public static void Model()
     {
         PlainAddresses();
+        PlainUrlReferences();
         AutoLinkBoundaries();
         AngleLinks();
         LinkTitles();
@@ -571,6 +626,26 @@ static class Links
         surface.Editor.Undo();
         Click(At(3, 0.5), ctrl);
         Eq(launched[^1], new Uri(plain), "실행 취소로 원래 주소 복원");
+
+        foreach (string label in new[] { "https://e.org/path?a=1", "www.e.org/path_(x)" })
+        {
+            launched.Clear();
+            string text = label + "&copy; 끝";
+            open(text);
+            surface.Editor.Move(surface.Length);
+            window.TextInput("!");
+            open(Markdown.Write(surface.Editor.Doc));
+            Eq(surface.Editor.Doc.Text, text + "!", "주소 끝의 문자 참조가 편집 글자로 남음");
+            Click(At(label.Length - 1, 0.5), ctrl);
+            Click(At(label.Length, 0.5), ctrl);
+            Eq(launched.Single(), new Uri(label.StartsWith("www.") ? "http://" + label : label),
+                "재열기 후 주소의 마지막 글자만 링크에 포함하고 문자 참조는 제외");
+            surface.Editor.Move(label.IndexOf("path", StringComparison.Ordinal));
+            window.TextInput("new-");
+            Click(At(1, 0.5), ctrl);
+            Eq(launched[^1].AbsolutePath, launched[0].AbsolutePath.Replace("path", "new-path"),
+                "재열기 후 평문 주소를 편집하면 클릭 대상도 변경");
+        }
 
         launched.Clear();
         open($"`{plain}` [{plain}]({Address})");

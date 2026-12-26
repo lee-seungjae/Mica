@@ -489,6 +489,8 @@ public static partial class Markdown
         // 원문에 직접 들어 있던 줄 바꿈 방지 공백과 코드 안의 글자는 변환 대상에서 뺀다.
         List<int>? entities = text.Contains(SpaceEntity, StringComparison.Ordinal) ? [] : null;
         var result = ParseInline(text, parent, depth, entities, 0, images);
+        if (parent.Link == null && text.Contains(@"\&", StringComparison.Ordinal))
+            result = RestorePlainUrls(result);
         if (entities is not { Count: > 0 }) return result;
         var chars = result.Text.ToCharArray();
         foreach (int i in entities)
@@ -498,6 +500,26 @@ public static partial class Markdown
                 chars[i] = ' ';
         }
         return result with { Text = new string(chars) };
+    }
+
+    // 문자 참조와 경계를 나누려고 저장한 링크는 다시 평문으로 편집한다.
+    // 표시 범위와 목적지가 자동 인식 결과와 정확히 같을 때만 서식을 걷어 낸다.
+    private static Rich RestorePlainUrls(Rich rich)
+    {
+        ImmutableArray<Ink>.Builder? styles = null;
+        foreach (var (start, end, ink) in rich.Runs())
+        {
+            if (ink.Target is not { Title: null } target || ink.Has(Mark.Code) ||
+                !target.AutoLink && !rich.Text.AsSpan(start).StartsWith("www.")) continue;
+            var plain = ink with { Target = null };
+            int limit = end;
+            while (limit < rich.Length && !char.IsWhiteSpace(rich.Text[limit]) && rich.Styles[limit] == plain) limit++;
+            if (limit == end || PlainUrl.At(rich.Text, start, limit) is not { TrailingReference: true } url ||
+                url.End != end || url.Address != target.Url || PlainUrl.WebAddress(url.Address) == null) continue;
+            styles ??= rich.Styles.ToBuilder();
+            for (int i = start; i < end; i++) styles[i] = plain;
+        }
+        return styles == null ? rich : rich with { Styles = styles.ToImmutable() };
     }
 
     // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
@@ -1219,6 +1241,28 @@ public static partial class Markdown
         parts[close] = $"</{tag}>";
     }
 
+    // 주소 뒤의 &copy;를 \&copy;로만 쓰면 GitHub가 역슬래시까지 주소로 읽는다.
+    // 저장할 때만 클릭 범위를 분리해 꺾쇠 자동 링크나 일반 링크(www.)로 쓴다.
+    private static IEnumerable<(int Start, int End, Ink Style)> InlineRuns(Rich rich)
+    {
+        foreach (var (start, end, ink) in rich.Runs())
+        {
+            int cursor = start;
+            if (ink.Link == null && !ink.Has(Mark.Code) && rich.Text.AsSpan(start, end - start).Contains('&'))
+            {
+                foreach (var url in PlainUrl.Find(rich.Text, start, end))
+                {
+                    if (!url.TrailingReference || PlainUrl.WebAddress(url.Address) == null) continue;
+                    if (cursor < url.Start) yield return (cursor, url.Start, ink);
+                    bool auto = rich.Text.AsSpan(url.Start, url.End - url.Start).SequenceEqual(url.Address);
+                    yield return (url.Start, url.End, ink with { Target = new(url.Address, AutoLink: auto) });
+                    cursor = url.End;
+                }
+            }
+            if (cursor < end) yield return (cursor, end, ink);
+        }
+    }
+
     // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
     private static string Inline(Rich rich, bool cell = false)
     {
@@ -1248,7 +1292,7 @@ public static partial class Markdown
             }
             active = next;
         }
-        foreach (var (a, z, ink) in TrimMarkEdges(rich).Runs())
+        foreach (var (a, z, ink) in InlineRuns(TrimMarkEdges(rich)))
         {
             var marks = new List<(string, string)>();
             string s = rich.Text[a..z];
@@ -1290,10 +1334,9 @@ public static partial class Markdown
                     char c = s[i];
                     if (ink.Link == null && PlainUrl.At(rich.Text, a + i, z) is { } address)
                     {
-                        if (address.SplitByStyle)
+                        if (address.SplitByStyle || address.TrailingReference)
                         {
-                            // 주소 일부에 서식을 입혔거나 바로 뒤에 링크를 붙인 경우 GFM이
-                            // 서식 기호까지 주소로 읽지 않도록 자동 링크의 시작만 막는다.
+                            // 서식으로 끊기거나 열 수 없는 주소는 자동 링크의 시작만 막고 글자를 보존한다.
                             int separator = s.IndexOfAny([':', '.'], i);
                             output.Append(s, i, separator - i).Append('\\').Append(s[separator]);
                             i = separator;
