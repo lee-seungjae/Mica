@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace Oonmo;
 
@@ -81,18 +80,18 @@ public static partial class Markdown
 
     // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
     private static Rich ParseInline(string text, Ink parent, int depth, List<int>? entities, int offset,
-        ImageOffsets images, ParagraphSource? source = null)
+        ImageOffsets images, ParagraphSource? source = null, bool inAlt = false)
     {
         if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
         var value = new StringBuilder();
         var styles = ImmutableArray.CreateBuilder<Ink>();
-        var scanner = new InlineScanner(text);
+        var scanner = new InlineScanner(text, inAlt);
         int lineStart = 0;
         Dictionary<int, InlinePair>? pairs = null;
         Stack<(InlinePair Pair, Ink Parent)>? active = null;
         void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
         void Nested(int start, string body, Ink ink) =>
-            Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start)));
+            Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start), inAlt: inAlt));
         for (int i = 0; i < text.Length;)
         {
             if (active is { Count: > 0 } && i == active.Peek().Pair.Close)
@@ -145,7 +144,7 @@ public static partial class Markdown
                 while (i + 1 < text.Length && text[i + 1] is ' ' or '\t') i++;
             }
             int limit = active is { Count: > 0 } ? active.Peek().Pair.Close : text.Length;
-            if (parent.Link == null && PlainUrl.At(text, i, limit, source: true) is { } url)
+            if (!inAlt && parent.Link == null && PlainUrl.At(text, i, limit, source: true) is { } url)
             {
                 value.Append(text, i, url.LiteralEnd - i);
                 while (i < url.LiteralEnd) { styles.Add(parent); i++; }
@@ -159,12 +158,13 @@ public static partial class Markdown
                 i += auto.SourceLength + 2;
                 continue;
             }
-            else if (c == '<' && BreakTag.Match(text, i) is { Success: true } tag)
+            // GFM은 대체 텍스트에 포함된 HTML 태그를 글자 그대로 표시한다.
+            else if (c == '<' && !inAlt && BreakTag.Match(text, i) is { Success: true } tag)
             {
                 c = '\n';
                 i += tag.Length - 1;
             }
-            else if (c == '<' && MarkTag.Match(text, i) is { Success: true } open && !open.Groups["closing"].Success)
+            else if (c == '<' && !inAlt && MarkTag.Match(text, i) is { Success: true } open && !open.Groups["closing"].Success)
             {
                 string name = open.Groups["name"].Value;
                 string close = $"</{name}>";
@@ -191,13 +191,15 @@ public static partial class Markdown
             }
             else if (c == '<' && ReadImageTag(text, i, out int length, images) is { } htmlImage)
             {
-                Add(htmlImage.AsRich(parent));
+                Add(inAlt ? Rich.Plain(text.Substring(i, length), parent) : htmlImage.AsRich(parent));
                 i += length;
                 continue;
             }
-            else if (c == '!' && ImageAt(text, i) is { } image)
+            else if (c == '!' && scanner.DestinationAt(i) is { } image)
             {
-                string alt = Regex.Replace(text[(i + 2)..image.LabelEnd], @"\\([\\\[\]*_`~<&])", "$1");
+                // 설명 안의 링크와 이미지는 표시 글자만 쓰고 문서의 이미지 경로에는 등록하지 않는다.
+                string alt = ParseInline(text[(i + 2)..image.LabelEnd], default, depth + 1, null, 0, default,
+                    inAlt: true).PlainText;
                 images.Add(image.Angled ? image.Start - 1 : image.Start, image.Angled ? image.Length + 2 : image.Length);
                 var path = image.Read(text);
                 Add(new DocumentImage(alt, path.Url)
@@ -207,7 +209,7 @@ public static partial class Markdown
                 i = image.End;
                 continue;
             }
-            else if (c == '[' && scanner.LinkAt(i) is { } link)
+            else if (c == '[' && scanner.DestinationAt(i) is { } link)
             {
                 Nested(i + 1, text[(i + 1)..link.LabelEnd], parent with { Target = link.Read(text) });
                 i = link.End;
@@ -246,7 +248,7 @@ public static partial class Markdown
         return hard ? '\n' : ' ';
     }
 
-    private sealed class InlineScanner(string text)
+    private sealed class InlineScanner(string text, bool inAlt = false)
     {
         public Dictionary<int, InlinePair> MatchEmphasis(int start)
         {
@@ -328,12 +330,65 @@ public static partial class Markdown
             return -1;
         }
 
-        public Destination? LinkAt(int start)
+        private Dictionary<int, Destination>? destinations;
+
+        public Destination? DestinationAt(int start)
         {
-            if (start > 0 && text[start - 1] == '!' && (start == 1 || text[start - 2] != '\\')) return null;
-            // 표시 글자 안의 이스케이프된 대괄호와 인라인 코드 안의 대괄호는 건너뛴다.
-            int end = FindDelimiter(start + 1, "]");
-            return end > start + 1 ? ReadDestination(text, end) : null;
+            if (text[start] == '!' && (start + 1 == text.Length || text[start + 1] != '[')) return null;
+            destinations ??= MatchDestinations();
+            return destinations.TryGetValue(start, out var found) ? found : null;
+        }
+
+        // 닫는 대괄호마다 가장 가까운 여는 기호 하나를 소모한다. 목적지가 없으면 두 기호는
+        // 문구의 일부다. 강조 범위와 표시 글자를 읽을 때도 같은 짝을 사용한다.
+        private Dictionary<int, Destination> MatchDestinations()
+        {
+            var matches = new Dictionary<int, Destination>();
+            var openings = new Stack<int>();
+            int lastLink = -1;
+            for (int i = 0; i < text.Length; i++)
+            {
+                int end = LiteralEnd(i);
+                if (end > i)
+                {
+                    if (text.AsSpan(i, end - i).ContainsAny('\r', '\n')) openings.Clear();
+                    i = end - 1;
+                    continue;
+                }
+                if (text[i] is '\r' or '\n') openings.Clear();
+                else if (text[i] == '!' && i + 1 < text.Length && text[i + 1] == '[') openings.Push(i++);
+                else if (text[i] == '[') openings.Push(i);
+                else if (text[i] == ']' && openings.TryPop(out int start))
+                {
+                    // 안쪽 링크가 성립하면 그보다 먼저 열린 링크는 무효다. 이미지는 양쪽 모두 허용한다.
+                    bool image = text[start] == '!';
+                    if (!image && start < lastLink) continue;
+                    // 본문에서 빈 문구는 편집할 수 있게 원문으로 두되, 대체 텍스트에는 남기지 않는다.
+                    if (!image && i == start + 1 && !inAlt) continue;
+                    if (ReadDestination(text, i) is not { } destination) continue;
+                    matches.Add(start, destination);
+                    if (!image) lastLink = start;
+                    i = destination.End - 1;
+                }
+            }
+            return matches;
+        }
+
+        // 이스케이프, 자동 링크, 이미지 태그, 코드 안의 기호는 대괄호나 강조를 닫지 않는다.
+        private int LiteralEnd(int start)
+        {
+            if (text[start] == '\\' && start + 1 < text.Length && Escapable.Contains(text[start + 1]))
+                return start + 2;
+            if (text[start] == '<')
+            {
+                if (AutoLinkAt(text, start) is { } auto) return start + auto.SourceLength + 2;
+                if (ReadImageTag(text, start, out int length) != null) return start + length;
+            }
+            if (text[start] != '`') return start;
+            int ticks = 1;
+            while (start + ticks < text.Length && text[start + ticks] == '`') ticks++;
+            int close = FindCodeClose(start + ticks, ticks);
+            return (close >= 0 ? close : start) + ticks;
         }
 
         // token이 없으면 보호된 구간 밖의 다음 강조 기호를 찾는다.
@@ -344,53 +399,28 @@ public static partial class Markdown
                 // 표시 글자나 태그는 줄 끝에서 멈추고 목적지·제목은 통째로 건너뛴다.
                 if (token != null && text[j] is '\r' or '\n') return token == "\n" ? j : -1;
                 // 주소 속 기호는 바깥 서식을 닫지 않는다. 주소 바로 뒤의 닫는 기호는 남겨 둔다.
-                if (token is null or "\n" && PlainUrl.At(text, j, text.Length, source: true) is { } url)
+                if (!inAlt && token is null or "\n" && PlainUrl.At(text, j, text.Length, source: true) is { } url)
                 {
                     j = url.End - 1;
                     continue;
                 }
-                // 역슬래시 두 개는 문자 하나이므로 그 뒤의 닫는 기호는 유효하다.
-                if (text[j] == '\\' && j + 1 < text.Length && Escapable.Contains(text[j + 1]))
+                int end = LiteralEnd(j);
+                if (end > j)
                 {
-                    j++;
+                    if (token is not (null or "\n") && text.AsSpan(j, end - j).ContainsAny('\r', '\n')) return -1;
+                    j = end - 1;
                     continue;
                 }
-                if (text[j] == '<' && AutoLinkAt(text, j) is { } auto)
-                {
-                    j += auto.SourceLength + 1;
-                    continue;
-                }
-                // 이미지 안의 대괄호나 별표는 바깥 링크와 서식을 닫지 않는다.
-                if (text[j] == '<' && ReadImageTag(text, j, out int length) != null)
-                {
-                    j += length - 1;
-                    continue;
-                }
-                if (text[j] == '!' && ImageAt(text, j) is { } image)
-                {
-                    j = image.End - 1;
-                    continue;
-                }
-                // 링크의 표시 글자나 제목 안에 있는 기호는 바깥 서식을 닫지 않는다.
-                if (token != "]" && text[j] == '[' && LinkAt(j) is { } link)
+                // 링크와 이미지의 문구나 제목 안에 있는 기호는 바깥 서식을 닫지 않는다.
+                if (text[j] is '[' or '!' && DestinationAt(j) is { } link)
                 {
                     j = link.End - 1;
-                    continue;
-                }
-                if (text[j] == '`')
-                {
-                    int ticks = 1;
-                    while (j + ticks < text.Length && text[j + ticks] == '`') ticks++;
-                    // 코드에 들어 있는 별표나 닫는 태그가 바깥 서식을 끝내지 않도록 건너뛴다.
-                    int close = FindCodeClose(j + ticks, ticks);
-                    if (token is not (null or "\n") && close >= 0 && text.AsSpan(j, close - j).ContainsAny('\r', '\n')) return -1;
-                    j = (close >= 0 ? close : j) + ticks - 1;
                     continue;
                 }
                 if (token == null)
                 {
                     if (text[j] is '*' or '_' or '~') return j;
-                    if (text[j] == '<' && MarkTag.Match(text, j) is { Success: true } tag && !tag.Groups["closing"].Success)
+                    if (text[j] == '<' && !inAlt && MarkTag.Match(text, j) is { Success: true } tag && !tag.Groups["closing"].Success)
                     {
                         string closeTag = $"</{tag.Groups["name"].Value}>";
                         int close = FindDelimiter(j + tag.Length, closeTag);

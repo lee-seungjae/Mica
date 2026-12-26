@@ -748,6 +748,18 @@ static class Links
         Eq(launched.Count, 1, "제목이 있어도 file 스킴은 열지 않음");
 
         launched.Clear();
+        open($"[가 [나]]({Address})");
+        Click(At(0, 0.5), ctrl);
+        Click(At(4, 0.5), ctrl);
+        Eq(launched.SequenceEqual([new Uri(Address), new Uri(Address)]), true, "문구의 닫는 대괄호까지 링크");
+        launched.Clear();
+        open($"[밖 [안]({Address}) 뒤]({Other})");
+        Click(At(1, 0.5), ctrl);
+        Click(At(3, 0.5), ctrl);
+        Click(At(5, 0.5), ctrl);
+        Eq(launched.Single(), new Uri(Address), "중첩한 링크의 안쪽 글자만 클릭 가능");
+
+        launched.Clear();
         foreach (string address in new[] { "./안내.md", "#설치-방법" })
         {
             open("안내");

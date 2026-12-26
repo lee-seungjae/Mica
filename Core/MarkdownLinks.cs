@@ -4,9 +4,6 @@ namespace Oonmo;
 
 public static partial class Markdown
 {
-    private static readonly Regex ImageLabel = new(
-        @"\G!\[(?:\\[^\r\n]|[^\[\]\\\r\n]|\[(?:\\[^\r\n]|[^\[\]\\\r\n])*\])*\](?=\()");
-
     // 구분 기호를 찾는 동안 원문을 해석하지 않는다. 서식 경계를 찾을 때도 같은 범위를 건너뛴다.
     private readonly record struct Destination(int LabelEnd, int Start, int Length, bool Angled, int TitleEnd, int End)
     {
@@ -17,10 +14,6 @@ public static partial class Markdown
             return ReadLinkTarget(text.Substring(Start, Length), title, Angled);
         }
     }
-
-    private static Destination? ImageAt(string text, int start) =>
-        ImageLabel.Match(text, start) is { Success: true } label
-            ? ReadDestination(text, start + label.Length - 1) : null;
 
     private static readonly Regex BlankLinkLine = new(@"(?:\n|\r(?!\n))[ \t]*[\r\n]");
     private static bool LinkSpace(char c) => c is ' ' or '\t' or '\r' or '\n' or '\f' or '\v';

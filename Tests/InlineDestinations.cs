@@ -56,8 +56,69 @@ static class InlineDestinations
         Check(43, $"[열기]({deep})", "열기", deep);
         Check(43, $"[열기](({deep}))", $"[열기](({deep}))");
         Eq(LinkAddress.Parse(""), null, "빈 목적지는 열지 않음");
+        Labels();
         Editing();
         Pictures();
+    }
+
+    private static void Labels()
+    {
+        // GFM 0.29-gfm §6.6–6.7 (https://github.github.com/gfm/, CC BY-SA 4.0).
+        var link = new Ink(Mark.Plain, "/uri");
+        var em = new Ink(Mark.Italic);
+        Label(521, "[link [foo [bar]]](/uri)", Rich.Plain("link [foo [bar]]", link));
+        Label(522, "[link] bar](/uri)", Rich.Plain("[link] bar](/uri)"));
+        Label(523, "[link [bar](/uri)", Rich.Plain("[link ") + Rich.Plain("bar", link));
+        Label(524, @"[link \[bar](/uri)", Rich.Plain("link [bar", link));
+        Label(526, "[![moon](moon.jpg)](/uri)", new DocumentImage("moon", "moon.jpg").AsRich(link));
+        Label(527, "[foo [bar](/uri)](/uri)", Rich.Plain("[foo ") + Rich.Plain("bar", link) + Rich.Plain("](/uri)"));
+        Label(528, "[foo *[bar [baz](/uri)](/uri)*](/uri)", Rich.Plain("[foo ") + Rich.Plain("[bar ", em) +
+            Rich.Plain("baz", link with { Marks = Mark.Italic }) + Rich.Plain("](/uri)", em) + Rich.Plain("](/uri)"));
+        Label(529, "![[[foo](uri1)](uri2)](uri3)", new DocumentImage("[foo](uri2)", "uri3").AsRich());
+        Label(583, "![foo ![bar](/url)](/url2)", new DocumentImage("foo bar", "/url2").AsRich());
+        Label(584, "![foo [bar](/url)](/url2)", new DocumentImage("foo bar", "/url2").AsRich());
+        Label(47, "[가 [나]](note.md)", Rich.Plain("가 [나]", new(Mark.Plain, "note.md")));
+        Label(47, "[밖 [안](a.md) 뒤](b.md)", Rich.Plain("[밖 ") + Rich.Plain("안", new(Mark.Plain, "a.md")) +
+            Rich.Plain(" 뒤](b.md)"));
+        Label(47, "![도표 [상세](a.md)](plot.png)", new DocumentImage("도표 상세", "plot.png").AsRich());
+        Label(47, "[`a]b[` [주]](/uri)", Rich.Plain("a]b[", link with { Marks = Mark.Code }) + Rich.Plain(" [주]", link));
+        Label(47, @"![*가* `[나]` \[다\](a)](그림)", new DocumentImage("가 [나] [다](a)", "그림").AsRich());
+        Label(47, "![가[](a)나](그림)", new DocumentImage("가나", "그림").AsRich());
+        Label(47, "![<em>가</em><br>[나](a)](그림)", new DocumentImage("<em>가</em><br>나", "그림").AsRich());
+        Label(47, @"![https://example.org/\[가\]](그림)", new DocumentImage("https://example.org/[가]", "그림").AsRich());
+        Label(47, "[![사진 [봄]](a.png '사진 [1]')](note.md)",
+            new DocumentImage("사진 [봄]", "a.png") { Title = " '사진 [1]'" }.AsRich(new(Mark.Plain, "note.md")));
+
+        const string nested = "![안내 ![지도](map.png)](main.png)";
+        var doc = Markdown.ReadFile(nested);
+        var block = doc.Blocks.Single();
+        var changed = block.WithImage(0, block.Content.OnlyImage! with { Target = "new.png" });
+        Eq(Markdown.Write(Markdown.WithImagePaths(doc, [changed])), nested.Replace("main.png", "new.png"),
+            "대체 텍스트에 포함된 이미지 경로는 파일 교체 대상에서 제외");
+    }
+
+    private static void Label(int example, string source, Rich expected)
+    {
+        string test = $"예제 {example} {source}";
+        var other = new Editor(Markdown.ReadFile(source + "\r\n\r\n뒤"));
+        other.Move(other.Doc.Text.Length);
+        other.Insert("끝");
+        Eq(Markdown.Write(other.Doc), source + "\r\n\r\n뒤끝", test + " 다른 문단만 편집하면 원문 보존");
+
+        var editor = new Editor(Markdown.ReadFile(source));
+        for (int i = 0; i <= 1; i++)
+        {
+            var content = editor.Doc.Blocks.Single().Content;
+            Eq(content.Text, expected.Text, $"{test} 편집 {i}회 표시 글자");
+            Eq(content.Styles.SequenceEqual(expected.Styles), true, $"{test} 편집 {i}회 링크 범위와 이미지");
+            editor.Select(0, content.Length);
+            Eq(editor.CopySelection().PlainText, expected.PlainText, $"{test} 편집 {i}회 평문 복사");
+            if (i == 1) break;
+            editor.Move(content.Length);
+            editor.Insert("끝");
+            expected += Rich.Plain("끝");
+            editor = new Editor(Markdown.ReadFile(Markdown.Write(editor.Doc)));
+        }
     }
 
     private static void Editing()
