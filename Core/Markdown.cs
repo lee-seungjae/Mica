@@ -12,6 +12,7 @@ public static partial class Markdown
     private static readonly Regex Prefix = new(
         @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|" + ListMarker + ")");
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
+    private static readonly Regex LastListMarker = new(ListMarker + @"\z");
     // 백틱 펜스의 정보 문자열에는 백틱이 올 수 없다. 한 줄에서 닫힌 인라인 코드와 구별한다.
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$");
     private static readonly Regex ClosingHashes = new(@"(?<![^ \t])#+[ \t]*$");
@@ -742,6 +743,11 @@ public static partial class Markdown
         return new(blocks.ToImmutable(), doc.NewLine, doc.Preamble);
     }
 
+    // 같은 번호를 반복한 원문도 목록이 나뉘면 새 첫 항목에는 실제 번호를 써야 한다.
+    private static bool StartNumberChanged(Block b, ItemMarker current, Match marker) =>
+        b.Path[current.Level - 1].IsStart && marker.Groups["number"] is { Success: true } number &&
+        int.Parse(number.Value) != current.Number;
+
     // 보존한 글머리의 공백 폭은 새로 추가한 문단과 표 행에도 적용한다.
     private static bool MeasureItems(Block b, string prefix, List<int> widths)
     {
@@ -762,11 +768,8 @@ public static partial class Markdown
             if (step.IsStart)
             {
                 var marker = ListPrefix.Match(prefix[cursor..]);
-                // 같은 번호를 반복한 원문도 목록이 나뉘면 새 첫 항목에는 실제 번호를 써야 한다.
                 // 인용이나 부모 글머리 뒤의 번호도 해당 깊이에서 비교한다.
-                var current = b.Markers[item];
-                if (b.Path[current.Level - 1].IsStart && marker.Groups["number"] is { Success: true } number &&
-                    int.Parse(number.Value) != current.Number) sameStart = false;
+                if (StartNumberChanged(b, b.Markers[item], marker)) sameStart = false;
                 int width = marker.Success ? ContentColumn(marker, Columns(marker.Groups["indent"].ValueSpan)) : 2;
                 if (widths.Count == item) widths.Add(width);
                 else widths[item] = width;
@@ -778,38 +781,60 @@ public static partial class Markdown
         return sameStart;
     }
 
+    // 바깥 경로가 같으면 번호나 체크 상태가 바뀌어도 글머리 앞뒤의 공백을 이어받는다.
+    private static string EditedItemPrefix(Block b, string canonical, string first)
+    {
+        if (!b.IsList || b.OriginalPrefix == null || b.Margins.IsEmpty) return first;
+        var before = LastListMarker.Match(b.OriginalPrefix);
+        var current = LastListMarker.Match(canonical);
+        string raw = b.Margins[0];
+        var original = LastListMarker.Match(raw);
+        if (!before.Success || !current.Success || !original.Success) return first;
+
+        bool sameParent = b.OriginalPrefix.AsSpan(0, before.Index).SequenceEqual(canonical.AsSpan(0, current.Index));
+        // 체크만 바꿨다면 원문에 반복해서 쓴 번호와 체크박스 뒤의 공백도 그대로 둔다.
+        if (sameParent && original.Groups["task"] is { Success: true } task && current.Groups["task"].Success &&
+            before.Groups["number"].Value == current.Groups["number"].Value && !StartNumberChanged(b, b.Markers[^1], original))
+            return raw[..task.Index] + current.Groups["task"].Value + raw[(task.Index + 1)..];
+
+        // 항목을 이동했으면 부모의 실제 본문 폭에 맞춰 계산한 들여쓰기를 쓴다.
+        string outer = sameParent ? raw[..original.Index] : first[..^current.Length];
+        var gap = current.Groups["gap"];
+        var padding = original.Groups["gap"].Value;
+        return outer + canonical[current.Index..gap.Index] +
+            (padding.Length == 0 ? " " : padding) + canonical[(gap.Index + gap.Length)..];
+    }
+
     private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths)
     {
         bool nestedCodeSource = b.Leaf == Kind.Code && b.Source != null && b.OriginalPrefix != null;
         if (b.Path.IsEmpty && !nestedCodeSource) { output.Append(value); return; }
         var (first, rest) = Prefixes(b, widths: widths);
-        bool keep = b.Source != null && !b.Margins.IsEmpty && b.OriginalPrefix == Prefixes(b).First;
-        if (b.Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true }))
+        string canonical = Prefixes(b).First;
+        bool samePrefix = !b.Margins.IsEmpty && b.OriginalPrefix == canonical;
+        bool startsItem = b.Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true });
+        if (startsItem)
         {
-            if (keep) keep = MeasureItems(b, b.Margins[0], widths);
-            if (!keep)
+            // 글머리 폭이 줄면 다음 형제가 자식으로 바뀐다. 본문 편집과 첫 줄 여백의 유효성을 따로 판단한다.
+            if (samePrefix) samePrefix = MeasureItems(b, b.Margins[0], widths);
+            if (!samePrefix)
             {
-                if (b.Source != null && b.IsList && !b.Margins.IsEmpty && !b.Quoted && b.Marker is { Ordered: true } &&
-                    ListPrefix.Match(b.Margins[0]) is { Success: true } original && original.Groups["number"].Success)
-                {
-                    // 번호 뒤 공백은 체크박스 앞에 있다. 들여쓰기는 새 경로에 맞춘다.
-                    var gap = ListPrefix.Match(first).Groups["gap"];
-                    if (gap.Success) first = first[..gap.Index] + original.Groups["gap"].Value + first[(gap.Index + gap.Length)..];
-                }
+                first = EditedItemPrefix(b, canonical, first);
                 MeasureItems(b, first, widths);
             }
             rest = Prefixes(b, widths: widths, levels: b.Path.Length).Following;
         }
+        bool keep = b.Source != null && samePrefix;
+        if (keep || startsItem && samePrefix) first = b.Margins[0];
         // 글머리로 끝나던 빈 줄에 자리 표시자를 쓸 때도 글머리 뒤에는 공백이 필요하다.
-        if (keep && b.IsList && value.Length > 0 && b.Margins[0] is [.., not (' ' or '\t')])
-            value = " " + value;
+        if (b.IsList && value.Length > 0 && first is [.., not (' ' or '\t')]) first += " ";
         // 이동·붙여넣기로 여백을 다시 쓸 때 빈 줄에는 이전 목록의 들여쓰기가 없는 코드 내용만 쓴다.
         var code = !keep && nestedCodeSource ? b.Text.Split('\n') : null;
         int i = 0;
         foreach (Match line in Lines.Matches(value))
         {
             if (line.Length == 0 && i > 0) break;
-            output.Append(keep && i < b.Margins.Length ? b.Margins[i] : i == 0 ? first : rest);
+            output.Append(i == 0 ? first : keep && i < b.Margins.Length ? b.Margins[i] : rest);
             // 글머리까지 합쳐 세 개가 되는 하이픈은 GFM에서 목록보다 구분선으로 먼저 해석한다.
             if (!keep && i == 0 && b.Kind == Kind.Bullet && b.Marker?.Symbol == '-' &&
                 line.Groups[1].ValueSpan.TrimEnd().SequenceEqual("--"))

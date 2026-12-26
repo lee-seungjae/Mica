@@ -105,10 +105,11 @@ static class NumberedLists
         mixed.Move(3);
         mixed.Enter();
         mixed.Insert("inserted");
-        Check(mixed, "5)   one\r\n6) inserted\r\n7)  __two__\r\n8)    three" + other, 5, 6, 7, 8, 1, 2, 11);
+        // 새 형제는 나눈 항목의 글머리 간격을 이어받고, 뒤쪽 항목은 번호만 바뀐다.
+        Check(mixed, "5)   one\r\n6)   inserted\r\n7)  __two__\r\n8)    three" + other, 5, 6, 7, 8, 1, 2, 11);
         mixed.Move(mixed.Doc.Start(2));
         mixed.Enter();
-        Check(mixed, "5)   one\r\n6) inserted\r\n7) \r\n8)  __two__\r\n9)    three" + other, 5, 6, 7, 8, 9, 1, 2, 11);
+        Check(mixed, "5)   one\r\n6)   inserted\r\n7)  \r\n8)  __two__\r\n9)    three" + other, 5, 6, 7, 8, 9, 1, 2, 11);
 
         const string repeated = "5. one\n\n1. two\n\n1. three";
         var loose = new Editor(Markdown.Read(repeated));

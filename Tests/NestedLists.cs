@@ -36,12 +36,78 @@ static class NestedLists
         var code = new Editor(Markdown.Read("    - 코드\n\n```\n- 항목\n  - 내부\n```"));
         Eq(code.Doc.Blocks.Any(b => b.IsList), false, "들여쓴 코드와 코드 블록 내부는 목록에서 제외");
 
+        EditedMargins();
         Indent();
         Enter();
         DeleteParent();
         Numbers();
         Clipboard();
         ExternalPaste();
+    }
+
+    private static void EditedMargins()
+    {
+        foreach (var (source, depths) in new (string, int[])[]
+        {
+            ("  - 가\n  - 나", [0, 0]),
+            ("   * 가\n   * 나", [0, 0]),
+            ("   1. 가\n   2. 나", [0, 0]),
+            ("  - [ ] 가\n  - [x] 나", [0, 0]),
+            ("  - [X]   가\n  - [ ] 나", [0, 0]),
+            ("   9. 앞\n   1. 가\n      - 자식\n   1. 나", [0, 0, 1, 0]),
+            ("  - 앞\n  - 가\n  - 나", [0, 0, 0]),
+            (">   - 가\r\n>   - 나", [0, 0]),
+            ("- 부모\n    - 가\n    - 나", [0, 1, 1]),
+            ("-   가\n  - 나", [0, 0]),
+            ("  - 가\n      - 자식\n  - 나", [0, 1, 0])
+        })
+        {
+            var edit = new Editor(Markdown.ReadFile(source));
+            edit.Move(edit.Doc.Text.IndexOf('가') + 1);
+            edit.Insert("X");
+            Check(edit, source.Replace("가", "가X"), depths);
+        }
+
+        var bullet = new Editor(Markdown.ReadFile("  - 가\n  - 나"));
+        bullet.Select(0, 1);
+        bullet.Toggle(Mark.Bold);
+        Check(bullet, "  - **가**\n  - 나", 0, 0);
+        bullet.Move(1);
+        bullet.Enter();
+        Check(bullet, "  - **가**\n  - \n  - 나", 0, 0, 0);
+        bullet.Indent();
+        Check(bullet, "  - **가**\n\n    - \n  - 나", 0, 1, 0);
+
+        var task = new Editor(Markdown.ReadFile("   -  [ ] 가\n   - [x] 나"));
+        task.Check(0);
+        Check(task, "   -  [x] 가\n   - [x] 나", 0, 0);
+        task.Move(1);
+        task.Enter();
+        task.Insert("새 항목");
+        Check(task, "   -  [x] 가\n   -  [ ] 새 항목\n   - [x] 나", 0, 0, 0);
+
+        var repeated = new Editor(Markdown.ReadFile("9. 앞\n1. [ ] 가\n   - 자식\n1. 나"));
+        repeated.Check(1);
+        Check(repeated, "9. 앞\n1. [x] 가\n   - 자식\n1. 나", 0, 0, 1, 0);
+
+        var numbers = new Editor(Markdown.ReadFile("   8) 가나\n   9) 다\n      - 자식"));
+        numbers.Move(1);
+        numbers.Enter();
+        Check(numbers, "   8) 가\n   9) 나\n   10) 다\n       - 자식", 0, 0, 0, 1);
+
+        var lines = new Editor(Markdown.ReadFile("  - 가나\n  - 다"));
+        lines.Move(1);
+        lines.Enter(lineBreak: true);
+        Check(lines, "  - 가  \n    나\n  - 다", 0, 0);
+
+        var empty = new Editor(Markdown.ReadFile("  -\n  - 나"));
+        empty.Insert("가");
+        Check(empty, "  - 가\n  - 나", 0, 0);
+
+        var moved = new Editor(Markdown.ReadFile("  1. 가\n  2.   나\n  3. 다"));
+        moved.Move(moved.Doc.Start(1));
+        moved.Indent();
+        Check(moved, "  1. 가\n     1.   나\n  2. 다", 0, 1, 0);
     }
 
     private static void Indent()
@@ -217,6 +283,13 @@ static class NestedLists
 
     private static void Clipboard()
     {
+        var indented = new Editor(Markdown.ReadFile("  - 가\n  - 나"));
+        indented.Select(0, indented.Doc.Text.Length);
+        var target = new Editor(Markdown.ReadFile("- 앞\n- "));
+        target.Move(target.Doc.Text.Length);
+        target.Paste(indented.CopySelection());
+        Check(target, "- 앞\n- 가\n- 나", 0, 0, 0);
+
         var edit = new Editor(Markdown.Read("- 여행\n  - [x] **숙소**\n    - [위치](https://example.org)\n  - 교통"));
         edit.Select(edit.Doc.Start(1), edit.Doc.Start(3));
         var copy = edit.CopySelection();

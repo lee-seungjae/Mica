@@ -491,7 +491,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 if (fullTable)
                 {
                     bool rowEnd = cell.Column == table.Value.Columns - 1;
-                    blocks.Add(block with { Source = null, Path = Fragment(i), Divider = null, Extra = null,
+                    blocks.Add(block with { Source = null, Margins = [], Path = Fragment(i), Divider = null, Extra = null,
                         Eol = !rowEnd || i == last ? "" : i + 1 == table.Value.End ? CopiedGap(i) : Doc.NewLine });
                     continue;
                 }
@@ -509,7 +509,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (first == last && (a != 0 || b != block.Length)) block = block.As(Kind.Body);
             blocks.Add(block with
             {
-                Content = block.Content.Slice(a, b - a), Source = null, Lines = [],
+                Content = block.Content.Slice(a, b - a), Source = null, Lines = [], Margins = [],
                 Path = first == last && (a != 0 || b != block.Length) ? [] :
                     Doc.Blocks[i].Cell != null ? Fragment(i)[..^1] : Fragment(i),
                 Eol = CopiedGap(i)
