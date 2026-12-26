@@ -150,9 +150,27 @@ static class Search
         Press(PhysicalKey.KeyF, ctrl);
         window.TextInput("oonmo");
         Click(window.Get("CaseButton"));
-        Eq(window.Get("Counter").TextContent, "1 / 2", "대소문자 구분 버튼");
+        Eq((window.Get("Counter").TextContent, surface.Editor.SelectedText, window.Model.Search.CanReplace),
+            ("2개", "OoNmO", false), "대소문자 구분 후 일치하지 않는 선택은 유지하고 바꾸기 해제");
+        Click(window.Get("NextButton"));
+        Eq(window.Get("Counter").TextContent, "1 / 2", "현재 선택 뒤에서 다음 일치 항목 찾기");
         Click(window.Get("NextButton"));
         Eq(surface.ScrollOffset > 0, true, "화면 밖의 결과로 스크롤");
+        int at = surface.Editor.Doc.Start(39);
+        var point = ToWindow(surface, surface.GetTextBounds(at).Center);
+        window.MouseDown(point);
+        window.MouseUp(point);
+        PumpUi();
+        int caret = surface.Editor.Caret;
+        var scroll = surface.ScrollOffset;
+        Eq(caret >= at && !surface.Editor.HasSelection, true, "본문 클릭으로 검색 결과 밖에 커서 놓기");
+        Click(window.Get("WordButton"));
+        Eq((surface.Editor.Caret, surface.Editor.HasSelection, surface.ScrollOffset), (caret, false, scroll),
+            "단어 단위 변경 후 본문 클릭 위치와 스크롤 유지");
+        surface.Editor.Select(at + 2, at);
+        Click(window.Get("WordButton"));
+        Eq((surface.Editor.Anchor, surface.Editor.Caret, surface.ScrollOffset), (at + 2, at, scroll),
+            "옵션을 되돌려도 역방향 선택과 스크롤 유지");
         Click(window.Get("PreviousButton"));
         var first = ToWindow(surface, surface.GetTextBounds(surface.Editor.Start).TopLeft);
         Eq(first.Y >= window.Get("FindBar").GetBoundingClientRect().Bottom, true, "검색창 아래에 첫 결과 표시");

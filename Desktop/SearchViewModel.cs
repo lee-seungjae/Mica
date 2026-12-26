@@ -75,6 +75,8 @@ public sealed class SearchViewModel : INotifyPropertyChanged
         if (!IsOpen) return;
         bool hadMatch = CanReplace;
         RefreshResults();
+        // 옵션만 바뀌면 본문에서 옮긴 커서와 선택을 그대로 두고 일치 여부만 갱신한다.
+        if (name != nameof(Query)) return;
         if (hadMatch && !HasMatches) Editor.Move(origin);
         else SelectFrom(origin);
     }
