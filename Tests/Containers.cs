@@ -331,6 +331,7 @@ static class Containers
             }
         }
 
+        Check(219, ">\n> foo\n>  ", "foo", "Q*");
         Check(228, "> > > foo\nbar", "foo bar", "Q*/Q*/Q*");
         Check(229, ">>> foo\n> bar\n>>baz", "foo bar baz", "Q*/Q*/Q*");
         Check(270, "> 1. > Blockquote\ncontinued here.", "Blockquote continued here.", "Q*/L*/I*/Q*");

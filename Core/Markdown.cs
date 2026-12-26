@@ -143,6 +143,7 @@ public static partial class Markdown
     private sealed class InputLine(Match match)
     {
         public int Start { get; } = match.Index;
+        public int? OpeningLine { get; set; }
         public string Raw { get; } = match.Groups[1].Value;
         public string Text { get; private set; } = match.Groups[1].Value;
         public string Eol { get; } = match.Groups[2].Value;
@@ -219,7 +220,8 @@ public static partial class Markdown
 
         void Finish(int before, int start, int last, ImmutableArray<PathStep> outer, bool markerLine = false)
         {
-            int firstLine = markerLine ? start - 1 : start;
+            int head = markerLine ? start - 1 : start;
+            int firstLine = lines[head].OpeningLine ?? head;
             if (consumed < firstLine && before > 0)
                 blocks[before - 1] = blocks[before - 1] with
                 {
@@ -236,9 +238,9 @@ public static partial class Markdown
                 int end = b.Leaf == Kind.Cell ? line + (b.Divider == null ? 0 : 1) : last;
                 ImmutableArray<string> margins = pastedList || b.Leaf == Kind.Cell && b.Source == "" ? [] :
                     [.. lines[line..(end + 1)].Select(l => l.Margin)];
-                // 별도 줄의 글머리와 개행은 첫 내용 줄의 여백으로만 보존한다.
-                if (markerLine && j == before && !margins.IsEmpty)
-                    margins = margins.SetItem(0, lines[firstLine].Raw + Eol(firstLine) + margins[0]);
+                // 인용의 첫 빈 줄과 별도 줄의 글머리는 첫 내용 줄의 여백으로만 보존한다.
+                if (firstLine < start && j == before && !margins.IsEmpty)
+                    margins = margins.SetItem(0, source[lines[firstLine].Start..lines[start].Start] + margins[0]);
                 blocks[j] = b with
                 {
                     Path = [.. (j == before ? outer : continued), .. b.Path],
@@ -268,6 +270,16 @@ public static partial class Markdown
             }
 
             int initial = blocks.Count;
+            if (outer is [.., { Kind: ContainerKind.Quote }] && lines[begin].Blank)
+            {
+                int content = begin + 1;
+                while (content < end && lines[content].Blank) content++;
+                if (content < end)
+                {
+                    lines[content].OpeningLine = lines[begin].OpeningLine ?? begin;
+                    begin = content;
+                }
+            }
             char previousMarker = '\0';
             for (int i = begin; i < end;)
             {
@@ -855,9 +867,17 @@ public static partial class Markdown
     // 보존한 글머리의 공백 폭은 새로 추가한 문단과 표 행에도 적용한다.
     private static bool MeasureItems(Block b, string prefix, List<int> widths)
     {
-        // 별도 줄의 글머리는 뒤 공백을 제외하고 실제 기호의 폭만 잰다.
-        int end = prefix.AsSpan().IndexOfAny('\r', '\n');
-        if (end >= 0) prefix = prefix[..end].TrimEnd(' ', '\t');
+        // 빈 인용 줄을 지나 글머리가 있는 줄에서 폭을 잰다. 글머리만 있으면 뒤 공백은 제외한다.
+        if (prefix.AsSpan().ContainsAny('\r', '\n'))
+        {
+            foreach (Match line in Lines.Matches(prefix))
+            {
+                if (line.Groups[1].ValueSpan.Trim(" \t>").IsEmpty) continue;
+                prefix = line.Groups[1].Value;
+                if (line.Groups[2].Length != 0) prefix = prefix.TrimEnd(' ', '\t');
+                break;
+            }
+        }
         bool sameStart = true;
         int cursor = 0, item = 0;
         foreach (var step in b.Path)
@@ -1144,6 +1164,8 @@ public static partial class Markdown
 
     internal static bool NeedsParagraphGap(Block left, Block right)
     {
+        // 앞 인용의 빈 줄이 이미 문단을 끝냈으면 바깥 목록을 넓힐 필요가 없다.
+        if (right.Path.Shared() == right.Path.Length && OuterGapStart(left, right.Path.Length) > 0) return false;
         if (left.Leaf == Kind.Body && right is { IndentedCode: true, Source: not null } &&
             right.Path.Shared() == right.Path.Length) return true;
         if (left.Cell != null && right.Cell is { Header: false }) return false;

@@ -130,6 +130,16 @@ static class ListSpacing
         Check(tightQuote, "- 앞\n\n  > 인용\n  >\n\n- 뒤", 1, 2);
         tightQuote.ToggleListSpacing();
         Check(tightQuote, tail);
+        foreach (string input in new[] { "- 앞\n  >\n  > 인용\n- 뒤", "- 앞\n  >\n  >\n  > 인용\n- 뒤",
+            "- 앞\n  > 인용\n  >\n  계속", "- 앞\n  >\n  > 인용\n  >\n- 뒤" })
+        {
+            var item = new Editor(Markdown.Read(input));
+            Check(item, input);
+            item.ToggleListSpacing();
+            Eq(item.IsLooseList, true, "인용 양끝에 빈 줄이 있어도 바깥 목록 간격을 전환할 수 있음");
+            item.ToggleListSpacing();
+            Check(item, input);
+        }
         const string nested = "> - 앞\r\n>   > 인용\r\n>   >\r\n>   >\r\n> - 뒤";
         var nestedQuote = new Editor(Markdown.Read(nested));
         Check(nestedQuote, nested);

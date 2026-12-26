@@ -166,13 +166,13 @@ public sealed partial class Editor
                 // 문단 사이의 빈 줄 다음에 언어 이름이 있는 펜스가 와도 코드 본문부터 찾는다.
                 while (at < raw.Length && raw[at] == '\n') at++;
                 string margin = block.Margins.IsEmpty ? "" : block.Margins[0];
-                // 글머리만 쓰인 줄에는 본문의 캐럿 위치가 없다.
+                // 글머리나 인용 기호만 쓰인 줄에는 본문의 캐럿 위치가 없다.
                 if (margin.AsSpan().IndexOfAny('\r', '\n') >= 0)
                 {
                     margin = margin.ReplaceLineEndings("\n");
-                    if (raw.AsSpan(at).StartsWith(margin, StringComparison.Ordinal))
-                        at += margin.IndexOf('\n') + 1;
-                    margin = margin[(margin.IndexOf('\n') + 1)..];
+                    int content = margin.LastIndexOf('\n') + 1;
+                    if (raw.AsSpan(at).StartsWith(margin, StringComparison.Ordinal)) at += content;
+                    margin = margin[content..];
                 }
                 if (block is { Kind: Kind.Code, IndentedCode: true, Source: not null })
                 {
