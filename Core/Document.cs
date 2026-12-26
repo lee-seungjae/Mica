@@ -14,6 +14,7 @@ internal sealed record Keycap;
 internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false, bool AutoLink = false,
     string? SourceUrl = null)
 {
+    internal ReferenceUse? Reference { get; init; }
     // 문자 참조를 풀면 표시 글자와 원문의 길이가 달라질 수 있다.
     internal int SourceLength => (SourceUrl ?? Url).Length;
     // 꺾쇠 안의 글자를 보존하면서 화면에서 사용할 목적지만 따로 구한다.
@@ -34,9 +35,9 @@ public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage
         init => Target = value == null ? null : new(value);
     }
 
-    // 같은 주소를 꺾쇠로 두 번 감싸면 각각 독립적으로 편집할 수 있어야 한다.
+    // 주소가 같아도 연속한 자동 링크나 참조형 링크는 개별적으로 편집한다.
     internal bool SharesTarget(LinkTarget? target) =>
-        target is { AutoLink: true } ? ReferenceEquals(Target, target) : Target == target;
+        target is { AutoLink: true } or { Reference: not null } ? ReferenceEquals(Target, target) : Target == target;
     internal Ink Common(Ink other) => new Ink(Marks & other.Marks)
     {
         Target = SharesTarget(other.Target) ? Target : null,
@@ -125,10 +126,11 @@ public sealed record DocumentImage(string Alt, string Target)
         get;
         init
         {
-            if (field != value) SourceTarget = null;
+            if (field != value) { SourceTarget = null; Reference = null; }
             field = value;
         }
     } = Target;
+    internal string? Reference { get; init; }
     internal string? SourceTarget { get; init; }
     internal bool Angled { get; init; }
     public int? Width { get; init; }
@@ -197,15 +199,35 @@ public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source =
         }
         return next with { Lines = kept.ToImmutable() };
     }
+    // 클립보드는 원본 문서의 정의를 가져가지 않는다. 같은 이름이 있는 문서에서도 원래 주소를 쓴다.
+    internal Block DetachReferences()
+    {
+        ImmutableArray<Ink>.Builder? styles = null;
+        for (int i = 0; i < Length; i++)
+        {
+            var ink = Content.Styles[i];
+            if (ink.Target?.Reference == null && ink.Image?.Reference == null) continue;
+            styles ??= Content.Styles.ToBuilder();
+            if (ink.Target?.Reference != null) ink = ink with { Target = ink.Target with { Reference = null } };
+            if (ink.Image?.Reference != null) ink = ink with { Image = ink.Image with { Reference = null } };
+            styles[i] = ink;
+        }
+        return styles == null ? this : this with
+        {
+            Content = Content with { Styles = styles.ToImmutable() }, Source = null, Lines = []
+        };
+    }
+
     public Block WithImage(int at, DocumentImage image)
     {
         var ink = Content.Styles[at];
         if (ink.Image == null) throw new ArgumentException("이미지 위치가 아닙니다.", nameof(at));
+        // 경로 기준만 연결하는 경우에는 원래 참조를 유지한다.
+        bool same = ink.Image.Target == image.Target && ink.Image.Alt == image.Alt &&
+            ink.Image.Title == image.Title && ink.Image.Width == image.Width && ink.Image.Data == image.Data;
+        if (!same) image = image with { Reference = null };
         var content = Content with { Styles = Content.Styles.SetItem(at, ink with { Image = image }) };
-        // 파일을 읽은 디렉터리나 임시 바이트만 바뀌면 원본 마크다운은 여전히 유효하다.
-        return ink.Image.Target == image.Target && ink.Image.Alt == image.Alt && ink.Image.Title == image.Title &&
-               ink.Image.Width == image.Width
-            ? this with { Content = content } : Edit(content);
+        return same ? this with { Content = content } : Edit(content);
     }
     internal Block As(Kind kind, bool done = false, int number = 1, char delimiter = '.')
     {
@@ -243,10 +265,16 @@ public sealed record Document
     // 소스 문서는 한 블록이 물리적인 한 줄이다. 이미지 바이트는 텍스트와 별도로 공유한다.
     internal ImmutableArray<DocumentImage> SourceImages { get; init; }
     public bool IsSource => !SourceImages.IsDefault;
+    // 정의는 편집할 글자에 포함하지 않는다. 블록이 삭제돼도 정의 자체는 문서에 남는다.
+    internal ImmutableArray<DefinitionGap> Definitions { get; init; } = [];
     internal string? Verbatim { get; init; }
 
+    // 블록 수가 바뀌는 편집은 Change에서 정의의 위치도 옮긴다.
+    internal Document WithBlocks(ImmutableList<Block> blocks) =>
+        new(blocks, NewLine, Preamble) { Definitions = Definitions };
+
     public Document WithImageBindings(ImmutableList<Block> blocks) =>
-        new(blocks, NewLine, Preamble, true) { Verbatim = Verbatim };
+        new(blocks, NewLine, Preamble, true) { Verbatim = Verbatim, Definitions = Definitions };
     public string Text { get; }
 
     public Document(ImmutableList<Block> blocks, string newLine, string preamble = "")
@@ -405,7 +433,7 @@ public sealed record Document
         {
             if (blocks[start].Markers != Blocks[start].Markers)
                 blocks[start] = blocks[start] with { Markers = Blocks[start].Markers };
-            return new(blocks.ToImmutable(), NewLine, Preamble, true);
+            return new(blocks.ToImmutable(), NewLine, Preamble, true) { Definitions = Definitions };
         }
 
         // 삭제 또는 분리로 시작 블록이 사라진 단계만 오른쪽 첫 블록에서 다시 연다.
@@ -456,6 +484,13 @@ public sealed record Document
             }
         }
         if (blocks.Count == 0) blocks.Add(new(Kind.Body, Rich.Plain(""), ""));
-        return new(ContainerPaths.JoinLists(blocks), NewLine, Preamble);
+        var definitions = Definitions;
+        if (!definitions.IsEmpty && count != added)
+        {
+            int Move(int at) => at == 0 ? 0 : at == Blocks.Count ? blocks.Count :
+                at <= start ? at : at >= start + count ? at + added - count : start + added;
+            definitions = [.. definitions.Select(d => d with { Before = Move(d.Before) })];
+        }
+        return new(ContainerPaths.JoinLists(blocks), NewLine, Preamble) { Definitions = definitions };
     }
 }

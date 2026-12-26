@@ -5,10 +5,11 @@ namespace Oonmo;
 public static partial class Markdown
 {
     // 구분 기호를 찾는 동안 원문을 해석하지 않는다. 서식 경계를 찾을 때도 같은 범위를 건너뛴다.
-    private readonly record struct Destination(int LabelEnd, int Start, int Length, bool Angled, int TitleEnd, int End)
+    private readonly record struct Destination(int LabelEnd, int Start, int Length, bool Angled, int TitleEnd, int End, LinkTarget? Reference = null)
     {
         public LinkTarget Read(string text)
         {
+            if (Reference != null) return Reference;
             int after = Start + Length + (Angled ? 1 : 0);
             string? title = TitleEnd > after ? text[after..TitleEnd] : null;
             return ReadLinkTarget(text.Substring(Start, Length), title, Angled);

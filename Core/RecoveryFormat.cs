@@ -26,11 +26,11 @@ public static class RecoveryFormat
 
     // 문서별 이미지 폴더를 도입하기 전의 복구본에는 문서 이름이 없다.
     private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
-        string? DocumentName = null, string? SourceTarget = null, bool Angled = false);
+        string? DocumentName = null, string? SourceTarget = null, bool Angled = false, string? Reference = null);
     // KeyStart는 키 밖이면 null, 새 키의 첫 구간이면 true, 같은 키의 서식이 달라지면 false다.
     private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image,
         string? LinkTitle = null, bool LinkAngled = false, bool AutoLink = false, string? LinkSourceUrl = null,
-        bool? KeyStart = null);
+        bool? KeyStart = null, ReferenceUse? Reference = null, bool ContinueReference = false);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
     private sealed record OldParagraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
         bool Done, int Number, string Language, int Depth, ImmutableArray<SourceLine> Lines, Cell? Cell,
@@ -41,7 +41,7 @@ public static class RecoveryFormat
         ImmutableArray<PathStep> Path, ImmutableArray<string> Margins, string? OriginalPrefix,
         string? Divider, string? Extra, bool IndentedCode = false);
     private sealed record Body(string NewLine, string Preamble, Paragraph[] Blocks,
-        Picture?[]? SourceImages = null, string? Verbatim = null);
+        Picture?[]? SourceImages = null, string? Verbatim = null, DefinitionGap[]? Definitions = null);
 
     public static void Write(ZipArchive archive, Document document)
     {
@@ -62,20 +62,23 @@ public static class RecoveryFormat
                 data = index;
             }
             return new(image.Alt, image.Target, image.Title, image.Directory, image.Width, data, image.DocumentName,
-                image.SourceTarget, image.Angled);
+                image.SourceTarget, image.Angled, image.Reference);
         }
 
         var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
             b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Target?.Url,
                 SaveImage(r.Style.Image), r.Style.Target?.Title, r.Style.Target?.Angled ?? false,
                 r.Style.Target?.AutoLink ?? false, r.Style.Target?.SourceUrl,
-                r.Style.IsKeycap ? r.Start == 0 || !r.Style.SharesKey(b.Content.Styles[r.Start - 1]) : null)).ToArray(),
+                r.Style.IsKeycap ? r.Start == 0 || !r.Style.SharesKey(b.Content.Styles[r.Start - 1]) : null,
+                r.Start > 0 && r.Style.SharesTarget(b.Content.Styles[r.Start - 1].Target) ? null : r.Style.Target?.Reference,
+                r.Style.Target?.Reference != null && r.Start > 0 && r.Style.SharesTarget(b.Content.Styles[r.Start - 1].Target))).ToArray(),
             b.Eol, b.Source, b.Language,
             b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
             b.Divider, b.Extra, b.IndentedCode)).ToArray();
         var assets = document.IsSource ? document.SourceImages.Select(SaveImage).ToArray() : null;
         using var output = archive.CreateEntry("document.json", CompressionLevel.Fastest).Open();
-        JsonSerializer.Serialize(output, new Body(document.NewLine, document.Preamble, blocks, assets, document.Verbatim));
+        JsonSerializer.Serialize(output, new Body(document.NewLine, document.Preamble, blocks, assets, document.Verbatim,
+            document.Definitions.IsEmpty ? null : [.. document.Definitions]));
     }
 
     private static Body Upgrade(OldBody old)
@@ -137,7 +140,8 @@ public static class RecoveryFormat
             return new(picture.Alt, picture.Target)
             {
                 Title = picture.Title, Directory = picture.Directory, DocumentName = picture.DocumentName,
-                Width = picture.Width, Data = bytes, SourceTarget = picture.SourceTarget, Angled = picture.Angled
+                Width = picture.Width, Data = bytes, SourceTarget = picture.SourceTarget, Angled = picture.Angled,
+                Reference = picture.Reference
             };
         }
 
@@ -174,7 +178,11 @@ public static class RecoveryFormat
                         false when styles.Count > 0 => styles[^1].Key,
                         _ => null
                     },
-                    Target = r.Link == null ? null : new(r.Link, r.LinkTitle, r.LinkAngled, r.AutoLink, r.LinkSourceUrl)
+                    Target = r.ContinueReference
+                        ? styles.Count > 0 && styles[^1].Target is { Reference: not null } previous
+                            ? previous : throw new InvalidDataException()
+                        : r.Link == null ? null : new(r.Link, r.LinkTitle, r.LinkAngled, r.AutoLink, r.LinkSourceUrl)
+                            { Reference = r.Reference }
                 };
                 for (int i = 0; i < r.Length; i++) styles.Add(ink);
             }
@@ -192,6 +200,16 @@ public static class RecoveryFormat
         if (body.Verbatim is { } raw && document.Blocks.Any(b => b.UnclosedFence != null) &&
             !document.Blocks.Select(b => b.UnclosedFence).SequenceEqual(Markdown.Read(raw).Blocks.Select(b => b.UnclosedFence)))
             throw new InvalidDataException();
+        if (body.Definitions != null)
+        {
+            int last = 0;
+            foreach (var gap in body.Definitions)
+            {
+                if (gap == null || gap.Before < last || gap.Before > blocks.Count) throw new InvalidDataException();
+                last = gap.Before;
+            }
+            document = document with { Definitions = [.. body.Definitions] };
+        }
         if (body.SourceImages is { } pictures)
         {
             if (body.Verbatim != null || body.Preamble != "" || document.Blocks.Any(b =>

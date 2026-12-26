@@ -46,12 +46,12 @@ public static partial class Markdown
 
     public static Rich Parse(string text, Ink parent = default, int depth = 0) => Parse(text, parent, depth, default);
 
-    private static Rich Parse(string text, Ink parent, int depth, ImageOffsets images, ParagraphSource? source = null)
+    private static Rich Parse(string text, Ink parent, int depth, ImageOffsets images, ParagraphSource? source = null, ReferenceTable? references = null)
     {
         // 서식이나 링크가 공백 사이에서 열리고 닫힐 수 있으므로 표시할 글자를 모두 읽고 판단한다.
         // 원문에 직접 들어 있던 줄 바꿈 방지 공백과 코드 안의 글자는 변환 대상에서 뺀다.
         List<int>? entities = text.Contains(SpaceEntity, StringComparison.Ordinal) ? [] : null;
-        var result = ParseInline(text, parent, depth, entities, 0, images, source);
+        var result = ParseInline(text, parent, depth, entities, 0, images, source, references: references);
         if (parent.Link == null && (text.Contains('&') ||
             result.Text.Contains("www.", StringComparison.Ordinal)))
             result = RestorePlainUrls(result);
@@ -74,7 +74,7 @@ public static partial class Markdown
         {
             if (ink.Target is not { Title: null } target || ink.Has(Mark.Code)) continue;
             bool www = rich.Text.AsSpan(start, end - start).StartsWith("www.");
-            if (!target.AutoLink && !www) continue;
+            if (target.Reference != null || !target.AutoLink && !www) continue;
             var plain = ink with { Target = null };
             int limit = end;
             while (limit < rich.Length && !char.IsWhiteSpace(rich.Text[limit]) && rich.Styles[limit] == plain) limit++;
@@ -98,18 +98,18 @@ public static partial class Markdown
 
     // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
     private static Rich ParseInline(string text, Ink parent, int depth, List<int>? entities, int offset,
-        ImageOffsets images, ParagraphSource? source = null, bool inAlt = false)
+        ImageOffsets images, ParagraphSource? source = null, bool inAlt = false, ReferenceTable? references = null)
     {
         if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
         var value = new StringBuilder();
         var styles = ImmutableArray.CreateBuilder<Ink>();
-        var scanner = new InlineScanner(text, inAlt);
+        var scanner = new InlineScanner(text, inAlt, references);
         int lineStart = 0, referenceBreakEnd = -1;
         Dictionary<int, InlinePair>? pairs = null;
         Stack<(InlinePair Pair, Ink Parent)>? active = null;
         void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
         void Nested(int start, string body, Ink ink) =>
-            Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start), inAlt: inAlt));
+            Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start), inAlt: inAlt, references: references));
         for (int i = 0; i < text.Length;)
         {
             if (active is { Count: > 0 } && i == active.Peek().Pair.Close)
@@ -242,11 +242,13 @@ public static partial class Markdown
             {
                 // 설명 안의 링크와 이미지는 표시 글자만 쓰고 문서의 이미지 경로에는 등록하지 않는다.
                 string alt = ParseInline(text[(i + 2)..image.LabelEnd], default, depth + 1, null, 0, default,
-                    inAlt: true).PlainText;
-                images.Add(image.Angled ? image.Start - 1 : image.Start, image.Angled ? image.Length + 2 : image.Length);
+                    inAlt: true, references: references).PlainText;
+                if (image.Reference != null) images.Add(i, image.End - i);
+                else images.Add(image.Angled ? image.Start - 1 : image.Start, image.Angled ? image.Length + 2 : image.Length);
                 var path = image.Read(text);
                 Add(new DocumentImage(alt, path.Url)
                 {
+                    Reference = image.Reference != null ? text[i..image.End] : null,
                     Title = path.Title ?? "", SourceTarget = path.SourceUrl, Angled = path.Angled
                 }.AsRich(parent));
                 i = image.End;
@@ -254,7 +256,17 @@ public static partial class Markdown
             }
             else if (c == '[' && scanner.DestinationAt(i) is { } link)
             {
-                Nested(i + 1, text[(i + 1)..link.LabelEnd], parent with { Target = link.Read(text) });
+                string label = text[(i + 1)..link.LabelEnd];
+                if (link.Reference is { } target)
+                {
+                    var inner = ParseInline(label, parent with { Target = target }, depth + 1, entities, offset + value.Length,
+                        images.At(i + 1), label.AsSpan().ContainsAny('\r', '\n') ? new ParagraphSource(label, 0) : null,
+                        inAlt, references);
+                    var use = ReferenceUse.Capture(text[i..link.End], inner, parent);
+                    var linked = target with { Reference = use };
+                    Add(inner with { Styles = [.. inner.Styles.Select(s => s with { Target = linked })] });
+                }
+                else Nested(i + 1, label, parent with { Target = link.Read(text) });
                 i = link.End;
                 continue;
             }
@@ -291,7 +303,7 @@ public static partial class Markdown
         return hard ? '\n' : ' ';
     }
 
-    private sealed class InlineScanner(string text, bool inAlt = false)
+    private sealed class InlineScanner(string text, bool inAlt = false, ReferenceTable? references = null)
     {
         private int noCommentEnd = int.MaxValue;
 
@@ -408,7 +420,7 @@ public static partial class Markdown
                     i = end - 1;
                     continue;
                 }
-                if (text[i] is '\r' or '\n') openings.Clear();
+                if (references == null && text[i] is '\r' or '\n') openings.Clear();
                 else if (text[i] == '!' && i + 1 < text.Length && text[i + 1] == '[') openings.Push(i++);
                 else if (text[i] == '[') openings.Push(i);
                 else if (text[i] == ']' && openings.TryPop(out int start))
@@ -418,7 +430,10 @@ public static partial class Markdown
                     if (!image && start < lastLink) continue;
                     // 본문에서 빈 문구는 편집할 수 있게 원문으로 두되, 대체 텍스트에는 남기지 않는다.
                     if (!image && i == start + 1 && !inAlt) continue;
-                    if (ReadDestination(text, i) is not { } destination) continue;
+                    var match = references != null && text.AsSpan(start, i - start).ContainsAny('\r', '\n')
+                        ? null : ReadDestination(text, i);
+                    match ??= ReadReference(text, start, i, references);
+                    if (match is not { } destination) continue;
                     matches.Add(start, destination);
                     if (!image) lastLink = start;
                     i = destination.End - 1;

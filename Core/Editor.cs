@@ -535,7 +535,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         bool fullTable = false;
         for (int i = first; i <= last; i++)
         {
-            var block = Doc.Blocks[i];
+            var block = Doc.Blocks[i].DetachReferences();
             int a = i == first ? from : 0, b = i == last ? to : block.Length;
             if (block.Cell is { } cell)
             {
@@ -580,7 +580,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         };
     }
 
-    private bool EmptyBody => !SourceMode && Doc.Preamble.Length == 0 &&
+    private bool EmptyBody => !SourceMode && Doc.Preamble.Length == 0 && Doc.Definitions.IsEmpty &&
         Doc.Blocks is [{ Kind: Kind.Body, Length: 0, Eol: "", Path.IsEmpty: true }];
 
     // 첫 붙여넣기의 개행 선택도 같은 실행 취소 단위에 포함한다.
@@ -607,6 +607,12 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             return;
         }
         var paste = Markdown.ReadFragment(text);
+        if (EmptyBody && !paste.Definitions.IsEmpty)
+        {
+            var parsed = Markdown.ReadFile(text);
+            Apply(new(parsed, parsed.Text.Length, parsed.Text.Length));
+            return;
+        }
         // 양쪽에 공백을 둔 단독 기호(예: " + ")는 빈 목록이나 인용으로 바꾸지 않는다.
         bool paddedMarker = paste.Blocks is [{ Kind: Kind.Bullet or Kind.Quote, Length: 0 }] &&
             text is [' ' or '\t', .., ' ' or '\t'] && text.AsSpan().Trim(" \t").Length == 1;
@@ -623,7 +629,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var blocks = paste.Blocks.ToBuilder();
         for (int k = 0; k < blocks.Count; k++)
         {
-            var block = blocks[k];
+            var block = blocks[k] = blocks[k].DetachReferences();
             var content = block.Content.CopyKeycaps();
             string text = CleanInput(block.Text, content);
             if (text != block.Text) blocks[k] = block.Edit(content with { Text = text });
@@ -1031,7 +1037,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 if (ink[j].Image == null) ink[j] = ink[j].Set(mark, on);
             blocks[i] = block.Edit(new(block.Text, ink.ToImmutable()));
         }
-        Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
+        Apply(Snapshot with { Doc = Doc.WithBlocks(blocks.ToImmutable()) });
     }
 
     // 인용선은 표의 모든 셀에서 함께 시작하고 끝나야 한다.

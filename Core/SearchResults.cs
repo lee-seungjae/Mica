@@ -108,7 +108,7 @@ public sealed class SearchResults
         }
         if (count == 0) return (Source, 0, 0);
         var result = Source.IsSource ? Document.SourceLines(blocks.ToImmutable(), Source.NewLine, Source.SourceImages)
-            : new Document(blocks.ToImmutable(), Source.NewLine, Source.Preamble);
+            : Source.WithBlocks(blocks.ToImmutable());
         return (result, count, caret);
     }
 }

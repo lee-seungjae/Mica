@@ -77,7 +77,7 @@ public sealed partial class Editor
         }
         var prepared = blocks.ToImmutable();
         string raw = Markdown.WriteSource(ReferenceEquals(prepared, body.Blocks) ? body :
-            new Document(prepared, body.NewLine, body.Preamble));
+            body.WithBlocks(prepared));
         return Document.SourceLines(SplitSource(raw, ""), body.NewLine, [.. images.Values]);
     }
 
@@ -159,9 +159,17 @@ public sealed partial class Editor
         {
             var map = new int[body.Text.Length + 1];
             string raw = source.Text;
+            int definition = 0;
             int pos = 0, at = Math.Min(raw.Length, body.Preamble.ReplaceLineEndings("\n").Length);
             for (int i = 0; i < body.Blocks.Count; i++)
             {
+                // 표시 글자가 참조 이름과 같아도 숨은 정의 줄로 캐럿이 이동하지 않게 한다.
+                while (definition < body.Definitions.Length && body.Definitions[definition].Before <= i)
+                {
+                    string gap = body.Definitions[definition++].Raw.ReplaceLineEndings("\n");
+                    int index = raw.IndexOf(gap, at, StringComparison.Ordinal);
+                    if (index >= 0) at = index + gap.Length;
+                }
                 var block = Markdown.ForWriting(body, i);
                 // 문단 사이의 빈 줄 다음에 언어 이름이 있는 펜스가 와도 코드 본문부터 찾는다.
                 while (at < raw.Length && raw[at] == '\n') at++;
@@ -201,6 +209,17 @@ public sealed partial class Editor
                     if (area.IndexOf('\n') is >= 0 and var split && !part.Contains('\n')) area = area[..split];
                     if (ink.Image is { } image)
                     {
+                        if (image.Reference is { } reference)
+                        {
+                            string syntax = reference.ReplaceLineEndings("\n");
+                            int index = raw.IndexOf(syntax, at, StringComparison.Ordinal);
+                            if (index >= 0)
+                            {
+                                map[pos++] = index;
+                                at = index + syntax.Length;
+                                continue;
+                            }
+                        }
                         int path = raw.AsSpan(at).IndexOf(image.Target);
                         if (path >= 0)
                         {

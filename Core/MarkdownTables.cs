@@ -50,13 +50,14 @@ public static partial class Markdown
 
     // 표 구문에서 잘려 나갈 양 끝 공백과 탭만 변환한다. 인라인 코드나 직접 입력한
     // 엔티티는 각각 백틱과 역슬래시로 보호되어 있으므로 경계에 포함되지 않는다.
-    private static Rich ParseCell(string field)
+    private static Rich ParseCell(string field, ReferenceTable? references)
     {
         field = field.Replace(@"\|", "|");
-        if (!field.Contains('&')) return Parse(field);
+        if (!field.Contains('&')) return Parse(field, default, 0, default, references: references);
         // 끝의 엔티티 앞에 역슬래시가 짝수 개 있으면 실제 공백, 홀수 개 있으면 문자다.
         string Decode(Match match) => match.Value.Replace(SpaceEntity, " ").Replace(TabEntity, "\t");
-        return Parse(Regex.Replace(field, @"^(?:&nbsp;|&#9;)+|(?<!\\)(?:\\\\)*(?:&nbsp;|&#9;)+$", Decode));
+        field = Regex.Replace(field, @"^(?:&nbsp;|&#9;)+|(?<!\\)(?:\\\\)*(?:&nbsp;|&#9;)+$", Decode);
+        return Parse(field, default, 0, default, references: references);
     }
 
     // GFM 표는 HTML 블록이나 각주 정의 앞에서 끝난다. 인라인 태그를 포함한 일반 행은 유지한다.
@@ -75,7 +76,7 @@ public static partial class Markdown
             ? null : TableFields(line);
 
     private static bool ReadTable(Func<int, string> Raw, Func<int, string> Eol, int count, ref int index,
-        ImmutableList<Block>.Builder blocks, Func<int, ImageOffsets>? offsets)
+        ImmutableList<Block>.Builder blocks, Func<int, ImageOffsets>? offsets, ReferenceTable? references)
     {
         var alignments = TableHeader(Raw(index), Raw(index + 1));
         if (alignments == null) return false;
@@ -86,12 +87,12 @@ public static partial class Markdown
             for (int col = 0; col < alignments.Length; col++)
             {
                 string field = col < fields.Length ? fields[col] : "";
-                var value = ParseCell(field);
+                var value = ParseCell(field, references);
                 if (offsets != null && field != "")
                 {
                     // 파이프 이스케이프와 공백 엔티티를 풀기 전의 위치를 기록한다.
                     int start = Raw(line).IndexOf(field, cursor, StringComparison.Ordinal);
-                    if (value.HasImages) Parse(field, default, 0, offsets(line).At(start));
+                    if (value.HasImages) Parse(field, default, 0, offsets(line).At(start), references: references);
                     cursor = start + field.Length;
                 }
                 string end = col + 1 == alignments.Length ? Eol(header ? line + 1 : line) : "";

@@ -35,7 +35,7 @@ public static partial class Markdown
 
     public static Document WithImagePaths(Document original, ImmutableList<Block> blocks)
     {
-        var written = new Document(blocks, original.NewLine, original.Preamble);
+        var written = original.WithBlocks(blocks);
         if (original.Verbatim is not { } raw) return written;
         var paths = new List<(int Start, int Length, bool Html)>();
         Read(raw, new ImageOffsets(paths));
@@ -49,7 +49,10 @@ public static partial class Markdown
                 var (start, length, html) = paths[index++];
                 string target = blocks[i].Content.Styles[at].Image!.Target;
                 if (target == before.Target) continue;
-                string path = html ? WebUtility.HtmlEncode(target) : WritePath(target, null, before.Angled);
+                // 참조형 이미지는 공유 정의가 아니라 그 이미지가 쓰인 자리 전체를 바꾼다.
+                string path = before.Reference != null
+                    ? Inline(blocks[i].Content.Styles[at].Image!.AsRich(), blocks[i].Leaf)
+                    : html ? WebUtility.HtmlEncode(target) : WritePath(target, null, before.Angled);
                 result.Append(raw, cursor, start - cursor).Append(path);
                 cursor = start + length;
             }

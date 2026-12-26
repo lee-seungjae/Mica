@@ -37,7 +37,7 @@ public sealed partial class Editor
             };
             blocks[i] = left with { Eol = left.Eol[..start] + (list.Loose ? nl : nl + nl) };
         }
-        Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
+        Apply(Snapshot with { Doc = Doc.WithBlocks(blocks.ToImmutable()) });
     }
 
     private sealed class ListSpacingMap

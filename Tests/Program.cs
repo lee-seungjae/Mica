@@ -41,6 +41,7 @@ Search.Model();
 BlockPaste.Run();
 Links.Model();
 InlineDestinations.Run();
+ReferenceLinks.Run();
 WordEditing.Model();
 Formatting.Model();
 Deletion.Run();
