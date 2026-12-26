@@ -15,7 +15,7 @@ public static class RecoveryFormat
 
     // 문서별 이미지 폴더를 도입하기 전의 복구본에는 문서 이름이 없다.
     private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
-        string? DocumentName = null);
+        string? DocumentName = null, string? SourceTarget = null, bool Angled = false);
     private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image,
         string? LinkTitle = null, bool LinkAngled = false, bool AutoLink = false, string? LinkSourceUrl = null);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
@@ -48,7 +48,8 @@ public static class RecoveryFormat
                 }
                 data = index;
             }
-            return new(image.Alt, image.Target, image.Title, image.Directory, image.Width, data, image.DocumentName);
+            return new(image.Alt, image.Target, image.Title, image.Directory, image.Width, data, image.DocumentName,
+                image.SourceTarget, image.Angled);
         }
 
         var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
@@ -122,7 +123,7 @@ public static class RecoveryFormat
             return new(picture.Alt, picture.Target)
             {
                 Title = picture.Title, Directory = picture.Directory, DocumentName = picture.DocumentName,
-                Width = picture.Width, Data = bytes
+                Width = picture.Width, Data = bytes, SourceTarget = picture.SourceTarget, Angled = picture.Angled
             };
         }
 

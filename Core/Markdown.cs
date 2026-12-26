@@ -19,15 +19,6 @@ public static partial class Markdown
     private static readonly Regex Rule = new(
         @"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$");
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
-    private const string OptionalTitle =
-        """(?<title>[ \t]+(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^()\\\r\n])*\)))?""";
-    private static readonly Regex ImageSyntax = new(
-        """\G!\[(?<alt>(?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\([ \t]*""" +
-        """(?:<(?<path>[^<>]*)>|(?<path>(?:\\.|[^\s()\\]|\([^()]*\))+)|(?=\)))""" +
-        OptionalTitle + @"[ \t]*\)");
-    private static readonly Regex LinkDestination = new(
-        @"\G\]\([ \t]*(?:(?<angled><(?<url>[^<>\r\n]+)>)|(?<url>(?:\\.|[^\s()\\<>]|\([^()\r\n]*\))+))" +
-        OptionalTitle + @"[ \t]*\)");
     private const string Escapable = @"\`*_~[]#>-+.!()|<&:=";
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -56,22 +47,6 @@ public static partial class Markdown
         int code = int.Parse(value[(hex ? 3 : 2)..^1], hex ? NumberStyles.HexNumber : NumberStyles.None,
             CultureInfo.InvariantCulture);
         return code != 0 && Rune.TryCreate(code, out var rune) ? rune.ToString() : "\uFFFD";
-    }
-
-    // 마크다운의 링크 목적지에서만 문자 참조를 한 번 푼다. 표시 글자만 바꾸면 원래 표기를 쓴다.
-    private static LinkTarget ReadLinkTarget(string raw, string? title = null, bool angled = false, bool autoLink = false)
-    {
-        string url = raw.Contains('&') ? LinkReference.Replace(raw, DecodeReference) : raw;
-        return new(url, title, angled, autoLink, url == raw ? null : raw);
-    }
-
-    // Ctrl+K로 입력한 주소에서 문자 참조로 읽힐 &만 보호한다. 쿼리 구분자와 미등록 이름은 유지한다.
-    private static string WriteLinkUrl(LinkTarget target)
-    {
-        if (target.SourceUrl != null) return target.SourceUrl;
-        if (!target.Url.Contains('&')) return target.Url;
-        return LinkReference.Replace(target.Url, m =>
-            DecodeReference(m) == m.Value ? m.Value : "&amp;" + m.Value[1..]);
     }
 
     // 꺾쇠 안에서는 문장 부호도 주소에 포함되므로 평문 URL의 끝을 추정하지 않는다.
@@ -205,6 +180,8 @@ public static partial class Markdown
         var blocks = ImmutableList.CreateBuilder<Block>();
         string Raw(int i) => lines[i].Text;
         string Eol(int i) => lines[i].Eol;
+        string Original(int start, int last) => start == last ? Raw(start) :
+            string.Concat(Enumerable.Range(start, last - start).Select(n => Raw(n) + Eol(n))) + Raw(last);
         ImageOffsets LineOffsets(int i) => images.At(lines[i].Start + lines[i].Raw.Length - Raw(i).Length);
         int front = document ? Frontmatter.Fence(source).After : 0;
         int first = 0;
@@ -249,6 +226,66 @@ public static partial class Markdown
                 if (b.Leaf == Kind.Cell && b.Eol != "") line += line == start ? 2 : 1;
             }
             consumed = last + 1;
+        }
+
+        Block ReadParagraph(int firstLine, int lastLine, Kind kind, int column, bool paragraph)
+        {
+            string sourceText = Original(firstLine, lastLine);
+            var map = ImmutableArray.CreateBuilder<SourceLine>();
+            var visible = new StringBuilder();
+            var ink = ImmutableArray.CreateBuilder<Ink>();
+            int at = 0;
+            for (int line = firstLine; line <= lastLine; line++)
+            {
+                int firstPart = line;
+                if (line != firstLine) column = Raw(line).Length - Raw(line).AsSpan().TrimStart(" \t").Length;
+                // 목적지나 제목이 차지하는 줄은 표시 글자 사이에 공백을 넣지 않고 한 단위로 보존한다.
+                int end = at + Raw(line).Length;
+                if (line < lastLine && Raw(line).Contains("](", StringComparison.Ordinal))
+                {
+                    int stop = FindDelimiter(sourceText, at + column, "\n");
+                    if (stop < 0) stop = sourceText.Length;
+                    while (end < stop)
+                    {
+                        end += Eol(line).Length;
+                        line++;
+                        end += Raw(line).Length;
+                    }
+                }
+                string raw = sourceText[at..end];
+                string part = raw[column..];
+                if (kind != Kind.Body && ClosingHashes.Match(part) is { Success: true } hashes)
+                    part = part[..hashes.Index].TrimEnd(' ', '\t');
+                bool more = line < lastLine, hard = false;
+                if (more)
+                {
+                    hard = part.EndsWith("  ", StringComparison.Ordinal);
+                    part = part.TrimEnd(' ', '\t');
+                    if (!hard && part.EndsWith('\\') && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
+                    {
+                        part = part[..^1];
+                        hard = true;
+                    }
+                }
+                var offsets = LineOffsets(firstPart).At(column);
+                if (images.Enabled && line > firstPart)
+                    offsets = images.ForLines(lines, firstPart, line).At(column);
+                var content = kind == Kind.Body && paragraph && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
+                    ? Rich.Plain("") : Parse(part, default, 0, offsets);
+                if (more && content.Text.EndsWith('\n'))
+                {
+                    content = content.Slice(0, content.Length - 1);
+                    hard = true;
+                }
+                if (more || map.Count > 0) map.Add(new(visible.Length, content.Length, raw, more ? Eol(line) : ""));
+                visible.Append(content.Text);
+                ink.AddRange(content.Styles);
+                if (!more) break;
+                visible.Append(hard ? '\n' : ' ');
+                ink.Add(default);
+                at = end + Eol(line).Length;
+            }
+            return new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "", sourceText) { Lines = map.ToImmutable() };
         }
 
         int ReadRange(int begin, int end, ImmutableArray<PathStep> outer, int listIndent = 0,
@@ -396,13 +433,6 @@ public static partial class Markdown
                 else
                 {
                     Kind kind = m.Groups["title"].Success ? Kind.H1 + m.Groups["title"].Length - 1 : Kind.Body;
-                    int column = m.Length;
-                    string text = Raw(i)[column..];
-                    if (kind != Kind.Body && ClosingHashes.Match(text) is { Success: true } hashes)
-                        text = text[..hashes.Index].TrimEnd(' ', '\t');
-                    var map = ImmutableArray.CreateBuilder<SourceLine>();
-                    var visible = new StringBuilder();
-                    var ink = ImmutableArray.CreateBuilder<Ink>();
                     while (true)
                     {
                         bool more = kind == Kind.Body && i + 1 < lines.Length && !lines[i + 1].Blank &&
@@ -414,41 +444,15 @@ public static partial class Markdown
                             else more = false;
                         }
                         if (more && i + 2 < end && TableHeader(Raw(i + 1), Raw(i + 2)) != null) more = false;
-                        string part = text;
-                        bool hard = false;
-                        if (more)
-                        {
-                            hard = part.EndsWith("  ", StringComparison.Ordinal);
-                            part = part.TrimEnd(' ', '\t');
-                            if (!hard && part.EndsWith('\\') && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
-                            {
-                                part = part[..^1];
-                                hard = true;
-                            }
-                        }
-                        bool paragraph = path.IsEmpty || path[^1].Kind == ContainerKind.Item &&
-                            (!path[^1].IsStart || end - begin > 1) ||
-                            path[^1].Kind == ContainerKind.Quote && end - begin > 1;
-                        var content = kind == Kind.Body && paragraph && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
-                            ? Rich.Plain("") : Parse(part, default, 0, LineOffsets(i).At(column));
-                        if (more && content.Text.EndsWith('\n'))
-                        {
-                            content = content.Slice(0, content.Length - 1);
-                            hard = true;
-                        }
-                        if (more || map.Count > 0) map.Add(new(visible.Length, content.Length, Raw(i), more ? Eol(i) : ""));
-                        visible.Append(content.Text);
-                        ink.AddRange(content.Styles);
                         if (!more) break;
-                        visible.Append(hard ? '\n' : ' ');
-                        ink.Add(default);
-                        text = Raw(++i).TrimStart(' ', '\t');
-                        column = Raw(i).Length - text.Length;
+                        i++;
                     }
-                    block = new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "") { Lines = map.ToImmutable() };
+                    bool paragraph = path.IsEmpty || path[^1].Kind == ContainerKind.Item &&
+                        (!path[^1].IsStart || end - begin > 1) ||
+                        path[^1].Kind == ContainerKind.Quote && end - begin > 1;
+                    block = ReadParagraph(start, i, kind, m.Length, paragraph);
                 }
-                string inner = string.Concat(Enumerable.Range(start, i - start).Select(n => Raw(n) + Eol(n))) + Raw(i);
-                blocks.Add(block with { Source = inner, Eol = Eol(i) });
+                blocks.Add(block with { Source = block.Source ?? Original(start, i), Eol = Eol(i) });
                 Finish(before, start, i, path, markerLine);
                 i++;
             }
@@ -630,22 +634,22 @@ public static partial class Markdown
                 i += length;
                 continue;
             }
-            else if (c == '!' && ImageSyntax.Match(text, i) is { Success: true } image)
+            else if (c == '!' && ImageAt(text, i) is { } image)
             {
-                string alt = Regex.Replace(image.Groups["alt"].Value, @"\\([\\\[\]*_`~<&])", "$1");
-                images.Add(image.Groups["path"]);
-                Add(new DocumentImage(alt, image.Groups["path"].Value)
-                    { Title = image.Groups["title"].Value }.AsRich(parent));
-                i += image.Length;
+                string alt = Regex.Replace(text[(i + 2)..image.LabelEnd], @"\\([\\\[\]*_`~<&])", "$1");
+                images.Add(image.Angled ? image.Start - 1 : image.Start, image.Angled ? image.Length + 2 : image.Length);
+                var path = image.Read(text);
+                Add(new DocumentImage(alt, path.Url)
+                {
+                    Title = path.Title ?? "", SourceTarget = path.SourceUrl, Angled = path.Angled
+                }.AsRich(parent));
+                i = image.End;
                 continue;
             }
             else if (c == '[' && LinkAt(text, i) is { } link)
             {
-                var title = link.Groups["title"];
-                var target = ReadLinkTarget(link.Groups["url"].Value, title.Success ? title.Value : null,
-                    title.Success && link.Groups["angled"].Success);
-                Nested(i + 1, text[(i + 1)..link.Index], parent with { Target = target });
-                i = link.Index + link.Length;
+                Nested(i + 1, text[(i + 1)..link.LabelEnd], parent with { Target = link.Read(text) });
+                i = link.End;
                 continue;
             }
             else if (c == '*')
@@ -709,24 +713,17 @@ public static partial class Markdown
     // 인라인 코드 안에서는 역슬래시도 문자 그대로 읽고, 길이가 같은 백틱 묶음만 짝으로 인정한다.
     private static int FindCodeClose(string text, int start, int width)
     {
-        for (int i = text.IndexOf('`', start); i >= 0;)
+        for (int i = start; i < text.Length;)
         {
+            int next = text.AsSpan(i).IndexOfAny('`', '\r', '\n');
+            if (next < 0 || text[i + next] != '`') return -1;
+            i += next;
             int end = i + 1;
             while (end < text.Length && text[end] == '`') end++;
             if (end - i == width) return i;
-            i = text.IndexOf('`', end);
+            i = end;
         }
         return -1;
-    }
-
-    private static Match? LinkAt(string text, int start)
-    {
-        if (start > 0 && text[start - 1] == '!' && (start == 1 || text[start - 2] != '\\')) return null;
-        // 표시 글자 안의 이스케이프된 대괄호와 인라인 코드 안의 대괄호는 건너뛴다.
-        int end = FindDelimiter(text, start + 1, "]");
-        if (end <= start + 1) return null;
-        var link = LinkDestination.Match(text, end);
-        return link.Success ? link : null;
     }
 
     private static int FindDelimiter(string text, int start, string token)
@@ -734,8 +731,10 @@ public static partial class Markdown
         if (token[0] == '`') return FindCodeClose(text, start, token.Length);
         for (int j = start; j < text.Length; j++)
         {
+            // 문단을 미리 훑을 때 링크와 이미지가 소비한 개행만 건너뛴다.
+            if (text[j] is '\r' or '\n') return token[0] == '\n' ? j : -1;
             // 주소 속 기호는 바깥 서식을 닫지 않는다. 주소 바로 뒤의 닫는 기호는 남겨 둔다.
-            if (token[0] is '*' or '_' or '~' && PlainUrl.At(text, j, text.Length, source: true) is { } url)
+            if (token[0] is '*' or '_' or '~' or '\n' && PlainUrl.At(text, j, text.Length, source: true) is { } url)
             {
                 j = url.End - 1;
                 continue;
@@ -757,15 +756,15 @@ public static partial class Markdown
                 j += length - 1;
                 continue;
             }
-            if (text[j] == '!' && ImageSyntax.Match(text, j) is { Success: true } image)
+            if (text[j] == '!' && ImageAt(text, j) is { } image)
             {
-                j += image.Length - 1;
+                j = image.End - 1;
                 continue;
             }
             // 링크의 표시 글자나 제목 안에 있는 기호는 바깥 서식을 닫지 않는다.
             if (token[0] != ']' && text[j] == '[' && LinkAt(text, j) is { } link)
             {
-                j = link.Index + link.Length - 1;
+                j = link.End - 1;
                 continue;
             }
             if (text[j] == '`')
@@ -1255,7 +1254,7 @@ public static partial class Markdown
         {
             int end = value.Text.IndexOf('\n', start);
             if (end < 0) end = value.Length;
-            string part = Inline(value.Slice(start, end - start));
+            string part = Inline(value.Slice(start, end - start), kind);
             // 사용자가 쓴 마지막 # 묶음을 제목의 닫는 기호로 읽지 않도록 한다.
             if (kind is >= Kind.H1 and <= Kind.H6 && end == value.Length &&
                 ClosingHashes.Match(part) is { Success: true } hashes)
@@ -1394,8 +1393,10 @@ public static partial class Markdown
     }
 
     // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
-    private static string Inline(Rich rich, bool cell = false)
+    private static string Inline(Rich rich, Kind kind)
     {
+        bool cell = kind == Kind.Cell;
+        bool singleLine = cell || kind is >= Kind.H1 and <= Kind.H6;
         var spaces = cell ? null : SpaceEntities(rich);
         var output = new StringBuilder();
         var parts = new List<string>();
@@ -1428,13 +1429,11 @@ public static partial class Markdown
             string s = rich.Text[a..z];
             // 표시 글자와 주소가 달라졌거나 일부에만 서식이 있으면 일반 링크로 둘 다 보존한다.
             string? autoUrl = ink.Target is { AutoLink: true } auto && auto.Url == s && !ink.Has(Mark.Code)
-                ? WriteLinkUrl(auto) : null;
+                ? auto.SourceUrl ?? ProtectReferences(auto.Url) : null;
             if (autoUrl == null && ink.Target is { } target)
             {
-                // 주소 안의 괄호가 링크를 닫지 않도록 목적지를 꺾쇠로 감싼다.
-                string url = WriteLinkUrl(target);
-                if (target.Angled || url.IndexOfAny(['(', ')', ' ']) >= 0) url = "<" + url + ">";
-                marks.Add(("[", "](" + url + target.Title + ")"));
+                string destination = WriteDestination(target.Url, target.SourceUrl, target.Angled, target.Title, singleLine);
+                marks.Add(("[", "](" + destination + ")"));
             }
             if (ink.Has(Mark.Bold)) marks.Add(("**", "**"));
             if (ink.Has(Mark.Italic)) marks.Add(("_", "_"));
@@ -1447,9 +1446,9 @@ public static partial class Markdown
             else if (ink.Image is { } image)
             {
                 var alt = Regex.Replace(image.Alt.ReplaceLineEndings(" "), @"[\\\[\]*_`~<&]", @"\$0");
-                var path = image.Target;
-                if (path.Any(char.IsWhiteSpace) || path.IndexOfAny(['(', ')']) >= 0) path = $"<{path}>";
-                output.Append($"![{alt}]({path}{image.Title})");
+                string path = WriteDestination(image.Target, image.SourceTarget, image.Angled,
+                    image.Title == "" ? null : image.Title, singleLine);
+                output.Append($"![{alt}]({path})");
             }
             else if (ink.Has(Mark.Code))
             {

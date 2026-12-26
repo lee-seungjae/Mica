@@ -124,7 +124,7 @@ public static partial class Markdown
         {
             int end = value.Text.IndexOf('\n', start);
             if (end < 0) end = value.Length;
-            string part = Inline(value.Slice(start, end - start), cell: true).Replace("|", @"\|");
+            string part = Inline(value.Slice(start, end - start), Kind.Cell).Replace("|", @"\|");
             int left = 0, right = part.Length;
             while (start == 0 && left < right && part[left] is ' ' or '\t') left++;
             while (end == value.Length && right > left && part[right - 1] is ' ' or '\t') right--;

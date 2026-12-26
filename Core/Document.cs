@@ -13,6 +13,7 @@ internal sealed record LinkTarget(string Url, string? Title = null, bool Angled 
 {
     // 문자 참조를 풀면 표시 글자와 원문의 길이가 달라질 수 있다.
     internal int SourceLength => (SourceUrl ?? Url).Length;
+    internal string? TitleText => Markdown.DecodeLinkTitle(Title);
 }
 
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
@@ -90,6 +91,17 @@ internal readonly record struct SourceLine(int Start, int Length, string Raw, st
 // 상대 경로의 기준과 같은 폴더 안의 원본 문서를 구분할 수 있도록 폴더와 문서 이름을 기억한다.
 public sealed record DocumentImage(string Alt, string Target)
 {
+    public string Target
+    {
+        get;
+        init
+        {
+            if (field != value) SourceTarget = null;
+            field = value;
+        }
+    } = Target;
+    internal string? SourceTarget { get; init; }
+    internal bool Angled { get; init; }
     public int? Width { get; init; }
     public const int MinimumWidth = 16;
     public ImmutableArray<byte> Data { get; init; } = [];

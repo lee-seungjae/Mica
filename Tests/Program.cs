@@ -38,6 +38,7 @@ ListSpacing.Run();
 Search.Model();
 BlockPaste.Run();
 Links.Model();
+InlineDestinations.Run();
 WordEditing.Model();
 Formatting.Model();
 Deletion.Run();
