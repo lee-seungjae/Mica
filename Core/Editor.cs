@@ -576,7 +576,10 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             return;
         }
         var paste = Markdown.ReadFragment(text);
-        if (paste.Blocks.Count == 1 && paste.Blocks[0].Kind == Kind.Body && paste.Text == text)
+        // 양쪽에 공백을 둔 단독 기호(예: " + ")는 빈 목록이나 인용으로 바꾸지 않는다.
+        bool paddedMarker = paste.Blocks is [{ Kind: Kind.Bullet or Kind.Quote, Length: 0 }] &&
+            text is [' ' or '\t', .., ' ' or '\t'] && text.AsSpan().Trim(" \t").Length == 1;
+        if (paddedMarker || paste.Blocks is [{ Kind: Kind.Body }] && paste.Text == text)
             Insert(text, false);
         else Paste(paste, focusTable: false, newLine);
     }

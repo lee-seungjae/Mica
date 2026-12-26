@@ -109,6 +109,8 @@ internal static class SourceEditing
         foreach (var input in new[]
         {
             "# 사진  ![바다](<old.png> '설명') ##",
+            "  ![사진](old.png)  ",
+            ">   첫 줄  \r\n>   ![사진](old.png)  ",
             "> - **[![사진](old.png)](https://example.org)**",
             "첫 줄  \r\n   <img width='120' src=\"old.png\" alt='예시'>",
             "> - **첫 줄\r\n>   `![예시](old.png)\n>   코드` [![사진](old.png)](https://example.org)**",

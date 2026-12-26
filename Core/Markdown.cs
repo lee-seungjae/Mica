@@ -252,31 +252,34 @@ public static partial class Markdown
         Block ReadParagraph(int firstLine, int lastLine, Kind kind, int column, bool paragraph)
         {
             string sourceText = Original(firstLine, lastLine);
-            if (firstLine != lastLine)
-            {
-                // 링크 제목과 코드의 공백·개행을 보존하려면 문단을 해석하기 전에 줄을 다듬지 않는다.
-                var offsets = images.Enabled ? images.ForLines(lines, firstLine, lastLine) : default;
-                if (kind is Kind.H1 or Kind.H2)
-                {
-                    // 밑줄까지 원문으로 보존하되 제목을 고치면 한 줄짜리 # 문법으로 다시 쓴다.
-                    int end = sourceText.Length - Raw(lastLine).Length - Eol(lastLine - 1).Length;
-                    var label = sourceText.AsSpan(0, end).TrimStart(" \t");
-                    string title = label.TrimEnd(" \t").ToString();
-                    var heading = Parse(title, default, 0, offsets.At(end - label.Length), new ParagraphSource(title));
-                    return new(kind, heading, "", sourceText);
-                }
-                var sourceMap = new ParagraphSource(sourceText);
-                var content = Parse(sourceText, default, 0, offsets, sourceMap);
-                sourceMap.Boundary(sourceText.Length, content.Length, 0);
-                return new(kind, content, "", sourceText) { Lines = sourceMap.Groups.ToImmutable() };
-            }
-
-            string text = sourceText[column..];
-            if (kind != Kind.Body && ClosingHashes.Match(text) is { Success: true } hashes)
+            bool multiline = firstLine != lastLine;
+            bool setext = multiline && kind is Kind.H1 or Kind.H2;
+            int end = setext ? sourceText.Length - Raw(lastLine).Length - Eol(lastLine - 1).Length : sourceText.Length;
+            string text = sourceText[column..end];
+            if (!multiline && kind != Kind.Body && ClosingHashes.Match(text) is { Success: true } hashes)
                 text = text[..hashes.Index].TrimEnd(' ', '\t');
-            var single = kind == Kind.Body && paragraph && text.Trim(' ', '\t') == SpaceEntity
-                ? Rich.Plain("") : Parse(text, default, 0, LineOffsets(firstLine).At(column));
-            return new(kind, single, "", sourceText);
+
+            // 블록 종류를 정한 뒤 문자 참조를 풀기 전에 문단 양끝의 여백만 제외한다.
+            // 중간 줄의 공백은 강제 개행이나 링크 제목, 인라인 코드에 속할 수 있다.
+            string? original = sourceText;
+            if (document || setext)
+            {
+                string label = text.TrimStart(' ', '\t');
+                column += text.Length - label.Length;
+                text = label.TrimEnd(' ', '\t');
+            }
+            // 붙여넣은 양끝 공백은 직접 입력한 것처럼 저장할 때 보호한다.
+            else if (text is [' ' or '\t', ..] or [.., ' ' or '\t']) original = null;
+
+            var offsets = multiline && images.Enabled ? images.ForLines(lines, firstLine, lastLine) : LineOffsets(firstLine);
+            var sourceMap = multiline ? new ParagraphSource(sourceText, column) : null;
+            var content = kind == Kind.Body && paragraph && text.Trim(' ', '\t') == SpaceEntity
+                ? Rich.Plain("") : Parse(text, default, 0, offsets.At(column), sourceMap);
+            // 밑줄 제목은 편집하면 한 줄짜리 # 문법으로 다시 쓴다.
+            return new(kind, content, "", original)
+            {
+                Lines = sourceMap != null && !setext && original != null ? sourceMap.Finish(content.Length) : []
+            };
         }
 
         int ReadRange(int begin, int end, ImmutableArray<PathStep> outer, int listIndent = 0,
@@ -458,7 +461,8 @@ public static partial class Markdown
                         path[^1].Kind == ContainerKind.Quote && end - begin > 1;
                     block = ReadParagraph(start, i, kind, m.Length, paragraph);
                 }
-                blocks.Add(block with { Source = block.Source ?? Original(start, i), Eol = Eol(i) });
+                if (block.Leaf is Kind.Code or Kind.Rule) block = block with { Source = Original(start, i) };
+                blocks.Add(block with { Eol = Eol(i) });
                 Finish(before, start, i, path, markerLine);
                 i++;
             }

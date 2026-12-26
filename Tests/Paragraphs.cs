@@ -385,7 +385,7 @@ static class Paragraphs
         foreach (var (raw, text) in new[]
         {
             ("본문\n    code\n끝", "본문 code 끝"), ("본문  \n\tcode", "본문\ncode"),
-            ("본문\n    | 구분 |", "본문 | 구분 |"), ("   code", "   code")
+            ("본문\n    | 구분 |", "본문 | 구분 |"), ("   code", "code")
         })
         {
             var body = Markdown.Read(raw).Blocks.Single();

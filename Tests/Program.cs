@@ -474,6 +474,8 @@ RunDesktop((lifetime, window) =>
     foreach (var (source, at, fragment, expected) in new[]
     {
         ("앞뒤", 1, "\t", "앞\t뒤"),
+        ("  앞뒤  \r\n\r\n# 제목  ", 1, " 단어 ", "앞 단어 뒤\r\n\r\n# 제목  "),
+        ("ab", 1, " + ", "a + b"),
         ("앞뒤", 1, "\uFFFC\u001B", "앞\uFFFD\uFFFD뒤"),
         ("", 0, "- 가\r\n- \r\n  - 나", "- 가\r\n- \r\n  - 나"),
         ("- 항목\n\n- 다음", 0, "---\n", "- ***\n  항목\n\n- 다음"),

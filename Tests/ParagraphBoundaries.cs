@@ -4,10 +4,11 @@ using static Oonmo.Kind;
 
 internal static class ParagraphBoundaries
 {
-    // GFM 0.29-gfm §4.1, §4.3, §4.10, §5.2, §5.3, §6.4
+    // GFM 0.29-gfm §4.1–4.3, §4.8, §4.10, §5.1–5.3, §6.4, §6.12
     // https://github.github.com/gfm/ (CC BY-SA 4.0)
     public static void Run()
     {
+        ParagraphWhitespace();
         Check(29, "Foo\n---\nbar", (H2, "Foo"), (Body, "bar"));
         Check(50, "Foo *bar*\n=========\n\nFoo *bar*\n---------", (H1, "Foo bar"), (H2, "Foo bar"));
         Check(51, "Foo *bar\nbaz*\n====", (H1, "Foo bar baz"));
@@ -61,6 +62,58 @@ internal static class ParagraphBoundaries
 
         EditHeadings();
         EditParagraphs();
+    }
+
+    private static void ParagraphWhitespace()
+    {
+        Check(26, " *-*", (Body, "-"));
+        Check(37, "#                  foo                     ", (H1, "foo"));
+        Check(192, "  aaa\n bbb", (Body, "aaa bbb"));
+        Check(194, "   aaa\nbbb", (Body, "aaa bbb"));
+        Check(196, "aaa     \nbbb     ", (Body, "aaa\nbbb"));
+        Check(230, ">     code\n\n>    not code", (Code, "code"), (Quote, "not code"));
+        Check(233, "- one\n\n two", (Bullet, "one"), (Body, "two"));
+        Check(253, "   foo\n\nbar", (Body, "foo"), (Body, "bar"));
+        Check(254, "-    foo\n\n  bar", (Bullet, "foo"), (Body, "bar"));
+        Check(258, "-\n\n  foo", (Bullet, ""), (Body, "foo"));
+        Check(670, "foo  ", (Body, "foo"));
+        Check(672, "### foo  ", (H3, "foo"));
+
+        Check(52, "  첫 줄\r\n\r\n# 제목  ", (Body, "첫 줄"), (H1, "제목"));
+        Check(52, "> - 항목  \r\n>\r\n>     안쪽\t ", (Bullet, "항목"), (Body, "안쪽"));
+        Check(52, "  &#32;가   나&nbsp;  ", (Body, " 가   나 "));
+        Check(52, "  \u00a0본문\u3000 \t", (Body, "\u00a0본문\u3000"));
+        Check(52, "    코드  ", (Code, "코드  "));
+
+        var edit = new Editor(Markdown.ReadFile("  **첫째**  \r\n   둘째\n  셋째  "));
+        Eq(edit.Doc.Text, "첫째\n둘째 셋째", "문단 중간의 강제 개행과 일반 줄바꿈");
+        edit.Move(4);
+        edit.Insert("!", false);
+        Eq(Markdown.Write(edit.Doc), "  **첫째**  \r\n둘!째\r\n  셋째  ", "고치지 않은 줄의 앞뒤 여백과 개행 유지");
+        Reopen(edit);
+
+        foreach (var prefix in new[] { "", "# ", "> ", "- " })
+        foreach (var width in new[] { 1, 2, 3, 4 })
+        {
+            var typed = Type(prefix);
+            string spaces = new(' ', width);
+            typed.Insert(spaces + "글" + spaces, false);
+            Eq(typed.Current.Text, spaces + "글" + spaces, "직접 입력한 공백 유지");
+            Reopen(typed);
+        }
+
+        foreach (string clip in new[] { " 단어 ", " + ", " - ", " > " })
+        {
+            var inline = Type("ab");
+            inline.Move(1);
+            inline.Paste(clip);
+            Eq(inline.Doc.Text, "a" + clip + "b", "글자 사이에 붙여넣은 양쪽 공백 유지");
+            Reopen(inline);
+        }
+        var pasted = Type("");
+        pasted.Paste("  **앞**  \n\n 뒤 ");
+        Eq(pasted.Doc.Text, "  앞  \n 뒤 ", "서식과 여러 문단을 붙여넣을 때도 공백 유지");
+        Reopen(pasted);
     }
 
     private static void EditHeadings()

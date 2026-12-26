@@ -6,16 +6,23 @@ namespace Oonmo;
 public static partial class Markdown
 {
     // 서식이나 링크로 이어진 줄은 여는 기호와 닫는 기호를 함께 보존한다.
-    private sealed class ParagraphSource(string text)
+    private sealed class ParagraphSource(string text, int leading)
     {
         private int from, start;
-        public readonly ImmutableArray<SourceLine>.Builder Groups = ImmutableArray.CreateBuilder<SourceLine>();
+        private readonly ImmutableArray<SourceLine>.Builder groups = ImmutableArray.CreateBuilder<SourceLine>();
 
         public void Boundary(int position, int visible, int eolLength)
         {
-            Groups.Add(new(start, visible - start, text[from..position], text.Substring(position, eolLength)));
+            position += leading;
+            groups.Add(new(start, visible - start, text[from..position], text.Substring(position, eolLength)));
             from = position + eolLength;
             start = visible + 1;
+        }
+
+        public ImmutableArray<SourceLine> Finish(int visible)
+        {
+            groups.Add(new(start, visible - start, text[from..], ""));
+            return groups.ToImmutable();
         }
     }
 
