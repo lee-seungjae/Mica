@@ -26,6 +26,7 @@ static class Containers
 
     public static void Structure()
     {
+        Continuations();
         foreach (var (source, expected) in new[] { ("> - 본문", "Q*/L*/I*"), ("- > 본문", "L*/I*/Q*"),
             ("> > 본문", "Q*/Q*"), ("> # 본문", "Q*") })
         {
@@ -304,6 +305,33 @@ static class Containers
         edit.Move(edit.Doc.Text.Length);
         edit.Insert("!");
         Eq(Markdown.Write(edit.Doc), original + "!", "기존 글머리의 공백 폭과 구분선 원문 보존");
+    }
+
+    private static void Continuations()
+    {
+        // 원문 전체를 재사용할 수 없도록 매번 마지막 문단만 편집한다.
+        static void Check(int example, string prefix, string text, params string[] paths)
+        {
+            foreach (string nl in new[] { "\n", "\r\n" })
+            {
+                string raw = (prefix + "\n\n뒤 문단").ReplaceLineEndings(nl);
+                string visible = text + "\n뒤 문단";
+                foreach (string suffix in new[] { "끝", "!" })
+                {
+                    var e = new Editor(Markdown.ReadFile(raw));
+                    Eq(e.Doc.Text, visible, $"GFM {example} 표시 내용");
+                    Eq(e.Doc.Blocks.SkipLast(1).Select(Shape).SequenceEqual(paths), true, $"GFM {example} 컨테이너 경로");
+                    e.Move(e.Doc.Text.Length);
+                    e.Insert(suffix);
+                    raw += suffix;
+                    visible += suffix;
+                    Eq(Markdown.Write(e.Doc), raw, $"GFM {example} 뒤 문단만 수정하면 앞부분 원문 유지");
+                    RoundTrip(e.Doc);
+                }
+            }
+        }
+
+        Check(300, "* a\n  > b\n  >\n* c", "a\nb\nc", "L*/I*", "L/I/Q*", "L/I*");
     }
 
     private static void QuoteSeparators()

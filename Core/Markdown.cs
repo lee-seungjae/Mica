@@ -932,6 +932,31 @@ public static partial class Markdown
         }
     }
 
+    // 공통 경로보다 깊은 빈 인용 줄은 앞 블록을 닫기 전까지 그 인용에 속한다.
+    private static int ClosingQuoteLevel(Block left, int shared, ReadOnlySpan<char> line)
+    {
+        int quotes = line.Count('>');
+        if (quotes == 0) return 0;
+        for (int i = 0; i < left.Path.Length; i++)
+            if (left.Path[i].Kind == ContainerKind.Quote && --quotes == 0)
+                return i >= shared ? i + 1 : 0;
+        return 0;
+    }
+
+    // 목록 간격을 계산하거나 바꿀 때는 인용 안의 마지막 빈 줄 뒤부터 센다.
+    internal static int OuterGapStart(Block left, int shared)
+    {
+        if (!left.Eol.Contains('>')) return 0;
+        int start = 0;
+        foreach (Match line in Lines.Matches(left.Eol))
+        {
+            if (line.Index == 0) continue;
+            if (ClosingQuoteLevel(left, shared, line.Groups[1].ValueSpan) == 0) break;
+            start = line.Groups[2].Index;
+        }
+        return start;
+    }
+
     // 빈 인용 줄도 각 목록의 본문 열을 지나야 같은 인용 안에 남는다.
     // 마지막 인용 기호 뒤에는 더 안쪽 목록의 들여쓰기를 생략할 수 있다.
     private static bool MatchesSeparator(ReadOnlySpan<char> line, ReadOnlySpan<PathStep> shared, List<int> widths)
@@ -1064,7 +1089,12 @@ public static partial class Markdown
                     if (n > 0)
                     {
                         var raw = line.Groups[1].ValueSpan;
-                        output.Append(MatchesSeparator(raw, right.Path.AsSpan(0, shared), widths) ? raw : separator);
+                        int level = ClosingQuoteLevel(left, shared, raw);
+                        if (level > 0)
+                            output.Append(MatchesSeparator(raw, left.Path.AsSpan(0, level), widths)
+                                ? raw : Prefixes(left, level, widths).Following.TrimEnd());
+                        else
+                            output.Append(MatchesSeparator(raw, right.Path.AsSpan(0, shared), widths) ? raw : separator);
                     }
                     output.Append(line.Groups[2].Value);
                 }

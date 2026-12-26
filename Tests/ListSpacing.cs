@@ -123,6 +123,18 @@ static class ListSpacing
         Check(table, "- 앞\n\n  | 이름 |\n  | --- |\n  | 값 |\n\n- 뒤", 1, 3);
         var quotedTable = new Editor(Markdown.Read("- 앞\n  > | 이름 |\n  > | --- |\n- 뒤"));
         Eq(quotedTable.IsLooseList, false, "인용 안의 표 구분선은 바깥 목록에 영향 없음");
+        const string tail = "- 앞\n  > 인용\n  >\n- 뒤";
+        var tightQuote = new Editor(Markdown.Read(tail));
+        Check(tightQuote, tail);
+        tightQuote.ToggleListSpacing();
+        Check(tightQuote, "- 앞\n\n  > 인용\n  >\n\n- 뒤", 1, 2);
+        tightQuote.ToggleListSpacing();
+        Check(tightQuote, tail);
+        const string nested = "> - 앞\r\n>   > 인용\r\n>   >\r\n>   >\r\n> - 뒤";
+        var nestedQuote = new Editor(Markdown.Read(nested));
+        Check(nestedQuote, nested);
+        nestedQuote.ToggleListSpacing();
+        Check(nestedQuote, "> - 앞\r\n>\r\n>   > 인용\r\n>   >\r\n>   >\r\n>\r\n> - 뒤", 1, 2);
         var empty = new Editor(Markdown.Read("- \n  - 자식\n- 형제"));
         empty.ToggleListSpacing();
         Check(empty, "- \n  - 자식\n\n- 형제", 2);

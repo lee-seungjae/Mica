@@ -27,14 +27,15 @@ public sealed partial class Editor
         foreach (int i in list.Gaps)
         {
             var left = blocks[i];
-            string nl = left.Eol switch
+            int start = Markdown.OuterGapStart(left, blocks[i + 1].Path.Shared());
+            string nl = left.Eol.AsSpan(start) switch
             {
                 ['\r', '\n', ..] => "\r\n",
                 ['\r', ..] => "\r",
                 ['\n', ..] => "\n",
                 _ => Doc.NewLine
             };
-            blocks[i] = left with { Eol = list.Loose ? nl : nl + nl };
+            blocks[i] = left with { Eol = left.Eol[..start] + (list.Loose ? nl : nl + nl) };
         }
         Apply(Snapshot with { Doc = new(blocks.ToImmutable(), Doc.NewLine, Doc.Preamble) });
     }
@@ -81,7 +82,8 @@ public sealed partial class Editor
                 if (Markdown.NeedsSingleBreak(left, right)) continue;
                 Before[i] = owner;
                 owner.Gaps.Add(i - 1);
-                bool blank = left.Eol is not ("" or "\n" or "\r" or "\r\n");
+                var gap = left.Eol.AsSpan(Markdown.OuterGapStart(left, shared));
+                bool blank = gap is not ("" or "\n" or "\r" or "\r\n");
                 owner.Required |= Markdown.NeedsParagraphGap(left, right) ||
                     TableRequiresLoose(left, right, shared, blank);
                 owner.Loose |= blank || owner.Required;
