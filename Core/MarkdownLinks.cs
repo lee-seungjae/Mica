@@ -84,26 +84,17 @@ public static partial class Markdown
         return new(labelEnd, start, length, angled, titleEnd, i + 1);
     }
 
-    // 문자 참조에서 나온 역슬래시나 &를 두 번째 이스케이프로 해석하지 않는다.
-    private static readonly Regex LinkEscape = new(@"\\[!-/:-@\x5B-\x60{-~]|" + CharacterReference);
-    private static string DecodeLinkValue(string raw) => raw.AsSpan().IndexOfAny('\\', '&') < 0 ? raw :
-        LinkEscape.Replace(raw, m => m.ValueSpan[0] == '\\' ? m.Value[1..] : DecodeReference(m));
-
     internal static string? DecodeLinkTitle(string? title)
     {
         if (title == null || title.TrimStart() is not { Length: >= 2 } token) return null;
-        return DecodeLinkValue(token[1..^1]).ReplaceLineEndings("\n");
+        return DecodeEscapesAndReferences(token[1..^1]).ReplaceLineEndings("\n");
     }
 
     private static LinkTarget ReadLinkTarget(string raw, string? title = null, bool angled = false, bool autoLink = false)
     {
-        string url = autoLink ? LinkReference.Replace(raw, DecodeReference) : DecodeLinkValue(raw);
+        string url = autoLink ? References.Replace(raw, DecodeReference) : DecodeEscapesAndReferences(raw);
         return new(url, title, angled, autoLink, url != raw || raw.Contains('\\') ? raw : null);
     }
-
-    // 직접 지정한 주소나 제목은 마크다운으로 다시 읽어도 같은 글자가 되도록 보호한다.
-    private static string ProtectReferences(string text) => !text.Contains('&') ? text :
-        LinkReference.Replace(text, m => DecodeReference(m) == m.Value ? m.Value : "&amp;" + m.Value[1..]);
 
     private static string QuoteTitle(string text) =>
         " \"" + ProtectReferences(text).Replace("\\", "\\\\").Replace("\"", "\\\"").ReplaceLineEndings("&#10;") + "\"";

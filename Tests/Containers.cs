@@ -232,6 +232,7 @@ static class Containers
         foreach (var (head, margin, blank, expected) in new[]
         {
             ("- 항목\n\n  ", "  ", "", ""),
+            ("- 항목\n\n    ", "    ", "      ", "  "),
             ("- ", "  ", " ", ""),
             ("- ", "  ", "      ", "    "),
             ("- ", "  ", "\t", "  "),
@@ -255,7 +256,7 @@ static class Containers
             for (int n = 0; n < 3; n++)
             {
                 string first = "code" + new string('x', n);
-                Eq(doc.Blocks[^1].Text, $"{first}\n{expected}\nafter", "빈 줄에서 목록 들여쓰기만 제외");
+                Eq(doc.Blocks[^1].Text, $"{first}\n{expected}\nafter", "빈 줄에서 목록과 펜스 들여쓰기만 제외");
                 var edit = new Editor(doc);
                 edit.Move(doc.Start(doc.Blocks.Count - 1) + first.Length);
                 edit.Insert("x");
@@ -270,6 +271,22 @@ static class Containers
         Eq(Markdown.Write(moved.Doc), "- 앞\n  - 항목\n\n    ~~~\n    code\n      \n    after\n    ~~~",
             "항목 이동 시 탭에서 남은 코드 공백 두 칸과 기존 펜스 유지");
         RoundTrip(moved.Doc);
+
+        foreach (var (source, body) in new[]
+        {
+            ("- 항목\n\n   ~~~py\n\tfirst\n     next\n  ~~~", " first\n  next"),
+            ("- 항목\n\n\t~~~py\n\tfirst\n      next\n  ~~~", "first\n  next"),
+            ("- 항목\n\n\t~~~py\n\tfirst\n      ~~~\n      next\n  ~~~", "first\n  ~~~\n  next"),
+            ("- 항목\n\n   ~~~py\n\tfirst\n\t  ~~~\n     next\n  ~~~", " first\n   ~~~\n  next"),
+            (">   ~~~py\n>   first\n>     next\n> ~~~", "first\n  next")
+        })
+        {
+            var doc = Markdown.ReadFile(source);
+            Eq(doc.Blocks[^1].Text, body, "바깥 여백을 뺀 열에서 펜스 들여쓰기 계산");
+            var pasted = new Editor(Markdown.Read(""));
+            pasted.Paste(source);
+            RoundTrip(pasted.Doc);
+        }
 
         var diagram = new Editor(Markdown.Read("- 항목\n\n  ```mermaid\n  graph TD\n\n  A-->B\n  ```"));
         diagram.Move(diagram.Doc.Start(1));

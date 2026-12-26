@@ -26,6 +26,8 @@ internal static class Diagrams
         e.Redo();
         Eq(e.Current.IsMermaid, true, "redo diagram");
         Eq(Markdown.DiagramSource(Fenced + "\r\n"), Source, "unwrap exact pasted diagram");
+        Eq(Markdown.DiagramSource("  ```merm&#97;id\n  graph TD\n    A-->B\n  ```"),
+            "graph TD\n  A-->B", "도표를 붙여넣을 때도 펜스 들여쓰기와 언어 이름 해석");
         string indented = "```mermaid\n예시\n    ```";
         Eq(Markdown.DiagramSource(indented), indented, "들여쓴 예시를 닫는 펜스로 보고 도표 원문을 자르지 않음");
         foreach (var text in new[] { "before\n" + Fenced, Fenced + "\nafter", Fenced + "\n" + Fenced,

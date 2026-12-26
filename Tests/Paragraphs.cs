@@ -6,6 +6,7 @@ static class Paragraphs
     public static void Run()
     {
         IndentedCode();
+        FencedCode();
 
         static void RoundTrip(Editor e, string expected, string label)
         {
@@ -315,6 +316,50 @@ static class Paragraphs
         code.Enter();
         code.Insert("&nbsp;");
         RoundTrip(code, "```\n<br>\n\n&nbsp;\n```", "code is opaque");
+    }
+
+    private static void FencedCode()
+    {
+        // GFM 0.29의 예제 번호 (https://github.github.com/gfm/).
+        foreach (var (example, source, text, language) in new[]
+        {
+            (101, " ```\n aaa\naaa\n```", "aaa\naaa", ""),
+            (102, "  ```\naaa\n  aaa\naaa\n  ```", "aaa\naaa\naaa", ""),
+            (103, "   ```\n   aaa\n    aaa\n  aaa\n   ```", "aaa\n aaa\naaa", ""),
+            (320, "``` foo\\+bar\nfoo\n```", "foo", "foo+bar"),
+            (330, "``` f&ouml;&ouml;\nfoo\n```", "foo", "föö")
+        })
+        {
+            var editor = new Editor(Markdown.ReadFile(source));
+            var block = editor.Doc.Blocks.Single();
+            Eq((block.Kind, block.Text, block.Language), (Kind.Code, text, language), $"GFM {example} 펜스 읽기");
+            editor.Move(block.Length);
+            editor.Insert("!", false);
+            var reopened = Markdown.ReadFile(Markdown.Write(editor.Doc)).Blocks.Single();
+            Eq((reopened.Text, reopened.Language), (text + "!", language), $"GFM {example} 코드 편집 후 재열기");
+        }
+
+        const string raw = "  ~~~~ a\\+b&#43;c\r\n  if ok:\r\n      print(1)\r\n    \r\n x\r\n\t끝\r\n ~~~~\r\n\r\n뒤";
+        var edit = new Editor(Markdown.ReadFile(raw));
+        Eq(edit.Current.Text, "if ok:\n    print(1)\n  \nx\n  끝", "여는 펜스의 두 칸만 빼고 빈 줄과 탭의 나머지 폭 유지");
+        Eq(edit.Current.Language, "a+b+c", "언어 이름의 이스케이프와 숫자 문자 참조");
+        edit.Move(edit.Doc.Text.Length);
+        edit.Insert("!");
+        Eq(Markdown.Write(edit.Doc), raw + "!", "다른 문단을 편집하면 원래 펜스, 정보 문자열과 개행 유지");
+
+        foreach (var (info, language) in new[]
+        {
+            (@"a\&copy;", "a&copy;"), ("f&amp;ouml;", "f&ouml;"), ("a&#92;+b", @"a\+b"),
+            ("a&#96;b", "a`b"), ("&#32;a&#10;b&#9;", " a\nb\t")
+        })
+        {
+            const string body = @"\+ &ouml; **본문**";
+            var code = new Editor(Markdown.ReadFile($"```{info}\n{body}\n```"));
+            Eq((code.Current.Language, code.Current.Text), (language, body), $"정보 문자열만 한 번 해석 {info}");
+            code.Insert("값", false);
+            var read = Markdown.ReadFile(Markdown.Write(code.Doc)).Blocks.Single();
+            Eq((read.Language, read.Text), (language, "값" + body), $"정보 문자열과 코드 본문 재열기 {info}");
+        }
     }
 
     private static void IndentedCode()

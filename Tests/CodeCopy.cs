@@ -33,6 +33,13 @@ internal static class CodeCopy
             return false;
         }
 
+        open("  ```py\r\n  print(1)\r\n  if ok:\r\n      print(2)\r\n  ```\r\n\r\n```a\\+b\n본문 \\+ &ouml;\n```");
+        Eq(model.Editor.Doc.Blocks[1].Language, "a+b", "파일을 열 때 언어 이름의 이스케이프 해석");
+        Click(0);
+        Eq(Text(), "print(1)\nif ok:\n    print(2)", "코드 복사 시 펜스의 들여쓰기만 제거");
+        Click(1);
+        Eq(Text(), @"본문 \+ &ouml;", "언어 이름과 달리 코드 본문의 기호는 그대로 복사");
+
         const string yaml = """
             ---
             title: 제주의 초여름

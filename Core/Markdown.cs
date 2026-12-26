@@ -28,7 +28,8 @@ public static partial class Markdown
     private const string CharacterReference = @"&(?:[A-Za-z][A-Za-z0-9]{1,31}|#[0-9]{1,7}|#[xX][A-Fa-f0-9]{1,6});";
     private static readonly Regex LiteralHtml = new(
         @"\G(?:<(?:/?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>])|[!?])|" + CharacterReference + ")");
-    private static readonly Regex LinkReference = new(CharacterReference);
+    private static readonly Regex References = new(CharacterReference);
+    private static readonly Regex EscapeOrReference = new(@"\\[!-/:-@\x5B-\x60{-~]|" + CharacterReference);
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
     private static readonly Regex LineEnding = new(@"\r\n|\n|\r");
     internal static string FirstNewLine(string text, string fallback = "\n") =>
@@ -38,7 +39,7 @@ public static partial class Markdown
     internal static bool EscapesLiteral(string text, int i) =>
         text[i] is '<' or '&' && (LiteralHtml.IsMatch(text, i) || AutoLinkAt(text, i) != null);
 
-    // LinkReference가 자릿수와 진법을 검사한다. GFM에서는 0과 유효하지 않은 코드 포인트를 대체한다.
+    // 정규식에서 자릿수와 진법을 검사한다. GFM에서는 0과 유효하지 않은 코드 포인트를 대체한다.
     private static string DecodeReference(Match match)
     {
         var value = match.ValueSpan;
@@ -47,6 +48,22 @@ public static partial class Markdown
         int code = int.Parse(value[(hex ? 3 : 2)..^1], hex ? NumberStyles.HexNumber : NumberStyles.None,
             CultureInfo.InvariantCulture);
         return code != 0 && Rune.TryCreate(code, out var rune) ? rune.ToString() : "\uFFFD";
+    }
+
+    // 링크와 펜스 정보 문자열에서 문자 참조로 얻은 역슬래시나 &는 다시 해석하지 않는다.
+    private static string DecodeEscapesAndReferences(string raw) => raw.AsSpan().IndexOfAny('\\', '&') < 0 ? raw :
+        EscapeOrReference.Replace(raw, m => m.ValueSpan[0] == '\\' ? m.Value[1..] : DecodeReference(m));
+
+    private static string ProtectReferences(string text) => !text.Contains('&') ? text :
+        References.Replace(text, m => DecodeReference(m) == m.Value ? m.Value : "&amp;" + m.Value[1..]);
+
+    private static string ReadFenceInfo(Match open) => DecodeEscapesAndReferences(open.Groups[2].Value.Trim());
+
+    private static string WriteFenceInfo(string language)
+    {
+        string info = ProtectReferences(language.Replace("\\", "\\\\"));
+        // 문자 참조에서 온 개행이 펜스를 끊거나 양끝 공백이 다시 읽을 때 사라지지 않게 한다.
+        return Regex.Replace(info, @"^\s|[\r\n]|\s\z", m => $"&#{(int)m.ValueSpan[0]};");
     }
 
     // 꺾쇠 안에서는 문장 부호도 주소에 포함되므로 평문 URL의 끝을 추정하지 않는다.
@@ -66,13 +83,14 @@ public static partial class Markdown
     }
 
     // 닫는 펜스도 세 칸까지만 들여쓸 수 있다. 탭 폭은 목록·인용 기호를 포함한 원래 열에서 센다.
-    private static bool ClosesFence(ReadOnlySpan<char> line, string marker, ReadOnlySpan<char> margin = default)
+    private static bool ClosesFence(ReadOnlySpan<char> line, string marker, ReadOnlySpan<char> margin = default,
+        int remainingSpaces = 0)
     {
         var content = line.TrimStart(" \t");
         if (content.Length < marker.Length || content[0] != marker[0]) return false;
         var indent = line[..(line.Length - content.Length)];
         int column = Columns(margin);
-        if (Columns(indent, column) - column > 3) return false;
+        if (remainingSpaces + Columns(indent, column) - column > 3) return false;
         content = content.TrimEnd(" \t");
         return content.Length >= marker.Length && !content.ContainsAnyExcept(marker[0]);
     }
@@ -106,7 +124,7 @@ public static partial class Markdown
         int line = input.IndexOf('\n');
         if (line < 0) return text;
         var open = Fence.Match(input[..line]);
-        if (!open.Success || !open.Groups[2].Value.Trim().Equals("mermaid", StringComparison.OrdinalIgnoreCase))
+        if (!open.Success || !ReadFenceInfo(open).Equals("mermaid", StringComparison.OrdinalIgnoreCase))
             return text;
         string marker = open.Groups[1].Value;
         if (!ClosesFence(input.AsSpan(input.LastIndexOf('\n') + 1), marker)) return text;
@@ -124,7 +142,8 @@ public static partial class Markdown
         public string Eol { get; } = match.Groups[2].Value;
         public string Margin => Raw[..(Raw.Length - Text.Length)];
         public bool Blank => Text.AsSpan().Trim(" \t").IsEmpty;
-        public bool Closes(string marker) => ClosesFence(Text, marker, Raw.AsSpan(0, Raw.Length - Text.Length));
+        public bool Closes(string marker) =>
+            ClosesFence(Text, marker, Raw.AsSpan(0, Raw.Length - Text.Length), RemainingSpaces);
 
         // 목록이나 인용이 탭의 일부만 차지하면 나머지 칸은 안쪽 블록의 들여쓰기다.
         public int MarginColumn => Columns(Raw.AsSpan(0, Raw.Length - Text.Length));
@@ -157,10 +176,11 @@ public static partial class Markdown
         }
 
         // 목록을 읽을 때 건너뛴 빈 줄에는 바깥 목록의 들여쓰기도 남아 있다.
-        public string CodeText(int listIndent, bool indented = false)
+        public string CodeText(int listIndent, int codeIndent)
         {
-            int width = (listIndent > 0 && Blank ? listIndent : 0) + (indented ? 4 - RemainingSpaces : 0);
-            if (width == 0 || Text.Length == 0) return Text;
+            int width = (listIndent > 0 && Blank ? listIndent : 0) + codeIndent - RemainingSpaces;
+            // 바깥 기호와 나눠 쓴 탭에서 펜스 들여쓰기보다 더 남은 칸은 코드에 속한다.
+            if (width <= 0) return width == 0 ? Text : new string(' ', -width) + Text;
             int cut = ListIndentLength(Text, width, out int indent, MarginColumn);
             return indent > width ? new string(' ', indent - width) + Text[cut..] : Text[cut..];
         }
@@ -369,17 +389,18 @@ public static partial class Markdown
                         i = next;
                     }
                     var body = string.Join('\n', Enumerable.Range(start, i - start + 1)
-                        .Select(n => lines[n].CodeText(listIndent, indented: true)));
+                        .Select(n => lines[n].CodeText(listIndent, 4)));
                     block = new(Kind.Code, Rich.Plain(body), "") { IndentedCode = true };
                 }
                 else if (fence.Success)
                 {
                     string marker = fence.Groups[1].Value;
+                    int indent = lines[i].RemainingSpaces + fence.Groups[1].Index;
                     int stop = i + 1;
                     while (stop < end && !lines[stop].Closes(marker)) stop++;
                     var body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1)
-                        .Select(n => lines[n].CodeText(listIndent)));
-                    block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
+                        .Select(n => lines[n].CodeText(listIndent, indent)));
+                    block = new(Kind.Code, Rich.Plain(body), "", Language: ReadFenceInfo(fence))
                         { UnclosedFence = stop == end ? marker : null };
                     i = Math.Min(stop, end - 1);
                     if (stop == end) fenceEnds?.Add(lines[i].Start + lines[i].Raw.Length);
@@ -577,7 +598,7 @@ public static partial class Markdown
             (padding.Length == 0 ? " " : padding) + canonical[(gap.Index + gap.Length)..];
     }
 
-    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths)
+    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths, bool last)
     {
         bool nestedCodeSource = b.Leaf == Kind.Code && b.Source != null && b.OriginalPrefix != null;
         if (b.Path.IsEmpty && !nestedCodeSource) { output.Append(value); return; }
@@ -600,8 +621,11 @@ public static partial class Markdown
         if (keep || startsItem && samePrefix) first = b.Margins[0];
         // 글머리로 끝나던 빈 줄에 자리 표시자를 쓸 때도 글머리 뒤에는 공백이 필요하다.
         if (b.IsList && value.Length > 0 && first is [.., not (' ' or '\t')]) first += " ";
-        // 이동·붙여넣기로 여백을 다시 쓸 때 빈 줄에는 이전 목록의 들여쓰기가 없는 코드 내용만 쓴다.
-        var code = !keep && nestedCodeSource ? b.Text.Split('\n') : null;
+        // 이동·붙여넣기로 여백이 바뀌면 탭의 폭이 달라지고 본문의 기호가 닫는 펜스가 될 수도 있다.
+        // 원래 펜스의 기호와 정보 문자열은 유지하고 본문에는 새 여백만 붙인다.
+        if (!keep && nestedCodeSource && Fence.Match(FirstLine(value)) is { Success: true } open)
+            value = FencedCode(b.Text, FirstNewLine(value), open.Groups[1].Value, open.Groups[2].Value,
+                close: !last || b.UnclosedFence == null);
         int i = 0;
         foreach (Match line in Lines.Matches(value))
         {
@@ -611,9 +635,7 @@ public static partial class Markdown
             if (!keep && i == 0 && b.Kind == Kind.Bullet && b.Marker?.Symbol == '-' &&
                 line.Groups[1].ValueSpan.TrimEnd().SequenceEqual("--"))
                 output.Append('\\');
-            if (code != null && i > 0 && i <= code.Length && line.Groups[1].ValueSpan.Trim(" \t").IsEmpty)
-                output.Append(code[i - 1]).Append(line.Groups[2].Value);
-            else output.Append(line.Value);
+            output.Append(line.Value);
             i++;
         }
     }
@@ -750,7 +772,7 @@ public static partial class Markdown
             bool last = i == doc.Blocks.Count - 1;
             if (!last && block.Source != null && block.UnclosedFence is { } fence)
                 value += doc.NewLine + fence;
-            WriteMargins(output, block, value, widths);
+            WriteMargins(output, block, value, widths, last);
             var left = doc.Blocks[i];
             if (last) { output.Append(left.Eol); continue; }
             var right = doc.Blocks[i + 1];
@@ -807,15 +829,15 @@ public static partial class Markdown
         left.IsList && left.Length == 0 && right.Path.Shared() >= left.Path.Length &&
         (right.Path.Length > left.Path.Length || left.Kind == Kind.Task && right.Leaf != Kind.Body);
 
+    private static string FirstLine(string text)
+    {
+        int end = text.AsSpan().IndexOfAny('\r', '\n');
+        return end < 0 ? text : text[..end];
+    }
+
+    // 한 서식이 여러 줄을 감싸도 블록 사이의 간격은 맞닿은 실제 두 줄로 판단한다.
     internal static bool NeedsParagraphGap(Block left, Block right)
     {
-        // 한 서식이 여러 줄을 감싸도 블록 사이의 간격은 맞닿은 실제 두 줄로 판단한다.
-        static string FirstLine(string text)
-        {
-            int end = text.AsSpan().IndexOfAny('\r', '\n');
-            return end < 0 ? text : text[..end];
-        }
-
         // 앞 인용의 빈 줄이 이미 문단을 끝냈으면 바깥 목록을 넓힐 필요가 없다.
         if (right.Path.Shared() == right.Path.Length && OuterGapStart(left, right.Path.Length) > 0) return false;
         if (left.Leaf == Kind.Body && right is { IndentedCode: true, Source: not null } &&
@@ -850,6 +872,13 @@ public static partial class Markdown
         return Continues(left.Source[last..], FirstLine(right.Source));
     }
 
+    private static string FencedCode(string text, string nl, string fence, string info, bool close = true)
+    {
+        int run = LongestRun(text, fence[0]);
+        if (run >= fence.Length) fence = new string(fence[0], run + 1);
+        return fence + info + nl + text.Replace("\n", nl) + (close ? nl + fence : "");
+    }
+
     private static string Serialize(Block b, string nl)
     {
         if (b.Leaf == Kind.Rule)
@@ -869,10 +898,9 @@ public static partial class Markdown
         if (b.Leaf == Kind.Code)
         {
             // 정보 문자열에 백틱이 있으면 물결표 펜스를 쓴다. 첫 물결표가 펜스에 붙지 않게 구분한다.
-            char marker = b.Language.Contains('`') ? '~' : '`';
-            string fence = new(marker, Math.Max(3, LongestRun(b.Text, marker) + 1));
-            string gap = b.Language.StartsWith(marker) ? " " : "";
-            return fence + gap + b.Language + nl + b.Text.Replace("\n", nl) + nl + fence;
+            string fence = b.Language.Contains('`') ? "~~~" : "```";
+            string gap = b.Language.StartsWith(fence[0]) ? " " : "";
+            return FencedCode(b.Text, nl, fence, gap + WriteFenceInfo(b.Language));
         }
         var output = new StringBuilder();
         if (b.Leaf is >= Kind.H1 and <= Kind.H6) output.Append('#', b.Leaf - Kind.H1 + 1).Append(' ');
