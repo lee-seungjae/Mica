@@ -143,10 +143,25 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         return new(doc, anchor, caret);
     }
 
+    // 새로 입력한 글자만 검사한다. 기존 원문과 이미지의 자리 표시자는 그대로 둔다.
+    // 한 글자를 한 글자로 바꿔 조합 범위와 복사한 서식의 UTF-16 위치를 유지한다.
+    private static string CleanInput(string text, Rich? fragment = null)
+    {
+        char[]? changed = null;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c is '\r' or '\n' or '\t') continue;
+            if (char.IsControl(c) || c == '\uFFFC' && fragment?.Styles[i].Image == null)
+                (changed ??= text.ToCharArray())[i] = '\uFFFD';
+        }
+        return changed == null ? text : new string(changed);
+    }
+
     public void ApplyMermaid(string source)
     {
         if (SourceMode) return;
-        source = source.ReplaceLineEndings("\n");
+        source = CleanInput(source).ReplaceLineEndings("\n");
         var block = Current;
         if (block.IsMermaid)
         {
@@ -213,7 +228,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     {
         if (Composition != null || !ReferenceEquals(Doc, results.Source) || replacement.AsSpan().ContainsAny('\r', '\n'))
             return 0;
-        var (document, count, caret) = results.Replace(replacement, index);
+        var (document, count, caret) = results.Replace(SourceMode ? replacement : CleanInput(replacement), index);
         if (count != 0) Apply(new(document, caret, caret));
         return count;
     }
@@ -423,7 +438,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         // 입력기에 따라 선택 영역 삭제 요청 없이 바로 조합 문자가 들어오기도 한다.
         if (HasSelection) BeginImeReplacement();
         beforeComposition = Snapshot;
-        ReplaceComposition(text);
+        ReplaceComposition(SourceMode ? text : CleanInput(text));
         int from = Caret - text.Length;
         Composition = (from, from + text.Length);
         Select(from + Math.Clamp(a, 0, text.Length), from + Math.Clamp(b, 0, text.Length));
@@ -445,7 +460,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         CancelComposition();
         if (text == "" && !HasSelection) return;
         string? newLine = !shortcuts && EmptyBody ? Markdown.FirstNewLine(text, Doc.NewLine) : null;
-        if (!SourceMode) text = text.ReplaceLineEndings("\n");
+        if (!SourceMode) text = CleanInput(text).ReplaceLineEndings("\n");
         bool typed = shortcuts && text.Length > 0 && !text.AsSpan().ContainsAny('\r', '\n');
         if (Snapshot.ImeReplacement != null) ReplaceComposition(text);
         else Apply(Replace(Start, End, text, newLine: newLine), typed && !HasSelection);
@@ -544,10 +559,16 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     public void Paste(string text)
     {
         if (SourceMode) { Insert(text, false); return; }
-        if (Doc.Blocks[Doc.Locate(Start).Index] is { Kind: Kind.Code, IsMermaid: false }) { Insert(text, false); return; }
+        // 탭과 공백만 있으면 파서가 빈 줄로 건너뛰므로 그대로 입력한다.
+        if (!text.AsSpan().ContainsAnyExcept(' ', '\t') ||
+            Doc.Blocks[Doc.Locate(Start).Index] is { Kind: Kind.Code, IsMermaid: false })
+        {
+            Insert(text, false);
+            return;
+        }
         // 파싱 전에 새로 들어온 원문만 통일해야 표 구분선과 코드 내부에도 같은 개행이 남는다.
         string newLine = EmptyBody ? Markdown.FirstNewLine(text, Doc.NewLine) : Doc.NewLine;
-        text = text.ReplaceLineEndings(newLine);
+        text = CleanInput(text).ReplaceLineEndings(newLine);
         if (EmptyBody && text.StartsWith("---", StringComparison.Ordinal) &&
             Markdown.ReadFile(text) is { Frontmatter: not null } document)
         {
@@ -565,6 +586,13 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
     private void Paste(Document paste, bool focusTable, string? newLine = null)
     {
         if (SourceMode) { Insert(paste.PlainText, false); return; }
+        var blocks = paste.Blocks.ToBuilder();
+        for (int k = 0; k < blocks.Count; k++)
+        {
+            var block = blocks[k];
+            string text = CleanInput(block.Text, block.Content);
+            if (text != block.Text) blocks[k] = block.Edit(block.Content with { Text = text });
+        }
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);
         var first = Doc.Blocks[i];
@@ -583,7 +611,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             bool pictures = paste.Blocks.All(block => block.IsImageParagraph);
             for (int k = 0; k < paste.Blocks.Count; k++)
             {
-                var part = paste.Blocks[k];
+                var part = blocks[k];
                 if (k > 0 && !pictures) content += Rich.Plain(part.Cell is { Column: > 0 } ? "\t" : "\n");
                 content += part.Content;
             }
@@ -612,8 +640,6 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         Block Before(Block left, Block right) =>
             left with { Eol = left.IsList && right.IsList ? Doc.NewLine : ParagraphGap };
 
-        // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
-        var blocks = paste.Blocks.ToBuilder();
         newLine ??= EmptyBody ? paste.NewLine : Doc.NewLine;
         // 내부 복사본은 마크다운 파싱을 거치지 않고 블록 사이의 간격을 직접 가져온다.
         if (paste.NewLine != newLine)
@@ -664,6 +690,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                     Path = [.. (k == 0 && a == 0 ? target : target.Continued()), .. blocks[k].Path]
                 };
         }
+        // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         int pasteStart = i;
         if (!insertAfter && paste.Blocks[0].Kind == Kind.Body && paste.Blocks[0].Path.IsEmpty &&
             !separateFirst && !first.IsMermaid)
@@ -902,7 +929,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (from == to)
         {
             if (string.IsNullOrWhiteSpace(label) || label.IndexOfAny(['\r', '\n']) >= 0) return;
-            var inserted = Rich.Plain(label, Style with { Target = target });
+            var inserted = Rich.Plain(CleanInput(label), Style with { Target = target });
             var updated = content.Slice(0, from) + inserted + content.Tail(to);
             int pos = Caret + label.Length;
             Apply(new(Doc.Change(Row, 1, block.Edit(updated)), pos, pos, Snapshot.Pending));

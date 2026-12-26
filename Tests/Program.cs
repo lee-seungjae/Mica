@@ -42,6 +42,7 @@ WordEditing.Model();
 Formatting.Model();
 Deletion.Run();
 TypingHistory.Model();
+InputCharacters.Model();
 Notifications.Model();
 if (args is ["--model-only"])
 {
@@ -469,6 +470,8 @@ RunDesktop((lifetime, window) =>
 
     foreach (var (source, at, fragment, expected) in new[]
     {
+        ("앞뒤", 1, "\t", "앞\t뒤"),
+        ("앞뒤", 1, "\uFFFC\u001B", "앞\uFFFD\uFFFD뒤"),
         ("- 항목\n\n- 다음", 0, "---\n", "- ***\n  항목\n\n- 다음"),
         ("- 부모\n  - ", 3, "> 나\n>\n> 후속", "- 부모\n  - > 나\n    >\n    > 후속"),
         ("- [ ] 가\n- [ ] 나", 2, "1. x\r\n", "- [ ] 가\n1. x\n- [ ] 나"),
