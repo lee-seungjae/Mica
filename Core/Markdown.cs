@@ -35,6 +35,7 @@ public static partial class Markdown
     internal static string FirstNewLine(string text, string fallback = "\n") =>
         LineEnding.Match(text) is { Success: true } match ? match.Value : fallback;
     private const string SpaceEntity = "&nbsp;";
+    private static bool IsParagraphPlaceholder(string? text) => text.AsSpan().Trim(" \t").SequenceEqual(SpaceEntity);
 
     internal static bool EscapesLiteral(string text, int i) =>
         text[i] is '<' or '&' && (LiteralHtml.IsMatch(text, i) || AutoLinkAt(text, i) != null);
@@ -273,7 +274,7 @@ public static partial class Markdown
 
             var offsets = multiline && images.Enabled ? images.ForLines(lines, firstLine, lastLine) : LineOffsets(firstLine);
             var sourceMap = multiline ? new ParagraphSource(sourceText, column) : null;
-            var content = kind == Kind.Body && paragraph && text.Trim(' ', '\t') == SpaceEntity
+            var content = kind == Kind.Body && paragraph && IsParagraphPlaceholder(text)
                 ? Rich.Plain("") : Parse(text, default, 0, offsets.At(column), sourceMap);
             // 밑줄 제목은 편집하면 한 줄짜리 # 문법으로 다시 쓴다.
             return new(kind, content, "", original)
@@ -850,14 +851,17 @@ public static partial class Markdown
         return markdown;
     }
 
+    // &nbsp;는 화면에서는 빈 문단이지만 마크다운에서는 글머리 뒤에 내용이 있는 문단이다.
+    private static bool HasItemContent(Block block) => block.Length > 0 || IsParagraphPlaceholder(block.Source);
+
     private static bool NeedsListGap(Block left, Block right) =>
-        right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth ||
+        right.IsList && (left.Kind == Kind.Body || right.Depth > left.Depth && HasItemContent(left) ||
             left.Kind == Kind.Quote && right.Path.Shared() == left.Path.Length) &&
-        (right.Marker is { Ordered: true, Number: not 1 } || right.Length == 0 && right.Kind != Kind.Task);
+        (right.Marker is { Ordered: true, Number: not 1 } || !HasItemContent(right) && right.Kind != Kind.Task);
 
     // 빈 글머리와 첫 하위 블록 사이에 빈 줄을 넣으면 하위 블록이 항목 밖으로 나간다.
     internal static bool NeedsSingleBreak(Block left, Block right) =>
-        left.IsList && left.Length == 0 && right.Path.Shared() >= left.Path.Length &&
+        left.IsList && !HasItemContent(left) && right.Path.Shared() >= left.Path.Length &&
         (right.Path.Length > left.Path.Length || left.Kind == Kind.Task && right.Leaf != Kind.Body);
 
     private static string FirstLine(string text)

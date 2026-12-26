@@ -148,5 +148,59 @@ static class ListSpacing
         var empty = new Editor(Markdown.Read("- \n  - 자식\n- 형제"));
         empty.ToggleListSpacing();
         Check(empty, "- \n  - 자식\n\n- 형제", 2);
+
+        EmptyItemSpacing();
+    }
+
+    private static void EmptyItemSpacing()
+    {
+        const string table = "  | 열 |\n  | --- |\n  | 값 |";
+        foreach (string marker in new[] { "- ", "- [ ] ", "- [x] " })
+        {
+            var split = new Editor(Markdown.ReadFile(marker + "부모\n" + table));
+            split.Insert(" ");
+            split.Enter();
+            string saved = Markdown.Write(split.Doc);
+            Eq(saved.StartsWith(marker + "&nbsp;\n\n" + table), true, "공백에서 나눈 항목과 표 사이의 빈 줄");
+            var reopened = new Editor(Markdown.Read(saved));
+            Eq(Markdown.Write(reopened.Doc), saved, "자리 표시자 다음의 빈 줄을 재저장할 때 유지");
+            Eq(reopened.ListGapBefore(1), ListGap.Loose, "재열기 후 표 앞의 넓은 간격");
+
+            var insert = new Editor(Markdown.ReadFile(marker));
+            insert.Insert(" ");
+            insert.InsertTable(2, 1);
+            string inserted = Markdown.Write(insert.Doc);
+            Check(new Editor(Markdown.Read(inserted)), inserted, 1);
+
+            var bare = new Editor(Markdown.Read(marker + "\n" + table));
+            Eq(bare.ListGapBefore(1), ListGap.None, "실제로 빈 글머리 뒤의 표는 항목에 붙여 둠");
+            Check(bare, marker + "\n" + table);
+        }
+
+        foreach (string source in new[]
+        {
+            "- &nbsp;\n\n" + table, "- [ ] &nbsp;\n\n  # 제목", "5. &nbsp;\n\n   - 자식",
+            "> - [x] &nbsp;\r\n>\r\n>   - 자식", "- &nbsp;  \n\n  - 자식"
+        })
+        {
+            string raw = source + "\n\n본문";
+            var editor = new Editor(Markdown.ReadFile(raw));
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!");
+            Check(editor, raw + "!", 1);
+        }
+
+        var toggle = new Editor(Markdown.Read("- &nbsp;\n\n" + table));
+        toggle.ToggleListSpacing();
+        Check(toggle, "- &nbsp;\n" + table);
+        toggle.ToggleListSpacing();
+        Check(toggle, "- &nbsp;\n\n" + table, 1);
+
+        foreach (string source in new[] { "- &nbsp;\n\n  5. 다섯", "- [x] &nbsp;\n\n  - " })
+        {
+            var required = new Editor(Markdown.Read(source));
+            Eq(required.CanToggleListSpacing, false, "빈 줄을 지우면 자식 목록이 앞 문단과 합쳐지는 경우 간격 고정");
+            Check(required, source, 1);
+        }
     }
 }
