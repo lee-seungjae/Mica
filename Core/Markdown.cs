@@ -249,10 +249,24 @@ public static partial class Markdown
             consumed = last + 1;
         }
 
-        void ReadRange(int begin, int end, ImmutableArray<PathStep> outer, int listIndent = 0)
+        int ReadRange(int begin, int end, ImmutableArray<PathStep> outer, int listIndent = 0,
+            Func<int, int>? extend = null)
         {
             if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
                 throw new InvalidDataException("마크다운이 너무 깊이 중첩되어 있습니다.");
+            // 인용과 목록은 우선 기호나 들여쓰기가 명시된 줄까지만 읽는다.
+            // 가장 안쪽의 본문이 연속 줄을 받아들이면, 같은 위치에서 멈춘 바깥
+            // 컨테이너부터 그 다음 줄의 기호를 다시 읽는다. 이미 읽은 줄은 건드리지 않는다.
+            int ReadChild(int start, int scanFrom, ImmutableArray<PathStep> path, int indent, Func<int, int> scan)
+            {
+                int Extend(int next)
+                {
+                    if (next == end && extend != null) end = extend(next);
+                    return scan(next + 1);
+                }
+                return ReadRange(start, scan(scanFrom), path, indent, Extend);
+            }
+
             int initial = blocks.Count;
             char previousMarker = '\0';
             for (int i = begin; i < end;)
@@ -284,36 +298,19 @@ public static partial class Markdown
                 if (m.Groups["quote"].Success)
                 {
                     previousMarker = '\0';
-                    bool lazy = false, inTable = false;
-                    string? openFence = null;
-                    while (i < end)
+                    int ScanQuote(int at)
                     {
-                        var q = Prefix.Match(Raw(i));
-                        if (q.Groups["quote"].Success && !lines[i].Indented)
+                        while (at < end && !lines[at].Indented)
                         {
-                            lines[i].StripMarker(q.Length, singleSpace: true);
-                            // 기호 없는 다음 줄은 문단 안에서만 허용된다. 표와 펜스는 인용 경계에서 닫힌다.
-                            string quoteText = Raw(i);
-                            if (openFence != null)
-                            {
-                                if (lines[i].Closes(openFence)) openFence = null;
-                                lazy = false;
-                            }
-                            else
-                            {
-                                var opening = Fence.Match(quoteText);
-                                if (opening.Success && !lines[i].Indented) openFence = opening.Groups[1].Value;
-                                inTable = i > start && TableHeader(Raw(i - 1), quoteText) != null ||
-                                    inTable && !lines[i].Blank && !Interrupts(quoteText);
-                                lazy = !inTable && !lines[i].Blank && (lazy || !lines[i].Indented) &&
-                                    !Interrupts(quoteText) && !quoteText.Contains('|');
-                            }
+                            var q = Prefix.Match(Raw(at));
+                            if (!q.Groups["quote"].Success) break;
+                            lines[at].StripMarker(q.Length, singleSpace: true);
+                            at++;
                         }
-                        else if (!lazy || lines[i].Blank || Interrupts(Raw(i)) || Raw(i).Contains('|')) break;
-                        i++;
+                        return at;
                     }
                     // 인용 기호 앞의 목록 여백은 이미 제거했으므로 빈 줄의 들여쓰기를 새로 센다.
-                    ReadRange(start, i, [.. path, PathStep.Quote]);
+                    i = ReadChild(start, start, [.. path, PathStep.Quote], 0, ScanQuote);
                     continue;
                 }
                 var list = ListPrefix.Match(head);
@@ -332,21 +329,20 @@ public static partial class Markdown
                     bool isTask = !codeStart && task.Success;
                     lines[i].StripMarker(codeStart ? gap.Index + 1 : list.Length, singleSpace: codeStart);
                     bool empty = lines[i].Blank;
-                    bool paragraphOpen = !empty && !codeStart && (isTask || !Interrupts(Raw(i))) && !Raw(i).Contains('|');
-                    i++;
-                    int next = i;
-                    while (next < end)
+                    int ScanItem(int at)
                     {
-                        if (lines[next].Blank) { next++; continue; }
-                        if (empty && next > i) break;
-                        if (!lines[next].StripIndent(column) &&
-                            (!paragraphOpen || next != i || !Continues(Raw(i - 1), Raw(next)))) break;
-                        paragraphOpen = paragraphOpen && next == i && !Interrupts(Raw(next)) && !Raw(next).Contains('|');
-                        i = ++next;
-                        empty = false;
+                        int next = at;
+                        while (next < end)
+                        {
+                            if (lines[next].Blank) { next++; continue; }
+                            if ((empty && next > at) || !lines[next].StripIndent(column)) break;
+                            at = ++next;
+                            empty = false;
+                        }
+                        return at;
                     }
-                    ReadRange(start, i, [.. path, step, PathStep.Item(isTask ? task.Value is "x" or "X" : null)],
-                        listIndent + column);
+                    i = ReadChild(start, start + 1, [.. path, step, PathStep.Item(isTask ? task.Value is "x" or "X" : null)],
+                        listIndent + column, ScanItem);
                     continue;
                 }
 
@@ -397,8 +393,15 @@ public static partial class Markdown
                     var ink = ImmutableArray.CreateBuilder<Ink>();
                     while (true)
                     {
-                        bool more = kind == Kind.Body && i + 1 < end && !lines[i + 1].Blank &&
-                            Continues(Raw(i), Raw(i + 1)) && !(i + 2 < end && TableHeader(Raw(i + 1), Raw(i + 2)) != null);
+                        bool more = kind == Kind.Body && i + 1 < lines.Length && !lines[i + 1].Blank &&
+                            Continues(Raw(i), Raw(i + 1));
+                        if (more && i + 1 == end)
+                        {
+                            // 기호 생략은 본문에만 허용한다. 표나 펜스는 이 경로를 거치지 않는다.
+                            if (extend != null && !Interrupts(Raw(i))) end = extend(end);
+                            else more = false;
+                        }
+                        if (more && i + 2 < end && TableHeader(Raw(i + 1), Raw(i + 2)) != null) more = false;
                         string part = text;
                         bool hard = false;
                         if (more)
@@ -442,6 +445,7 @@ public static partial class Markdown
                 blocks.Add(new(Kind.Body, Rich.Plain(""), Eol(begin), ""));
                 Finish(initial, begin, begin, outer);
             }
+            return end;
         }
 
         if (first < lines.Length) ReadRange(first, lines.Length, []);

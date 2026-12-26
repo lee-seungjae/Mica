@@ -331,6 +331,10 @@ static class Containers
             }
         }
 
+        Check(228, "> > > foo\nbar", "foo bar", "Q*/Q*/Q*");
+        Check(229, ">>> foo\n> bar\n>>baz", "foo bar baz", "Q*/Q*/Q*");
+        Check(270, "> 1. > Blockquote\ncontinued here.", "Blockquote continued here.", "Q*/L*/I*/Q*");
+        Check(271, "> 1. > Blockquote\n> continued here.", "Blockquote continued here.", "Q*/L*/I*/Q*");
         Check(300, "* a\n  > b\n  >\n* c", "a\nb\nc", "L*/I*", "L/I/Q*", "L/I*");
         const string listing = "-\n  foo\n-\n  ```\n  bar\n  ```\n-\n      baz";
         Check(256, listing, "foo\nbar\nbaz", "L*/I*", "L/I*", "L/I*");
@@ -350,6 +354,15 @@ static class Containers
         Eq((empty.Blocks.Count, empty.Blocks[0].Length), (2, 0), "다음 항목 앞의 빈 항목 유지");
         Eq(Markdown.Read("-\n\n  바깥").Blocks[1].Path.IsEmpty, true, "글머리 뒤에 빈 줄이 있으면 항목 종료");
         Eq(Markdown.Read("- [ ]\n  내용").Blocks[0].Kind, Kind.Task, "빈 체크박스를 별도 문단으로 유지");
+        foreach (var head in new[] { "> > # 제목", "> >     코드", "> 1. > ```\n>    > 코드",
+            "> > ~~~\n> > 코드\n> > ~~~", "> > | 이름 |\n> > | --- |\n> > 값", "> > 본문\n> >", "> > 본문\n" })
+            Eq(Markdown.Read(head + "\n밖").Blocks[^1].Path.IsEmpty, true, $"본문이 끝난 뒤에는 기호 생략 불가 {head}");
+        var nested = new Editor(Markdown.ReadFile("> 1. > 첫 줄\n이어지는 줄\n>    > 마지막\n> 2. 둘째"));
+        Eq(nested.Doc.Text, "첫 줄 이어지는 줄 마지막\n둘째", "생략한 줄 다음에는 명시한 기호와 형제 항목을 다시 읽음");
+        nested.Move(1);
+        nested.Insert("!");
+        RoundTrip(nested.Doc);
+        Eq(Markdown.Read("> > 한글 | 글자\n다음").Text, "한글 | 글자 다음", "본문 안 파이프는 표 경계가 아님");
     }
 
     private static void QuoteSeparators()
