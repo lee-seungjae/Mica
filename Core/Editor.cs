@@ -298,10 +298,10 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
     private State Replace(string text, bool lineBreak = false) => Replace(Start, End, text, lineBreak);
 
-    private State Replace(int from, int to, string text, bool lineBreak = false)
+    private State Replace(int from, int to, string text, bool lineBreak = false, string? newLine = null)
     {
         if (SourceMode) return ReplaceSource(from, to, text);
-        var doc = Doc;
+        var doc = PasteTarget(newLine);
         var (i, a) = doc.Locate(from);
         var (j, b) = doc.Locate(to);
         var first = doc.Blocks[i];
@@ -388,7 +388,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (final) content += suffix;
             var row = k == 0 ? first : first.IsList ? Sibling(first) :
                 new Block(Kind.Body, Rich.Plain(""), "") { Path = first.Path.Continued() };
-            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? ListItemGap(i) : ParagraphGap });
+            blocks.Add(row.Edit(content) with { Eol = final ? last.Eol : row.IsList ? ListItemGap(i) : doc.NewLine + doc.NewLine });
         }
         int pos = insertion + text.Length;
         return new(doc.Change(i, j - i + 1, blocks), pos, pos, i == j ? Snapshot.Pending : default);
@@ -444,10 +444,11 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         using var batch = new ChangeBatch(this);
         CancelComposition();
         if (text == "" && !HasSelection) return;
+        string? newLine = !shortcuts && EmptyBody ? Markdown.FirstNewLine(text, Doc.NewLine) : null;
         if (!SourceMode) text = text.ReplaceLineEndings("\n");
         bool typed = shortcuts && text.Length > 0 && !text.AsSpan().ContainsAny('\r', '\n');
         if (Snapshot.ImeReplacement != null) ReplaceComposition(text);
-        else Apply(Replace(text), typed && !HasSelection);
+        else Apply(Replace(Start, End, text, newLine: newLine), typed && !HasSelection);
         if (typed && !SourceMode) InputRule();
     }
 
@@ -533,12 +534,22 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         };
     }
 
+    private bool EmptyBody => !SourceMode && Doc.Preamble.Length == 0 &&
+        Doc.Blocks is [{ Kind: Kind.Body, Length: 0, Eol: "", Path.IsEmpty: true }];
+
+    // 첫 붙여넣기의 개행 선택도 같은 실행 취소 단위에 포함한다.
+    private Document PasteTarget(string? newLine) => newLine != null && newLine != Doc.NewLine && EmptyBody
+        ? new Document(Doc.Blocks, newLine) : Doc;
+
     public void Paste(string text)
     {
         if (SourceMode) { Insert(text, false); return; }
         if (Doc.Blocks[Doc.Locate(Start).Index] is { Kind: Kind.Code, IsMermaid: false }) { Insert(text, false); return; }
-        if (Doc.Preamble.Length == 0 && Doc.Blocks is [{ Kind: Kind.Body, Length: 0 }] &&
-            text.StartsWith("---", StringComparison.Ordinal) && Markdown.ReadFile(text) is { Frontmatter: not null } document)
+        // 파싱 전에 새로 들어온 원문만 통일해야 표 구분선과 코드 내부에도 같은 개행이 남는다.
+        string newLine = EmptyBody ? Markdown.FirstNewLine(text, Doc.NewLine) : Doc.NewLine;
+        text = text.ReplaceLineEndings(newLine);
+        if (EmptyBody && text.StartsWith("---", StringComparison.Ordinal) &&
+            Markdown.ReadFile(text) is { Frontmatter: not null } document)
         {
             Apply(new(document, document.Text.Length, document.Text.Length));
             return;
@@ -546,12 +557,12 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         var paste = Markdown.ReadFragment(text);
         if (paste.Blocks.Count == 1 && paste.Blocks[0].Kind == Kind.Body && paste.Text == text)
             Insert(text, false);
-        else Paste(paste);
+        else Paste(paste, focusTable: false, newLine);
     }
 
     public void Paste(Document paste) => Paste(paste, focusTable: false);
 
-    private void Paste(Document paste, bool focusTable)
+    private void Paste(Document paste, bool focusTable, string? newLine = null)
     {
         if (SourceMode) { Insert(paste.PlainText, false); return; }
         var (i, a) = Doc.Locate(Start);
@@ -603,6 +614,11 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
         // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         var blocks = paste.Blocks.ToBuilder();
+        newLine ??= EmptyBody ? paste.NewLine : Doc.NewLine;
+        // 내부 복사본은 마크다운 파싱을 거치지 않고 블록 사이의 간격을 직접 가져온다.
+        if (paste.NewLine != newLine)
+            for (int k = 0; k < blocks.Count; k++)
+                blocks[k] = blocks[k] with { Eol = blocks[k].Eol.ReplaceLineEndings(newLine) };
         // 인용문을 잘라낸 자리에 다시 붙일 때 빈 인용과 붙여넣은 인용을 중복해서 열지 않는다.
         if (!insertAfter && i == j && first is { Kind: Kind.Quote, Length: 0 })
         {
@@ -689,7 +705,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         bool follow = separateLast && b == last.Length;
         if (follow && (j + 1 == Doc.Blocks.Count || Doc.Blocks[j + 1].Kind != Kind.Body))
         {
-            blocks[^1] = blocks[^1] with { Eol = ParagraphGap };
+            blocks[^1] = blocks[^1] with { Eol = newLine + newLine };
             // 다음 항목과 이어진 목록이나 인용을 그림 뒤의 빈 문단이 끊지 않게 한다.
             bool continuePath = (insertAfter || images && first.InList) &&
                 j + 1 < Doc.Blocks.Count && Doc.Blocks[j + 1].Path.Shared() > 0;
@@ -697,7 +713,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             follow = false;
         }
         blocks[^1] = blocks[^1] with { Eol = last.Eol };
-        var next = Doc.Change(i, j - i + 1, blocks);
+        var next = PasteTarget(newLine).Change(i, j - i + 1, blocks);
         if (focusTable)
         {
             int head = next.Start(pasteStart);

@@ -17,6 +17,7 @@ static class BlockPaste
     public static void Run()
     {
         UnclosedFences();
+        ClipboardLineEndings();
         ParagraphBoundaries();
         TableBoundaries();
         ListBoundaries();
@@ -101,6 +102,43 @@ static class BlockPaste
         code.Move(2);
         code.Paste("# 제목");
         Check(code, "```cs\nab# 제목cd\n```");
+    }
+
+    private static void ClipboardLineEndings()
+    {
+        foreach (string nl in new[] { "\r\n", "\n", "\r" })
+        {
+            var empty = Type("");
+            var before = empty.Doc;
+            string clip = "- 앞\n- \n  - 자식".ReplaceLineEndings(nl);
+            empty.Paste(clip);
+            Check(empty, clip);
+            Eq(empty.Doc.NewLine, nl, "빈 문서는 붙여넣은 목록의 줄 끝을 사용");
+            empty.Undo();
+            Eq(empty.Doc, before, "실행 취소로 개행 방식도 복원");
+            empty.Redo();
+            Check(empty, clip);
+
+            var plain = Type("");
+            plain.Insert("첫" + nl + "둘", false);
+            Check(plain, "첫" + nl + nl + "둘");
+
+            var existing = new Editor(Markdown.ReadFile("앞" + nl + nl + "뒤"));
+            existing.Move(1);
+            const string content = "~~~cs\r\n코드\n~~~\r\r| 열 |\n| --- |\r\n| 값 |";
+            existing.Paste(content);
+            Check(existing, ("앞\n\n" + content + "\n\n뒤").ReplaceLineEndings(nl));
+        }
+
+        var mixed = new Editor(Markdown.ReadFile("앞\r\n\r\n중간\n\n뒤"));
+        mixed.Move(1);
+        mixed.Paste("- 가\n- 나");
+        Check(mixed, "앞\r\n\r\n- 가\r\n- 나\r\n\r\n중간\n\n뒤");
+        var copy = new Editor(Markdown.Read("- 가\r\n- 나"));
+        copy.Select(0, copy.Doc.Text.Length);
+        var target = Type("앞");
+        target.Paste(copy.CopySelection());
+        Check(target, "앞\n\n- 가\n- 나");
     }
 
     private static void ListBoundaries()

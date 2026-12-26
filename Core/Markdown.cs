@@ -39,6 +39,9 @@ public static partial class Markdown
         @"\G(?:<(?:/?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>])|[!?])|" + CharacterReference + ")");
     private static readonly Regex LinkReference = new(CharacterReference);
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
+    private static readonly Regex LineEnding = new(@"\r\n|\n|\r");
+    internal static string FirstNewLine(string text, string fallback = "\n") =>
+        LineEnding.Match(text) is { Success: true } match ? match.Value : fallback;
     private const string SpaceEntity = "&nbsp;";
 
     internal static bool EscapesLiteral(string text, int i) =>
@@ -184,8 +187,7 @@ public static partial class Markdown
 
     private static Document Read(string source, ImageOffsets images, bool document = true, List<int>? fenceEnds = null)
     {
-        string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
-        if (newline == "") newline = "\n";
+        string newline = FirstNewLine(source);
         var lines = Lines.Matches(source).Where(m => m.Length > 0).Select(m => new InputLine(m)).ToArray();
         var blocks = ImmutableList.CreateBuilder<Block>();
         string Raw(int i) => lines[i].Text;
