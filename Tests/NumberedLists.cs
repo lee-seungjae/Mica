@@ -81,8 +81,55 @@ static class NumberedLists
         Check(image, "5. 다섯\n\n   ![그림](img.png)\n\n   &nbsp;\n\n6. 여섯\n7. 일곱", 5, 6, 7);
     }
 
+    private static void LongNumbers()
+    {
+        foreach (char symbol in ".)")
+        {
+            string first = $"999999999{symbol} 가";
+            var editor = new Editor(Markdown.ReadFile(first));
+            editor.Move(1);
+            editor.Enter();
+            editor.Insert("나");
+            Check(editor, $"{first}\n1{symbol} 나", 999999999, 1000000000);
+
+            var paste = new Editor(Markdown.ReadFile(first));
+            paste.Move(1);
+            paste.Paste($"1{symbol} 나\n2{symbol} 다");
+            Check(paste, $"{first}\n1{symbol} 나\n1{symbol} 다", 999999999, 1000000000, 1000000001);
+
+            var nested = new Editor(Markdown.ReadFile($"{first}\n1{symbol} 나\n   - 자식"));
+            nested.Move(1);
+            nested.Enter();
+            nested.Insert("추가");
+            string saved = $"{first}\n1{symbol} 추가\n1{symbol} 나\n   - 자식";
+            Check(nested, saved, 999999999, 1000000000, 1000000001);
+            Eq(Markdown.Read(saved).Blocks[^1].Depth, 1, "저장한 번호 폭으로 하위 목록 들여쓰기 유지");
+            var task = new Editor(Markdown.ReadFile($"999999999{symbol} [x] 앞"));
+            task.Move(1);
+            task.Enter();
+            task.Insert("뒤");
+            string taskSource = Markdown.Write(task.Doc);
+            Eq(taskSource, $"999999999{symbol} [x] 앞\n1{symbol} [ ] 뒤", "10자리 번호의 체크박스 저장");
+            Eq(Markdown.Read(taskSource).Blocks[^1].Number, 1000000000, "체크박스 표시 번호 유지");
+        }
+        var split = new Editor(Markdown.ReadFile("999999998. 가\n999999999. 나다"));
+        split.Move(3);
+        split.Enter();
+        Check(split, "999999998. 가\n999999999. 나\n1. 다", 999999998, 999999999, 1000000000);
+        var filled = new Editor(Markdown.ReadFile("999999998. 가\n1. \n\n   본문"));
+        filled.Move(1);
+        filled.Enter();
+        filled.Insert("추가");
+        filled.Move(filled.Doc.Start(2));
+        filled.Insert("끝");
+        Check(filled, "999999998. 가\n999999999. 추가\n1.  끝\n\n   본문", 999999998, 999999999, 1000000000);
+        Eq(Markdown.Read(Markdown.Write(filled.Doc)).Blocks[^1].InList, false, "10자리 빈 항목을 채워도 뒤 문단은 목록 밖에 유지");
+        Eq(Markdown.Read("1000000000. 가").Blocks.Single().Kind, Kind.Body, "10자리 시작 번호는 본문 유지");
+    }
+
     public static void Run()
     {
+        LongNumbers();
         OrderedTasks();
         PasteAfterFirstItem();
         foreach (int start in new[] { 1, 5, 8 })

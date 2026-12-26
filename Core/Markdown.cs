@@ -19,10 +19,13 @@ public static partial class Markdown
     private static readonly Regex ClosingHashes = new(@"(?<![^ \t])#+[ \t]*$");
     private static readonly Regex Rule = new(
         @"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$");
+    private static readonly Regex EmptyListRule = new(@"(?<symbol>[-*])(?:[ \t]+\k<symbol>){2}[ \t]*\z");
     private static readonly Regex SetextUnderline = new(@"^ {0,3}(?:=+|-+)[ \t]*$");
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
 
-    private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private const string BreakStart = @"\G<br[ \t]*/?";
+    private static readonly Regex BreakTag = new(BreakStart + ">", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex BreakAfterUrl = new(BreakStart + @"\\?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del|kbd|sup|sub)>");
     // 글자로 입력한 태그와 문자 참조는 GitHub가 HTML로 소비하지 않도록 시작 문자만 보호한다.
     // 비교식과 URL의 쿼리 문자열은 그대로 둔다. 편집기가 만드는 태그·엔티티는 이 경로를 지나지 않는다.
@@ -40,6 +43,9 @@ public static partial class Markdown
 
     internal static bool EscapesLiteral(string text, int i) =>
         text[i] is '<' or '&' && (LiteralHtml.IsMatch(text, i) || AutoLinkAt(text, i) != null);
+
+    // 주소에 바로 붙은 <br>와 <br\> 앞의 역슬래시는 모두 주소의 일부다.
+    internal static bool EscapesAfterUrl(string text, int i) => EscapesLiteral(text, i) && !BreakAfterUrl.IsMatch(text, i);
 
     // 정규식에서 자릿수와 진법을 검사한다. GFM에서는 0과 유효하지 않은 코드 포인트를 대체한다.
     private static string DecodeReference(Match match)
@@ -496,6 +502,10 @@ public static partial class Markdown
             (!number.Success || int.Parse(number.ValueSpan) == 1);
     }
 
+    // GFM은 첫 번호부터 순서대로 센다. 10자리부터는 1로 쓰고 들여쓰기도 그 폭으로 계산한다.
+    private static string OrderedMarker(ItemMarker marker) =>
+        $"{(marker.Number > ListInfo.MaxFirst ? 1 : marker.Number)}{marker.Symbol}";
+
     // 첫 줄에는 새 항목의 기호를, 그 뒤에는 같은 폭의 들여쓰기를 쓴다.
     private static (string First, string Following) Prefixes(Block b, int? levels = null, List<int>? widths = null)
     {
@@ -512,7 +522,7 @@ public static partial class Markdown
             }
             if (step.Kind != ContainerKind.Item) continue;
             var marker = b.Markers[item++];
-            string text = marker.Ordered ? $"{marker.Number}{marker.Symbol} " : $"{marker.Symbol} ";
+            string text = marker.Ordered ? OrderedMarker(marker) + " " : $"{marker.Symbol} ";
             int width = (!step.IsStart || levels != null) && widths != null ? widths[item - 1] : text.Length;
             rest.Append(' ', width);
             if (!step.IsStart) first.Append(' ', width);
@@ -648,7 +658,7 @@ public static partial class Markdown
         var outer = first.AsSpan(0, marker.Index);
         // 번호나 종류까지 바꾼 항목은 저장할 기호의 폭을 쓴다. 반복 번호 원문은 실제 폭을 유지한다.
         int markerWidth = item.OriginalPrefix == Prefixes(item).First ? gap.Index - marker.Index :
-            item.Marker is { Ordered: true } ? item.NumberMarker.Length : 1;
+            item.Marker is { Ordered: true } ordered ? OrderedMarker(ordered).Length : 1;
         int needed = RequiredItemGap(next, item.ItemLevel, outer, markerWidth);
         // 글머리 뒤에 다섯 칸 이상을 쓰면 항목 자체가 코드가 된다.
         if (needed > 4 && next.IndentedCode)
@@ -706,7 +716,31 @@ public static partial class Markdown
         return outer + marker + padding + canonical[(gap.Index + gap.Length)..];
     }
 
-    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths, Document doc, int index)
+    // 같은 줄의 빈 글머리 세 개는 구분선이 된다. 가장 안쪽 목록의 기호를 형제 전체에 걸쳐 바꾼다.
+    private static string ProtectEmptyList(string first, Block b, Document doc, int index,
+        Dictionary<int, (int End, char Symbol)> replacements)
+    {
+        if (replacements.TryGetValue(b.Path.Shared(), out var list) && index < list.End)
+        {
+            int at = first.AsSpan().IndexOfAnyExcept(" \t\r\n>");
+            if (at >= 0 && first[at] is '-' or '*') first = first[..at] + list.Symbol + first[(at + 1)..];
+        }
+        if (b.Kind != Kind.Bullet || b.Length != 0 || !EmptyListRule.IsMatch(first)) return first;
+
+        int level = b.ItemLevel;
+        int end = doc.ContainerEnd(index, level - 1);
+        int last = first.AsSpan().TrimEnd(" \t").Length - 1;
+        char symbol = '+';
+        // 다음 목록도 +로 시작하면 두 목록이 합쳐지므로 남은 기호를 쓴다.
+        if (end < doc.Blocks.Count && doc.Blocks[end].Path.Shared() == level - 1 &&
+            doc.Blocks[end].Markers.Any(m => m.Level == level && m.Symbol == '+'))
+            symbol = first[last] == '-' ? '*' : '-';
+        replacements[level] = (end, symbol);
+        return first[..last] + symbol + first[(last + 1)..];
+    }
+
+    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths, Document doc, int index,
+        Dictionary<int, (int End, char Symbol)> replacements)
     {
         bool nestedCodeSource = b.Leaf == Kind.Code && b.Source != null && b.OriginalPrefix != null;
         if (b.Path.IsEmpty && !nestedCodeSource) { output.Append(value); return; }
@@ -734,6 +768,8 @@ public static partial class Markdown
         }
         // 글머리로 끝나던 빈 줄에 자리 표시자를 쓸 때도 글머리 뒤에는 공백이 필요하다.
         if (b.IsList && value.Length > 0 && first is [.., not (' ' or '\t')]) first += " ";
+        if (startsItem && (value.Length == 0 || replacements.Count != 0))
+            first = ProtectEmptyList(first, b, doc, index, replacements);
         // 이동·붙여넣기로 여백이 바뀌면 탭의 폭이 달라지고 본문의 기호가 닫는 펜스가 될 수도 있다.
         // 원래 펜스의 기호와 정보 문자열은 유지하고 본문에는 새 여백만 붙인다.
         if (!keep && nestedCodeSource && Fence.Match(FirstLine(value)) is { Success: true } open)
@@ -855,6 +891,7 @@ public static partial class Markdown
         if (doc.IsSource) return string.Concat(doc.Blocks.Select(b => b.Text + b.Eol));
         if (doc.Verbatim != null) return doc.Verbatim;
         var output = new StringBuilder(doc.Preamble);
+        var replacements = new Dictionary<int, (int End, char Symbol)>();
         if (doc.Frontmatter != null && doc.Preamble[^1] is not ('\n' or '\r') &&
             (doc.Blocks.Count > 1 || doc.Blocks[0].Kind != Kind.Body || doc.Text.Length != 0))
             output.Append(doc.NewLine);
@@ -888,7 +925,7 @@ public static partial class Markdown
             bool last = i == doc.Blocks.Count - 1;
             if (!last && block.Source != null && block.UnclosedFence is { } fence)
                 value += doc.NewLine + fence;
-            WriteMargins(output, block, value, widths, doc, i);
+            WriteMargins(output, block, value, widths, doc, i, replacements);
             var left = doc.Blocks[i];
             if (last) { output.Append(left.Eol); continue; }
             var right = doc.Blocks[i + 1];
@@ -1360,6 +1397,12 @@ public static partial class Markdown
                         }
                         output.Append(rich.Text, a + i, address.LiteralEnd - a - i);
                         i = address.LiteralEnd - a - 1;
+                        // 글자로 쓴 <br>는 닫는 꺾쇠만 보호한다. 여는 쪽에 쓰면 주소에 역슬래시가 붙는다.
+                        if (i + 1 < s.Length && s[i + 1] == '<' && BreakTag.Match(s, i + 1) is { Success: true } tag)
+                        {
+                            output.Append(s, i + 1, tag.Length - 1).Append(@"\>");
+                            i += tag.Length;
+                        }
                         continue;
                     }
                     if (!cell && c == '\t' && (a + i == 0 || a + i == rich.Length - 1))

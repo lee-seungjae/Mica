@@ -24,6 +24,27 @@ static class Paragraphs
             Eq(rule.Blocks.Single().Kind, Kind.Rule, "띄어 쓴 구분선은 목록보다 우선");
             Eq(Markdown.Write(rule), raw, "구분선 원문 보존");
         }
+        foreach (var (keys, expected) in new[]
+        {
+            ("- - - ", "- - + "), ("* * * ", "- - + "), ("+ + + ", "- - + "),
+            ("- - - - ", "- - - + "), ("> - - - ", "> - - + "), ("- - ", "- - "), ("- - - 가", "- - - 가")
+        })
+        {
+            var nested = Type(keys);
+            RoundTrip(nested, expected, "중첩한 빈 목록을 구분선과 구별");
+            var item = Markdown.ReadFile(expected).Blocks.Single();
+            Eq((item.Kind, item.Depth), (Kind.Bullet, nested.Current.Depth), "중첩 글머리 깊이 유지");
+        }
+        var emptied = new Editor(Markdown.ReadFile("- - - 가\n    - 나"));
+        emptied.Move(1);
+        emptied.Delete(true);
+        RoundTrip(emptied, "- - + \n    + 나", "빈 항목과 같은 목록의 형제도 같은 기호 사용");
+        Eq(Markdown.Read(Markdown.Write(emptied.Doc)).Blocks[1].Path[^2].IsStart, false, "목록 경계 유지");
+        var separate = new Editor(Markdown.ReadFile("- - - 가\n    + 나"));
+        separate.Move(1);
+        separate.Delete(true);
+        RoundTrip(separate, "- - * \n    + 나", "다음 목록과 기호가 겹치면 다른 글머리 사용");
+        Eq(Markdown.Read(Markdown.Write(separate.Doc)).Blocks[1].Path[^2].IsStart, true, "별도 목록의 시작 유지");
         foreach (var (source, expected) in new[]
         {
             ("부제\n\n---", "부제\n\n---\n\n한"),
@@ -117,6 +138,36 @@ static class Paragraphs
         edge.Move(0);
         edge.Enter(lineBreak: true);
         RoundTrip(edge, "<br>끝<br>", "leading hard break");
+
+        var slash = Type(@"가\");
+        slash.Enter(lineBreak: true);
+        RoundTrip(slash, @"가\\<br>", "일반 문장의 역슬래시 뒤 줄바꿈");
+        foreach (string url in new[] { @"https://example.org/path\", @"www.example.org/a\\", @"https://example.org/a*b\" })
+        {
+            var br = Type(url);
+            br.Enter(lineBreak: true);
+            RoundTrip(br, url + "<br>", "주소 끝의 역슬래시와 줄바꿈 유지");
+            br.Enter(lineBreak: true);
+            br.Insert("뒤");
+            RoundTrip(br, url + "<br><br>뒤", "주소 뒤 연속 줄바꿈 유지");
+            var cell = new Editor(Markdown.ReadFile($"| 주소 |\n| --- |\n| {url} |"));
+            cell.Move(cell.Doc.Text.Length);
+            cell.Enter(lineBreak: true);
+            cell.Insert("뒤");
+            RoundTrip(cell, $"| 주소 |\n| --- |\n| {url}<br>뒤 |", "표 셀의 주소 뒤 줄바꿈 유지");
+            foreach (string tag in new[] { "<br>", "<BR />", "<br/>" })
+            {
+                Eq(Markdown.Read(url + tag + "글").Text, url + "\n글", "주소 뒤의 줄바꿈 태그 인식");
+                foreach (string prefix in new[] { url, url.TrimEnd('\\') })
+                {
+                    var literalTag = Type(prefix + tag);
+                    Eq(Markdown.Write(literalTag.Doc), prefix + tag[..^1] + @"\>", "주소 뒤 글자 태그는 닫는 꺾쇠를 보호");
+                    Eq(Markdown.Read(Markdown.Write(literalTag.Doc)).Text, prefix + tag, "주소 뒤에 글자로 쓴 태그 유지");
+                    Eq(PlainUrl.Find(literalTag.Doc.Text, 0, literalTag.Doc.Text.Length).Single().TrailingEscape,
+                        false, "글자로 쓴 줄바꿈 태그 앞의 주소에 역슬래시를 추가하지 않음");
+                }
+            }
+        }
 
         foreach (string raw in new[] { "A  \nB", "A\\\nB", "A<br>B", "A<BR />B", "A<br/>\nB" })
         {

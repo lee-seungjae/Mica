@@ -1,12 +1,68 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json.Nodes;
 using Oonmo;
 using static Checks;
 
 static class FileSafety
 {
+    private static void RecoveryValidation()
+    {
+        static Document Restore(Document document, Action<JsonNode>? change = null)
+        {
+            using var buffer = new MemoryStream();
+            using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, document);
+            if (change != null)
+            {
+                using var edit = new ZipArchive(buffer, ZipArchiveMode.Update, true);
+                var entry = edit.GetEntry("document.json")!;
+                JsonNode body;
+                using (var input = entry.Open()) body = JsonNode.Parse(input)!;
+                change(body);
+                entry.Delete();
+                using var output = edit.CreateEntry("document.json").Open();
+                System.Text.Json.JsonSerializer.Serialize(output, body);
+            }
+            using var archive = new ZipArchive(buffer, ZipArchiveMode.Read);
+            return RecoveryFormat.Read(archive);
+        }
+
+        static void Reject(string raw, Action<JsonNode> change, string what)
+        {
+            bool rejected = false;
+            try { Restore(Markdown.ReadFile(raw), change); }
+            catch (InvalidDataException) { rejected = true; }
+            Eq(rejected, true, $"복구 중 손상된 {what} 거부");
+        }
+
+        const string text = "첫 줄\n둘째 줄\n\n다음";
+        Reject(text, root => root["Blocks"]![0]!["Eol"] = "XYZ", "문단 간격");
+        Reject(text, root => root["Blocks"]![0]!["Lines"]![0]!["Eol"] = "XYZ", "줄 끝");
+        Reject(text, root => root["Blocks"]![0]!["Runs"]![0]!["Marks"] = 9999, "서식 비트");
+        Reject(text, root => root["Blocks"]![0]!["UnclosedFence"] = "~~~", "본문 펜스");
+        const string fences = "> ~~~\n> 가\n\n```cs\n나";
+        Reject(fences, root => root["Verbatim"] = "~~~\n가", "원문과 개수가 다른 펜스");
+        Reject(fences, root => root["Blocks"]![0]!["UnclosedFence"] = "```", "열린 기호와 다른 펜스");
+        Reject(fences, root => root["Blocks"]![1]!["UnclosedFence"] = "xyz", "잘못된 펜스 기호");
+        Reject("~~~\n가\n~~~", root =>
+        {
+            root["Verbatim"] = null;
+            root["Blocks"]![0]!["UnclosedFence"] = "~~~";
+        }, "이미 닫힌 코드 블록의 펜스");
+        foreach (string raw in new[] { fences, "> **_가_**\r\n>\n> 나\n\n  \t\n끝", text })
+        {
+            var doc = Markdown.ReadFile(raw);
+            Eq(Markdown.Write(Restore(doc)), Markdown.Write(doc), "정상 복구본의 펜스와 혼합 줄 끝 유지");
+        }
+        var edited = new Editor(Markdown.ReadFile(fences));
+        edited.Move(1);
+        edited.Insert("수정");
+        Eq(Markdown.Write(Restore(edited.Doc)), Markdown.Write(edited.Doc), "편집으로 원문이 사라진 코드 복구");
+    }
+
     public static void Model()
     {
+        RecoveryValidation();
         var folder = Directory.CreateTempSubdirectory("Oonmo-Save-");
         try
         {

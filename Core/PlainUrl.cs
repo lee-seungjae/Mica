@@ -172,7 +172,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
         }
         // GFM은 < 직전의 이스케이프까지 링크로 표시한다. 원문을 읽을 때는 인라인 파서가
         // 역슬래시와 <를 함께 처리하도록 남겨 두어, 편집할 때마다 역슬래시가 늘지 않게 한다.
-        bool escape = end < limit && text[end] == '<' && Markdown.EscapesLiteral(text, end) &&
+        bool escape = end < limit && text[end] == '<' && Markdown.EscapesAfterUrl(text, end) &&
             (!source || text[end - 1] == '\\');
         if (escape && source) end--;
         int literalEnd = end;

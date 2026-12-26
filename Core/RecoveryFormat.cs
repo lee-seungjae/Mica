@@ -8,10 +8,21 @@ namespace Oonmo;
 // 복구에는 편집 중인 블록과 서식 구간, 원문 정보를 그대로 사용한다.
 public static class RecoveryFormat
 {
+    private const Mark KnownMarks = Mark.Bold | Mark.Italic | Mark.Strike | Mark.Code | Mark.Superscript | Mark.Subscript;
+
     private static readonly JsonSerializerOptions ReadOptions = new()
     {
         RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true
     };
+
+    private static bool ValidFence(Paragraph block, string marker, bool hasOriginal)
+    {
+        if (block.Kind != Kind.Code || block.IndentedCode || marker.Length < 3 ||
+            marker[0] is not ('`' or '~') || marker.AsSpan().ContainsAnyExcept(marker[0])) return false;
+        // 코드 자체를 편집하면 원문이 사라진다. 다른 문단만 편집했다면 남은 블록 원문을 확인한다.
+        if (block.Source == null) return !hasOriginal;
+        return hasOriginal || Markdown.Read(block.Source).Blocks is [{ UnclosedFence: var open }] && open == marker;
+    }
 
     // 문서별 이미지 폴더를 도입하기 전의 복구본에는 문서 이름이 없다.
     private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
@@ -141,14 +152,18 @@ public static class RecoveryFormat
         var blocks = ImmutableList.CreateBuilder<Block>();
         foreach (var b in body.Blocks)
         {
+            // 문단 간격은 빈 인용 줄과 들여쓰기도 보존한다. 개별 원문 줄의 끝에는 개행 하나만 온다.
             if (b == null || !Enum.IsDefined(b.Kind) || b.Margins.IsDefault || b.Margins.Any(m => m == null) ||
+                b.Eol is [not ('\r' or '\n'), ..] || b.Eol.AsSpan().ContainsAnyExcept("\r\n \t>") ||
                 b.Lines.IsDefault || b.Lines.Any(line => line.Start < 0 || line.Length < 0 ||
-                    line.Start > b.Text.Length - line.Length))
+                    line.Start > b.Text.Length - line.Length || line.Eol is not ("" or "\r" or "\n" or "\r\n")))
+                throw new InvalidDataException();
+            if (b.UnclosedFence is { } fence && !ValidFence(b, fence, body.Verbatim != null))
                 throw new InvalidDataException();
             var styles = ImmutableArray.CreateBuilder<Ink>(b.Text.Length);
             foreach (var r in b.Runs)
             {
-                if (r == null || r.Length <= 0 || r.Length > b.Text.Length - styles.Count ||
+                if (r == null || r.Length <= 0 || r.Length > b.Text.Length - styles.Count || (r.Marks & ~KnownMarks) != 0 ||
                     r.Image != null && (r.Length != 1 || b.Text[styles.Count] != '\uFFFC'))
                     throw new InvalidDataException();
                 var ink = new Ink(r.Marks, Image: LoadImage(r.Image))
@@ -173,6 +188,10 @@ public static class RecoveryFormat
             });
         }
         var document = new Document(blocks.ToImmutable(), body.NewLine, body.Preamble);
+        // 목록과 인용이 끝날 때마다 열린 펜스가 남을 수 있다. 저장 시 닫을 위치는 원문에서 구한다.
+        if (body.Verbatim is { } raw && document.Blocks.Any(b => b.UnclosedFence != null) &&
+            !document.Blocks.Select(b => b.UnclosedFence).SequenceEqual(Markdown.Read(raw).Blocks.Select(b => b.UnclosedFence)))
+            throw new InvalidDataException();
         if (body.SourceImages is { } pictures)
         {
             if (body.Verbatim != null || body.Preamble != "" || document.Blocks.Any(b =>
