@@ -29,6 +29,48 @@ internal static class WindowManagement
         Eq(child.ExitCode, 0, "다른 작업 폴더에서 실행한 프로세스가 요청을 전달하고 종료");
     }
 
+    private static void Placement(HeadlessScreens screens)
+    {
+        var original = screens.All.ToArray();
+        var left = new Screen("왼쪽", new(-1600, 0, 1600, 1080), new(-1580, 40, 1580, 1040), 1.5, false);
+        var manager = new DocumentWindows(() => new RemoteImageSource(), null);
+        try
+        {
+            screens.SetScreens([.. original, left]);
+            var first = manager.First([]);
+            first.Show();
+            var initial = first.Window.ClientSize;
+            first.Window.Resize(new(800, 600));
+            first.Window.Position = new(-820, 450);
+            var edge = manager.New(first.Model);
+            Eq((edge.Window.Position, edge.Window.ClientSize), (left.WorkingArea.TopLeft, new Size(800, 600)),
+                "보조 화면 끝에서 작업 표시줄을 피해 왼쪽 위부터 다시 배치");
+            first.Window.WindowState = WindowState.Maximized;
+            var next = manager.New(first.Model);
+            Eq((next.Window.CurrentScreen?.Name, next.Window.ClientSize, next.Window.WindowState),
+                (left.Name, initial, WindowState.Normal), "최대화한 창에서 같은 화면에 기본 크기의 일반 창 열기");
+            Eq(first.Window.WindowState, WindowState.Maximized, "기존 창의 최대화 유지");
+            first.Close();
+            next.Close();
+
+            var small = new Rect(-800, 40, 800, 600);
+            screens.SetScreens([.. original, new Screen("작은 화면", new(-800, 0, 800, 640), small, 1, false)]);
+            edge.Window.Position = small.TopLeft;
+            for (int i = 0; i < 3; i++)
+            {
+                var child = manager.New(edge.Model);
+                var p = child.Window.GetPlacement();
+                Eq(p.Position != edge.Window.Position && p.Position.X >= small.Left && p.Position.Y >= small.Top &&
+                    p.Position.X + p.Size.Width <= small.Right && p.Position.Y + p.Size.Height <= small.Bottom,
+                    true, "작업 영역을 채운 창에서도 연속으로 연 창이 직전 창과 구분되고 화면 안에 들어옴");
+                edge.Close();
+                edge = child;
+            }
+            edge.Close();
+        }
+        finally { screens.SetScreens(original); }
+    }
+
     internal static void Run(DesktopApplicationLifetime lifetime, KeyModifiers ctrl, bool ipc)
     {
         var root = Directory.CreateTempSubdirectory("Mica-Windows-");
@@ -51,6 +93,7 @@ internal static class WindowManagement
         var files = new Files { Path = two };
         try
         {
+            Placement((HeadlessScreens)lifetime.PlatformBackend!.Screens!);
             Eq(System.Text.Encoding.UTF8.GetByteCount(SingleInstance.PipeName), 17, "접두사와 해시를 합친 파이프 이름 길이");
             var options = StartupOptions.Parse(["--trace-pointer", one, "--software", "--", "--software"]);
             Eq((options.Trace, options.Software, options.Paths.Length, options.Paths[1]),
@@ -69,8 +112,14 @@ internal static class WindowManagement
             Eq((Views().Length, first.Model.Editor.Doc.Text), (1, "하나"), "시작 인자의 중복 파일은 한 창에 열기");
             first.Model.Editor.Insert("수정");
             var before = first.Model.Editor;
+            first.Window.Resize(new(840, 620));
+            first.Window.Position = new(100, 80);
+            var placement = first.Window.GetPlacement();
             Key(first, PhysicalKey.KeyN);
             var second = Views().Single(v => v != first);
+            Eq((second.Window.Position, second.Window.ClientSize), (new Point(132, 112), placement.Size),
+                "Ctrl+N은 기존 창 크기를 유지하고 오른쪽 아래로 이동");
+            Eq(first.Window.GetPlacement(), placement, "기존 창의 위치와 크기 보존");
             second.Model.Dialogs = files;
             Eq((second.Model.Editor.Doc.Text, second.Model.Dirty, files.Prompts), ("", false, 0), "새 창에 빈 문서");
             Eq((first.Model.Editor, first.Model.Dirty, first.Model.CanUndo), (before, true, true), "기존 창의 변경과 기록 유지");
@@ -85,6 +134,7 @@ internal static class WindowManagement
             first.Click("OpenButton");
             Eq((Views().Length, first.Model.Editor, files.Prompts), (2, before, 0), "열린 파일을 선택해도 기존 편집 보존");
             Eq(second.Window.IsActive, true, "이미 열린 문서 창 활성화");
+            Eq(second.Window.Position, new Point(132, 112), "빈 창 재사용과 열린 창 활성화 시 위치 유지");
             first.Model.SaveCopy();
             WaitForUi(() => !first.Model.Busy);
             Eq((first.Model.Dirty, File.ReadAllText(two)), (true, "둘"), "다른 창의 파일로 덮어쓰기 방지");
@@ -97,9 +147,11 @@ internal static class WindowManagement
             Key(second, PhysicalKey.KeyO);
             WaitForUi(() => manager.Find(one)?.Model.Busy == false);
             var third = manager.Find(one)!;
+            Eq(third.Window.Position, new Point(164, 144), "다른 파일을 여는 새 창도 같은 간격으로 이동");
             Eq((Views().Length, second.Model.Editor.Doc.Text, files.Prompts), (3, "유지둘", 0), "편집 중 파일 열기는 새 창 사용");
             third.Click("NewButton");
             var blank = Views().Single(v => v != first && v != second && v != third);
+            Eq(blank.Window.Position, new Point(196, 176), "더하기 버튼도 직전 문서 창 기준으로 이동");
             Eq((blank.Model.FileName, blank.Model.Dirty, blank.Surface.IsFocused),
                 ("제목 없음.md", false, true), "더하기 버튼으로 만든 빈 창에서 바로 입력 가능");
             third.Model.Editor.Select(0, 2);

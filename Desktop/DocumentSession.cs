@@ -76,7 +76,7 @@ public sealed partial class MainWindowViewModel
         monitor = target?.LocalPath is { } path ? new DocumentMonitor(path, ReportDisk) : null;
     }
 
-    public void New() => Edit(() => windows.New());
+    public void New() => Edit(() => windows.New(this));
 
     public void Open() => Run(async () =>
     {

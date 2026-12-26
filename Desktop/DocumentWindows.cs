@@ -36,9 +36,15 @@ internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? re
         foreach (var view in windows) view.Model.ApplyRemoteImages(enabled);
     }
 
-    internal MainWindow New()
+    internal MainWindow New(MainWindowViewModel? sender = null)
     {
+        // 새 창은 생성자에서 바로 등록되므로 먼저 명령을 보낸 창을 찾는다.
+        var source = windows.FirstOrDefault(w => w.Model == sender)
+            ?? windows.LastOrDefault(w => w.Window.IsActive)
+            ?? windows.LastOrDefault(w => w.Window.WindowState != WindowState.Minimized)
+            ?? windows.LastOrDefault();
         var view = Create();
+        if (source != null) DocumentWindowLayout.PlaceNext(source.Window, view.Window);
         view.Window.Show();
         return view;
     }
@@ -74,7 +80,7 @@ internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? re
         if (sender?.UntitledAndEmpty == true) return false;
         var empty = sender == null ? windows.LastOrDefault(w =>
             !w.Model.Busy && !w.Window.IsModalBlocked && w.Model.UntitledAndEmpty) : null;
-        var view = empty ?? New();
+        var view = empty ?? New(sender);
         view.Model.OpenFile(target);
         Activate(view);
         return true;
