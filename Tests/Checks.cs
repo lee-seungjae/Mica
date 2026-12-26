@@ -155,6 +155,33 @@ static class Checks
         foreach (var source in new[] { "_italic_뒤", "__bold__9", "앞_italic_", "1__bold__" })
             CheckText(Markdown.Parse(source), source, $"한쪽 경계만 유효한 경우 {source}");
 
+        foreach (var source in new[] { "👋_한글_!", "👋__한글__!", "∑_한글_!", "₩_한글_!", "♥_한글_!" })
+        {
+            var opened = Markdown.ReadFile(source);
+            CheckText(opened.Blocks[0].Content, source, $"기호 뒤의 밑줄 파일 열기 {source}");
+            Eq(Markdown.Write(opened), source, "수정하지 않은 원문 보존");
+
+            var typed = Type(source);
+            CheckText(typed.Current.Content, source, $"기호 뒤의 밑줄 직접 입력 {source}");
+            CheckText(Markdown.ReadFile(Markdown.Write(typed.Doc)).Blocks[0].Content, source, "직접 입력 후 재열기");
+
+            var pasted = Type("");
+            pasted.Paste(source);
+            CheckText(pasted.Current.Content, source, $"기호 뒤의 밑줄 붙여넣기 {source}");
+
+            var editor = Type("");
+            editor.SetSourceMode(true);
+            editor.Insert(source);
+            editor.SetSourceMode(false);
+            CheckText(editor.Current.Content, source, $"기호 뒤의 밑줄 소스에서 본문으로 전환 {source}");
+        }
+
+        var beforeEmoji = Type("_한글👋");
+        beforeEmoji.Move(3);
+        beforeEmoji.Insert("_");
+        CheckText(beforeEmoji.Current.Content, "_한글_👋", "이모지 앞에 닫는 밑줄 입력");
+        CheckText(Markdown.Parse("_한글_👋"), "_한글_👋", "이모지 앞의 닫는 밑줄 읽기");
+
         var middle = Type("_italic뒤");
         middle.Move(7);
         middle.Insert("_");
@@ -165,7 +192,12 @@ static class Checks
             ("_italic_", "italic", 0, 6, Mark.Italic),
             ("(_italic_)", "(italic)", 1, 6, Mark.Italic),
             ("__bold__", "bold", 0, 4, Mark.Bold),
-            ("👋_한글_!", "👋한글!", 2, 2, Mark.Italic),
+            ("_한글_!", "한글!", 0, 2, Mark.Italic),
+            ("(_한글_)", "(한글)", 1, 2, Mark.Italic),
+            ("「_한글_」", "「한글」", 1, 2, Mark.Italic),
+            ("$_한글_!", "$한글!", 1, 2, Mark.Italic),
+            ("👋 _한글_!", "👋 한글!", 3, 2, Mark.Italic),
+            ("👋*한글*!", "👋한글!", 2, 2, Mark.Italic),
             ("snake_case_name _ok_", "snake_case_name ok", 16, 2, Mark.Italic),
             ("a_b __ok__", "a_b ok", 4, 2, Mark.Bold),
             ("a*b*c", "abc", 1, 1, Mark.Italic),
@@ -266,6 +298,7 @@ static class Checks
 
         foreach (var (text, start, length, mark, expected) in new[]
         {
+            ("👋한글!", 2, 2, Mark.Italic, "👋*한글*!"),
             ("∑뒤", 1, 1, Mark.Italic, "∑*뒤*"),
             ("앞₩", 0, 1, Mark.Italic, "*앞*₩"),
             ("→점♥", 1, 1, Mark.Italic, "→*점*♥"),

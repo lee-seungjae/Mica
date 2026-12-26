@@ -365,13 +365,14 @@ public static partial class Markdown
         !current.TrimStart(' ', '\t').StartsWith('|') && !next.TrimStart(' ', '\t').StartsWith('|') &&
         !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
 
-    // GFM에서 밑줄 묶음의 바깥쪽은 줄 경계, 공백, 구두점 또는 기호여야 한다.
-    // 여는 쪽과 닫는 쪽 모두 같은 기준을 쓰며 별표는 단어 안에서도 허용한다.
+    // cmark-gfm은 공백과 유니코드 구두점 외에 ASCII 기호만 경계로 본다.
+    // 이모지나 ∑, ₩ 같은 기호에 바로 붙은 밑줄은 글자로 남긴다.
     internal static bool UnderscoreBoundary(string text, int outside)
     {
         if ((uint)outside >= (uint)text.Length) return true;
         if (outside > 0 && char.IsSurrogatePair(text, outside - 1)) outside--;
-        return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) || char.IsSymbol(text, outside);
+        return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) ||
+            char.IsAscii(text[outside]) && char.IsSymbol(text[outside]);
     }
 
     public static Rich Parse(string text, Ink parent = default, int depth = 0) => Parse(text, parent, depth, default);
@@ -1026,26 +1027,25 @@ public static partial class Markdown
     {
         string marker = parts[open];
         if (marker == "[") return;
-        char left = open == 0 ? ' ' : parts[open - 1][^1];
+        string left = open == 0 ? "" : parts[open - 1];
         char first = parts[open + 1][0];
         char last = parts[close - 1][^1];
-        char right = close == parts.Count - 1 ? ' ' : parts[close + 1][0];
+        string right = close == parts.Count - 1 ? "" : parts[close + 1];
+        bool leftBoundary = UnderscoreBoundary(left, left.Length - 1);
+        bool rightBoundary = UnderscoreBoundary(right, 0);
 
-        // cmark-gfm은 ∑, ₩, ♥ 같은 비ASCII 기호를 구두점으로 보지 않는다.
         // 기호를 구두점으로 보는 파서에서도 읽히도록 서식 안쪽은 더 넓게 보호한다.
-        static bool Word(char c) => !char.IsWhiteSpace(c) && !char.IsPunctuation(c) &&
-            !(char.IsAscii(c) && char.IsSymbol(c));
-        static bool Invalid(char outside, char inside) =>
-            char.IsWhiteSpace(inside) || (Word(outside) && (char.IsPunctuation(inside) || char.IsSymbol(inside)));
+        static bool Invalid(bool boundary, char inside) =>
+            char.IsWhiteSpace(inside) || (!boundary && (char.IsPunctuation(inside) || char.IsSymbol(inside)));
 
         // GFM에서 _나무_~~글~~처럼 서식이 바로 교대하면 강조 기호가 본문에 남을 수 있다.
         // 바깥 서식 안에서 취소선만 켜거나 끈 경우에는 기존 마크다운 기호를 유지한다.
         bool adjacent = marker == "~~" && switches != null && (switches.Contains(open) || switches.Contains(close + 1));
-        if (!adjacent && !Invalid(left, first) && !Invalid(right, last))
+        if (!adjacent && !Invalid(leftBoundary, first) && !Invalid(rightBoundary, last))
         {
-            if (marker != "_" || (!Word(left) && !Word(right))) return;
+            if (marker != "_" || leftBoundary && rightBoundary) return;
             // 단어 안에서는 밑줄 대신 별표를 쓸 수 있지만 굵게 기호와 붙으면 모호해진다.
-            if (left != '*' && right != '*' && first != '*' && last != '*')
+            if (!left.EndsWith('*') && !right.StartsWith('*') && first != '*' && last != '*')
             {
                 parts[open] = parts[close] = "*";
                 return;
