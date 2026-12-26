@@ -10,8 +10,8 @@ static class BlockPaste
         var reopened = Markdown.Read(saved);
         Eq(Markdown.Write(reopened), saved, "재저장 시 펜스와 문단 구분을 중복하지 않음");
         Eq(reopened.Text, editor.Doc.Text, "재열기 후 본문");
-        Eq(reopened.Blocks.Select(b => (b.Kind, b.Language, b.Done)).SequenceEqual(
-            editor.Doc.Blocks.Select(b => (b.Kind, b.Language, b.Done))), true, "재열기 후 블록 종류와 속성");
+        Eq(reopened.Blocks.Select(b => (b.Kind, b.Language, b.Marker)).SequenceEqual(
+            editor.Doc.Blocks.Select(b => (b.Kind, b.Language, b.Marker))), true, "재열기 후 블록 종류와 글머리, 번호, 체크 상태");
     }
 
     public static void Run()
@@ -110,6 +110,14 @@ static class BlockPaste
             ("- [ ] 가\n- [ ] 나", 1, 0, "1. x\n", "- [ ] 가\n1. x\n- [ ] 나"),
             ("- [ ] 가\n- [x] 나다\n- 라", 1, 1, "1. x", "- [ ] 가\n- [x] 나\n1. x\n- [x] 다\n- 라"),
             ("- 가\n- 나", 1, 0, "1. x\n2. y\n", "- 가\n1. x\n2. y\n- 나"),
+            ("5. 다섯\n6. 여섯\n7. 일곱", 0, 2, "- 항목", "5. 다섯\n- 항목\n6. 여섯\n7. 일곱"),
+            ("999999998. 가\n1. 나", 0, 1, "- x", "999999998. 가\n- x\n999999999. 나"),
+            ("5. 가\n6. 나\n7. 다", 1, 1, "- x", "5. 가\n6. 나\n- x\n7. 다"),
+            ("5. \n6. 나\n7. 다", 0, 0, "- x", "- x\n5. 나\n6. 다"),
+            ("8) 가\n9) 나", 0, 1, "1. x", "8) 가\n1. x\n9) 나"),
+            ("8) 가\n9) 나", 0, 1, "1) x", "8) 가\n9) x\n10) 나"),
+            ("> 5. [ ] 가\n> 1. [x] 나", 0, 1, "- x", "> 5. [ ] 가\n> - x\n> 6. [x] 나"),
+            ("- 부모\n  1. 가\n  2. 나", 1, 1, "- x", "- 부모\n  1. 가\n  - x\n  2. 나"),
             ("8. 가\n9. 나\n10. 다", 1, 0, "- x", "8. 가\n- x\n9. 나\n10. 다"),
             ("> 7. 가\n> 7. [x] 나\n> 7. 다", 1, 0, "- x", "> 7. 가\n> - x\n> 8. [x] 나\n> 7. 다"),
             ("8) 가\n9) 나", 1, 0, "1. x", "8) 가\n1. x\n9) 나"),
@@ -130,6 +138,15 @@ static class BlockPaste
             editor.Redo();
             Eq(Markdown.Write(editor.Doc), expected, "붙여넣기 다시 실행 후 목록 경계 보존");
         }
+
+        var limit = Markdown.ReadFile("999999999. 가\n1. 나");
+        var atLimit = new Editor(limit);
+        atLimit.Move(1);
+        bool rejected = false;
+        try { atLimit.Paste("- x"); }
+        catch (InvalidDataException ex) { rejected = ex.Message.Contains("9자리"); }
+        Eq((rejected, atLimit.Doc, atLimit.Caret, atLimit.CanUndo), (true, limit, 1, false),
+            "분리한 목록의 시작 번호가 10자리면 제한을 안내하고 문서와 편집 상태 유지");
     }
 
     private static void UnclosedFences()

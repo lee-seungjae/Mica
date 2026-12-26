@@ -38,8 +38,10 @@ public readonly record struct PathStep(ContainerKind Kind, bool IsStart = false,
 
     internal void Validate()
     {
+        if (List is { First: > 999999999 })
+            throw new InvalidDataException("마크다운 목록의 시작 번호는 9자리까지만 쓸 수 있습니다.");
         if (!Enum.IsDefined(Kind) || (List != null) != (IsStart && Kind == ContainerKind.List) ||
-            List is { Marker: not ('-' or '+' or '*' or '.' or ')') } or { First: < 0 or > 999999999 } ||
+            List is { Marker: not ('-' or '+' or '*' or '.' or ')') } or { First: < 0 } ||
             Done != null && !(IsStart && Kind == ContainerKind.Item) ||
             (Columns != null) != (IsStart && Kind == ContainerKind.Table) ||
             Columns is { } cols && (cols.IsDefaultOrEmpty || cols.Any(c => !Enum.IsDefined(c))))

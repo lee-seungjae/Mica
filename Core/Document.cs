@@ -392,9 +392,17 @@ public sealed record Document
             if (keep < shared)
             {
                 var open = OpenAt(old);
-                if (keep + 1 == shared && open[keep].List is { Ordered: true } list &&
-                    ContainerStart(old, keep) < start && added > 0)
-                    open = open.SetItem(keep, PathStep.ListStart(list with { First = Blocks[old].Markers.First(m => m.Level == shared).Number }));
+                if (added > 0 && keep + 1 == shared && open[keep].List is { Ordered: true } list)
+                {
+                    // 항목 끝에 붙여넣으면 줄바꿈이 바뀐 첫 항목도 교체 범위에 포함된다.
+                    // 첫 항목이 남아 있으면 뒤쪽 목록은 분리 전 표시 번호로 시작한다.
+                    int first = ContainerStart(old, keep);
+                    if (first < start || first == start && blocks[start].Path.SequenceEqual(Blocks[start].Path))
+                    {
+                        int number = Blocks[old].Markers.First(m => m.Level == shared).Number;
+                        open = open.SetItem(keep, PathStep.ListStart(list with { First = number }));
+                    }
+                }
                 blocks[right] = blocks[right] with { Path = [.. path[..keep], .. open[keep..]] };
                 PromoteChildren(blocks, old, right, Math.Max(keep, surviving));
             }
