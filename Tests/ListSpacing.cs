@@ -150,6 +150,77 @@ static class ListSpacing
         Check(empty, "- \n  - 자식\n\n- 형제", 2);
 
         EmptyItemSpacing();
+        FillEmptyItem();
+    }
+
+    private static void FillEmptyItem()
+    {
+        foreach (var (source, expected) in new[]
+        {
+            ("- \n\n  - 형제", "-  X\n\n  - 형제"),
+            ("-\n\n   - 형제", "-   X\n\n   - 형제"),
+            ("5. \n\n   1. 형제\n6. 다음", "5.  X\n\n   1. 형제\n6. 다음"),
+            ("> - \r\n>\r\n>   - 형제", "> -  X\r\n>\r\n>   - 형제"),
+            ("- [ ] \n\n  - 형제", "-  [ ] X\n\n  - 형제"),
+            ("- 부모\n\n  - \n\n    - 형제", "- 부모\n\n  -  X\n\n    - 형제"),
+            ("- \n\n  - 형제\n    - 자식", "-  X\n\n  - 형제\n    - 자식"),
+            ("- \n\n  본문", "-  X\n\n  본문"),
+            ("- \n\n  # 제목", "-  X\n\n  # 제목"),
+            ("- \n\n  > 인용", "-  X\n\n  > 인용"),
+            ("- \n\n  | 열 |\n  | --- |\n  | 값 |", "-  X\n\n  | 열 |\n  | --- |\n  | 값 |"),
+            ("- \n\n  ~~~cs\n  코드\n  ~~~", "-  X\n\n  ~~~cs\n  코드\n  ~~~"),
+            ("- \n\n    코드", "-    X\n\n    코드"),
+            ("- \n\n      코드", "- X\n\n```\n  코드\n```"),
+            ("- \n\n\t코드", "-    X\n\n\t코드"),
+            ("-      \n\n  - 형제", "-  X\n\n  - 형제"),
+            ("- \n\n - 형제", "- X\n\n - 형제"),
+            ("- \n  - 자식", "- X\n  - 자식"),
+            ("- &nbsp;\n\n  - 자식", "- X\n\n  - 자식")
+        })
+        {
+            var original = Markdown.ReadFile(source);
+            var edit = new Editor(original);
+            int item = original.Blocks.FindIndex(b => b.IsList && b.Length == 0);
+            edit.Move(original.Start(item));
+            edit.Insert("X");
+            string saved = Markdown.Write(edit.Doc);
+            Eq(saved, expected, $"빈 항목을 채워도 다음 블록의 소속 유지 {source}");
+            var read = Markdown.Read(saved);
+            Eq(read.Text, edit.Doc.Text, "코드 안의 공백과 본문 유지");
+            Eq(read.Blocks.Select(Containers.Shape).SequenceEqual(edit.Doc.Blocks.Select(Containers.Shape)),
+                true, $"다시 연 문서의 목록과 인용 경계 {saved}");
+            Eq(read.Blocks.SelectMany(b => b.Markers).SequenceEqual(edit.Doc.Blocks.SelectMany(b => b.Markers)),
+                true, "다시 연 문서의 번호와 체크 상태");
+            Eq(read.Blocks.Select(b => (b.Leaf, b.Language, b.Cell)).SequenceEqual(
+                edit.Doc.Blocks.Select(b => (b.Leaf, b.Language, b.Cell))), true, "다시 연 문서의 블록 종류와 표 구조");
+            Eq(Markdown.Write(read), saved, "빈 항목을 채운 문서의 반복 저장");
+            edit.Undo();
+            Eq(Markdown.Write(edit.Doc), source, "빈 항목 입력 취소 시 원문 복원");
+            edit.Redo();
+            Eq(Markdown.Write(edit.Doc), expected, "빈 항목 입력 다시 실행");
+        }
+
+        var second = new Editor(Markdown.ReadFile("- \n\n  - 형제"));
+        second.Move(second.Doc.Text.Length);
+        second.Insert("!");
+        Check(second, "- \n\n  - 형제!", 1);
+
+        var task = new Editor(Markdown.ReadFile("- [ ] \n\n  - 형제"));
+        task.Insert("X");
+        task.Check(0);
+        Check(task, "-  [x] X\n\n  - 형제", 1);
+
+        var number = new Editor(Markdown.ReadFile("5. \n\n   본문"));
+        number.Insert("X");
+        number.Enter();
+        number.Insert("Y");
+        Check(number, "5. X\n6.  Y\n\n   본문");
+
+        var code = new Editor(Markdown.ReadFile("- \n\n      첫째\n      둘째"));
+        code.Insert("X");
+        code.Select(code.Doc.Start(1), code.Doc.Text.Length);
+        code.SetSourceMode(true);
+        Eq(code.SelectedText, "  첫째\n  둘째", "펜스를 보충한 코드에서 소스 선택 범위와 들여쓰기 유지");
     }
 
     private static void EmptyItemSpacing()

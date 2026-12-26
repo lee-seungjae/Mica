@@ -608,29 +608,62 @@ public static partial class Markdown
         return sameStart;
     }
 
-    // 글머리가 짧아지면 뒤 형제의 들여쓰기가 새 본문 시작 열에 닿아 자식으로 읽힐 수 있다.
-    // 자손을 건너뛰고 그 형제가 같은 깊이에 남는 데 필요한 공백만 보충한다.
-    private static string ProtectSibling(Document doc, int index, string outer, int markerWidth, string padding)
+    // 항목 바깥의 다음 블록이 본문 시작 열에 닿으면 자식으로 읽힌다.
+    // 글머리와 인용 기호는 여백에, 일반 문단과 코드의 들여쓰기는 원문에 남아 있다.
+    private static int RequiredItemGap(Block next, int level, ReadOnlySpan<char> outer, int markerWidth)
     {
-        int end = doc.SubtreeEnd(index);
-        if (end == doc.Blocks.Count) return padding;
-        var next = doc.Blocks[end];
-        int level = doc.Blocks[index].ItemLevel;
-        if (next.Path.Shared() < level - 1 || next.ItemLevel != level || next.Margins.IsEmpty) return padding;
-        string raw = ItemPrefixLine(next.Margins[0]);
-        var marker = LastListMarker.Match(raw);
-        if (!marker.Success) return padding;
-
-        // 인용 기호 앞의 여백은 줄마다 다를 수 있다.
-        static int Column(ReadOnlySpan<char> prefix)
+        int shared = next.Path.Shared();
+        if (shared < level - 1 || shared > level || next.Margins.IsEmpty) return 0;
+        var margin = FirstLine(next.Margins[0]).AsSpan();
+        // 공통 인용 기호 앞의 여백은 줄마다 다를 수 있다. 새 인용 기호는 다음 블록의 시작이다.
+        int start = 0;
+        foreach (char c in outer)
         {
-            int quote = prefix.LastIndexOf('>');
-            return quote < 0 ? Columns(prefix) : Math.Max(0, Columns(prefix) - Columns(prefix[..(quote + 1)]) - 1);
+            if (c != '>') continue;
+            int quote = margin[start..].IndexOf('>');
+            if (quote < 0) return 0;
+            start += quote + 1;
         }
-        int indent = Column(raw.AsSpan(0, marker.Index));
+        static int IndentLength(ReadOnlySpan<char> text) => text.Length - text.TrimStart(" \t").Length;
+        int stop = start + IndentLength(margin[start..]);
+        int column = Columns(margin[..stop]);
+        if (stop == margin.Length && next.Source is { } source)
+            column = Columns(source.AsSpan(0, IndentLength(source)), column);
+        int quoteEnd = outer.LastIndexOf('>') + 1;
+        int indent = column - Columns(margin[..start]);
+        int markerEnd = Columns(outer) - Columns(outer[..quoteEnd]) + markerWidth;
+        return indent + 1 - markerEnd;
+    }
+
+    // 빈 글머리는 빈 줄에서 끝나지만 글자를 넣으면 뒤의 들여쓴 블록까지 포함할 수 있다.
+    // 실제 자식은 건드리지 않고 다음 블록이 항목 밖에 남는 데 필요한 만큼만 띄운다.
+    private static (Block Item, Block Next) SeparateFilledItem(Block item, Block next)
+    {
+        if (!item.IsList || item.Source != null || item.Length == 0 || item.Margins.IsEmpty)
+            return (item, next);
+        string first = item.Margins[0];
+        var marker = LastListMarker.Match(first);
+        if (!marker.Success) return (item, next);
+        var gap = marker.Groups["gap"];
+        var outer = first.AsSpan(0, marker.Index);
+        // 번호나 종류까지 바꾼 항목은 저장할 기호의 폭을 쓴다. 반복 번호 원문은 실제 폭을 유지한다.
+        int markerWidth = item.OriginalPrefix == Prefixes(item).First ? gap.Index - marker.Index :
+            item.Marker is { Ordered: true } ? item.NumberMarker.Length : 1;
+        int needed = RequiredItemGap(next, item.ItemLevel, outer, markerWidth);
+        // 글머리 뒤에 다섯 칸 이상을 쓰면 항목 자체가 코드가 된다.
+        if (needed > 4 && next.IndentedCode)
+        {
+            next = next with { Source = null };
+            needed = 1;
+        }
         int start = Columns(outer) + markerWidth;
-        int needed = indent + 1 - Column(outer) - markerWidth;
-        return needed > Columns(padding, start) - start && needed <= 4 ? new string(' ', needed) : padding;
+        int width = Columns(gap.ValueSpan, start) - start;
+        if (needed <= 4 && (width < needed || width > 4))
+        {
+            string margin = first[..gap.Index] + new string(' ', Math.Max(1, needed)) + first[(gap.Index + gap.Length)..];
+            item = item with { Margins = item.Margins.SetItem(0, margin) };
+        }
+        return (item, next);
     }
 
     // 바깥 경로가 같으면 항목 종류나 번호가 바뀌어도 글머리 앞뒤의 공백을 이어받는다.
@@ -661,7 +694,15 @@ public static partial class Markdown
         var oldGap = original.Groups["gap"];
         string padding = oldGap.Length == 0 ? " " : oldGap.Value;
         if (sameParent && oldGap.Index - original.Index > marker.Length)
-            padding = ProtectSibling(doc, index, outer, marker.Length, padding);
+        {
+            int end = doc.SubtreeEnd(index);
+            if (end < doc.Blocks.Count)
+            {
+                int needed = RequiredItemGap(doc.Blocks[end], b.ItemLevel, outer, marker.Length);
+                int start = Columns(outer) + marker.Length;
+                if (needed <= 4 && needed > Columns(padding, start) - start) padding = new string(' ', needed);
+            }
+        }
         return outer + marker + padding + canonical[(gap.Index + gap.Length)..];
     }
 
@@ -767,12 +808,14 @@ public static partial class Markdown
     internal static Block ForWriting(Document doc, int index)
     {
         var b = doc.Blocks[index];
+        if (b.IsList && index + 1 < doc.Blocks.Count)
+            b = SeparateFilledItem(b, doc.Blocks[index + 1]).Item;
         if (!b.IndentedCode || b.Source == null) return b;
         if (b.Margins.IsEmpty || b.OriginalPrefix != (b.Path.IsEmpty ? null : Prefixes(b).First) ||
             index > 0 && b.Path.Shared() == b.Path.Length &&
             doc.Blocks[index - 1] is { IndentedCode: true, Source: not null } prev && prev.Path.Length == b.Path.Length)
             return b with { Source = null };
-        return b;
+        return index > 0 ? SeparateFilledItem(doc.Blocks[index - 1], b).Next : b;
     }
 
     // 코드 마지막의 빈 줄도 본문이다. 블록 사이의 개행을 붙이기 전에 펜스를 닫는다.
