@@ -29,6 +29,21 @@ static class GitHubLayout
             Near(Box(6).Top - Box(5).Bottom, 16, "목록 다음 코드 블록 간격");
             Near(Box(6).Height, 51.72f, "코드 블록의 줄 높이와 안쪽 여백");
         }
+
+        const string mixed = "한글 ABC def 123";
+        window.Resize(1040);
+        open($"ABC def 123\n\n한글 본문\n\n{mixed}\n\n> 인용 문단\n\n" +
+            string.Join("  \n", Enumerable.Repeat(mixed, 100)));
+        void CheckLineHeight(int index, string name, int lines = 1)
+        {
+            float height = Box(index).Height / lines;
+            Eq(Math.Abs(height - 24) < 1, true, $"{name} 줄 높이 (기대 24px, 실제 {height}px)");
+        }
+        CheckLineHeight(0, "영문과 숫자");
+        CheckLineHeight(1, "한글 본문");
+        CheckLineHeight(2, "한글과 영문 혼합");
+        CheckLineHeight(3, "한글 인용문");
+        CheckLineHeight(4, "혼합 문장 100줄 평균", 100);
         window.Resize(original);
     }
 

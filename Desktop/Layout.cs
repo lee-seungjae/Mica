@@ -241,7 +241,7 @@ public sealed partial class EditorSurface
         _ => 16
     };
 
-    private TextStyle StyleFor(Block b, Ink ink)
+    internal static TextStyle StyleFor(Block b, Ink ink)
     {
         bool inline = b.Kind != Kind.Code && ink.Has(Mark.Code);
         float size = SizeFor(b);
@@ -252,8 +252,8 @@ public sealed partial class EditorSurface
             LineHeight = inline ? LineHeight.Multiple(IsHeading(b) ? 1.25f : 1.5f) : null,
             FontStyle = ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
             FontWeight = IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.SemiBold : FontWeight.Normal,
-            Color = ink.Link != null ? LinkInk : b.Done || b.Quoted || b.Kind == Kind.H6 ? MutedInk : BodyInk,
-            Decoration = b.Done || ink.Has(Mark.Strike) ? TextDecorationLine.LineThrough :
+            Color = ink.Link != null ? LinkInk : b.Quoted || b.Kind == Kind.H6 ? MutedInk : BodyInk,
+            Decoration = ink.Has(Mark.Strike) ? TextDecorationLine.LineThrough :
                 ink.Link != null ? TextDecorationLine.Underline : TextDecorationLine.None
         };
     }

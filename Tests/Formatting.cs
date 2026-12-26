@@ -1,3 +1,4 @@
+using AwAUI.Text;
 using Mica;
 using static Checks;
 
@@ -60,6 +61,7 @@ static class Formatting
         Eq(link.Current.Content.Styles[2], new Ink(Mark.Bold), "링크를 삽입해도 직접 켠 굵기만 유지");
 
         Breaks();
+        Tasks();
     }
 
     private static void Breaks()
@@ -120,6 +122,25 @@ static class Formatting
         var quote = new Editor(Markdown.Read("> 인용"));
         quote.Enter();
         Eq(Markdown.Write(quote.Doc), "> &nbsp;\n>\n> 인용", "인용 시작에서 나눠도 한 인용 안에 두 문단 유지");
+    }
+
+    private static void Tasks()
+    {
+        const string task = "- [ ] 검토 ~~보류~~ [기록](https://example.org)";
+        var checklist = new Editor(Markdown.Read(task));
+        var normal = EditorSurface.StyleFor(checklist.Current, default);
+        checklist.Check(0);
+        var done = checklist.Current;
+        var plain = EditorSurface.StyleFor(done, default);
+        Eq(plain.Color, normal.Color, "완료해도 본문 색 유지");
+        Eq(plain.Decoration, TextDecorationLine.None, "완료한 항목에 자동 취소선 없음");
+        TextDecorationLine DecorationAt(string text) =>
+            EditorSurface.StyleFor(done, done.Content.Styles[done.Text.IndexOf(text, StringComparison.Ordinal)]).Decoration;
+        Eq(DecorationAt("보류"), TextDecorationLine.LineThrough, "직접 지정한 취소선 유지");
+        Eq(DecorationAt("기록"), TextDecorationLine.Underline, "완료 항목의 링크 밑줄 유지");
+        Eq(Markdown.Write(checklist.Doc), task.Replace("[ ]", "[x]"), "체크 상태만 변경해 저장");
+        checklist.Check(0);
+        Eq(Markdown.Write(checklist.Doc), task, "체크 해제 후 원문 복원");
     }
 
     public static void Window(MainWindow window, Action<string> open,
