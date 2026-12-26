@@ -332,6 +332,24 @@ static class Containers
         }
 
         Check(300, "* a\n  > b\n  >\n* c", "a\nb\nc", "L*/I*", "L/I/Q*", "L/I*");
+        const string listing = "-\n  foo\n-\n  ```\n  bar\n  ```\n-\n      baz";
+        Check(256, listing, "foo\nbar\nbaz", "L*/I*", "L/I*", "L/I*");
+        Check(257, "-   \n  foo", "foo", "L*/I*");
+        var items = new Editor(Markdown.ReadFile(listing));
+        Eq(items.Doc.Blocks.Select(b => b.Kind).SequenceEqual([Kind.Bullet, Kind.Code, Kind.Code]), true,
+            "글머리 다음 줄의 본문과 두 종류의 코드가 각 항목의 첫 블록");
+        Eq(items.IsLooseList, false, "글머리만 있는 줄은 목록 간격에서 제외");
+        foreach (int index in new[] { 0, 1, 2 })
+        {
+            items.Select(items.Doc.Start(index), items.Doc.Start(index) + 3);
+            items.SetSourceMode(true);
+            Eq(items.SelectedText, new[] { "foo", "bar", "baz" }[index], "소스 전환 시 글머리 다음 줄의 내용만 선택");
+            items.SetSourceMode(false);
+        }
+        var empty = Markdown.Read("-\n- 다음");
+        Eq((empty.Blocks.Count, empty.Blocks[0].Length), (2, 0), "다음 항목 앞의 빈 항목 유지");
+        Eq(Markdown.Read("-\n\n  바깥").Blocks[1].Path.IsEmpty, true, "글머리 뒤에 빈 줄이 있으면 항목 종료");
+        Eq(Markdown.Read("- [ ]\n  내용").Blocks[0].Kind, Kind.Task, "빈 체크박스를 별도 문단으로 유지");
     }
 
     private static void QuoteSeparators()

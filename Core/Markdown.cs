@@ -103,12 +103,13 @@ public static partial class Markdown
     }
 
     // 자식 목록의 기준은 부모의 본문 시작 열이다. 체크박스는 본문에 속한다.
-    private static int ContentColumn(Match marker, int start, out bool excess)
+    private static int ContentColumn(Match marker, int start, out bool excess, bool markerOnly = false)
     {
         var gap = marker.Groups["gap"];
         var indent = marker.Groups["indent"];
         int end = Columns(indent.ValueSpan, start) + gap.Index - indent.Length;
-        int padding = Columns(gap.ValueSpan, end) - end;
+        // 글머리만 있는 줄의 후행 공백은 다음 줄에 필요한 들여쓰기를 늘리지 않는다.
+        int padding = markerOnly ? 1 : Columns(gap.ValueSpan, end) - end;
         // 글머리 뒤 공백이 네 칸을 넘으면 한 칸만 구분자로 쓴다.
         excess = padding > 4;
         return end - start + (padding is >= 1 and <= 4 ? padding : 1);
@@ -216,12 +217,13 @@ public static partial class Markdown
         }
         int consumed = first;
 
-        void Finish(int before, int start, int last, ImmutableArray<PathStep> outer)
+        void Finish(int before, int start, int last, ImmutableArray<PathStep> outer, bool markerLine = false)
         {
-            if (consumed < start && before > 0)
+            int firstLine = markerLine ? start - 1 : start;
+            if (consumed < firstLine && before > 0)
                 blocks[before - 1] = blocks[before - 1] with
                 {
-                    Eol = blocks[before - 1].Eol + string.Concat(lines[consumed..start].Select(l => l.Raw + l.Eol))
+                    Eol = blocks[before - 1].Eol + string.Concat(lines[consumed..firstLine].Select(l => l.Raw + l.Eol))
                 };
             int line = start;
             var continued = outer.Continued();
@@ -232,11 +234,15 @@ public static partial class Markdown
             {
                 var b = blocks[j];
                 int end = b.Leaf == Kind.Cell ? line + (b.Divider == null ? 0 : 1) : last;
+                ImmutableArray<string> margins = pastedList || b.Leaf == Kind.Cell && b.Source == "" ? [] :
+                    [.. lines[line..(end + 1)].Select(l => l.Margin)];
+                // 별도 줄의 글머리와 개행은 첫 내용 줄의 여백으로만 보존한다.
+                if (markerLine && j == before && !margins.IsEmpty)
+                    margins = margins.SetItem(0, lines[firstLine].Raw + Eol(firstLine) + margins[0]);
                 blocks[j] = b with
                 {
                     Path = [.. (j == before ? outer : continued), .. b.Path],
-                    Margins = pastedList || b.Leaf == Kind.Cell && b.Source == "" ? [] :
-                        [.. lines[line..(end + 1)].Select(l => l.Margin)]
+                    Margins = margins
                 };
                 if (b.Leaf == Kind.Cell && b.Eol != "") line += line == start ? 2 : 1;
             }
@@ -252,6 +258,13 @@ public static partial class Markdown
             for (int i = begin; i < end;)
             {
                 var path = blocks.Count == initial ? outer : outer.Continued();
+                // 다음 줄의 본문과 코드는 항목의 첫 블록이다. 체크박스와 자식
+                // 컨테이너 앞의 빈 부모 항목은 편집 가능한 문단으로 남긴다.
+                bool markerLine = i == begin && i + 1 < end && lines[i].Blank &&
+                    outer is [.., { Kind: ContainerKind.Item, Done: null }] &&
+                    (lines[i + 1].Indented || !Prefix.IsMatch(Raw(i + 1)) && !Rule.IsMatch(Raw(i + 1)) &&
+                        (i + 2 >= end || TableHeader(Raw(i + 1), Raw(i + 2)) == null));
+                if (markerLine) i++;
                 int start = i, before = blocks.Count;
                 if (lines[i].Blank)
                 {
@@ -306,7 +319,8 @@ public static partial class Markdown
                 var list = ListPrefix.Match(head);
                 if (list.Success && !Rule.IsMatch(head))
                 {
-                    int column = lines[i].RemainingSpaces + ContentColumn(list, lines[i].MarginColumn, out bool excess);
+                    int column = lines[i].RemainingSpaces + ContentColumn(list, lines[i].MarginColumn, out bool excess,
+                        list.Length == head.Length && !list.Groups["task"].Success);
                     var number = list.Groups["number"];
                     char symbol = number.Success ? Raw(i)[number.Index + number.Length] : list.Groups["bullet"].Value[0];
                     var step = previousMarker == symbol ? new PathStep(ContainerKind.List) :
@@ -420,7 +434,7 @@ public static partial class Markdown
                 }
                 string inner = string.Concat(Enumerable.Range(start, i - start).Select(n => Raw(n) + Eol(n))) + Raw(i);
                 blocks.Add(block with { Source = inner, Eol = Eol(i) });
-                Finish(before, start, i, path);
+                Finish(before, start, i, path, markerLine);
                 i++;
             }
             if (blocks.Count == initial)
@@ -837,6 +851,9 @@ public static partial class Markdown
     // 보존한 글머리의 공백 폭은 새로 추가한 문단과 표 행에도 적용한다.
     private static bool MeasureItems(Block b, string prefix, List<int> widths)
     {
+        // 별도 줄의 글머리는 뒤 공백을 제외하고 실제 기호의 폭만 잰다.
+        int end = prefix.AsSpan().IndexOfAny('\r', '\n');
+        if (end >= 0) prefix = prefix[..end].TrimEnd(' ', '\t');
         bool sameStart = true;
         int cursor = 0, item = 0;
         foreach (var step in b.Path)

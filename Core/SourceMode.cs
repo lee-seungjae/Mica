@@ -165,12 +165,21 @@ public sealed partial class Editor
                 var block = Markdown.ForWriting(body, i);
                 // 문단 사이의 빈 줄 다음에 언어 이름이 있는 펜스가 와도 코드 본문부터 찾는다.
                 while (at < raw.Length && raw[at] == '\n') at++;
+                string margin = block.Margins.IsEmpty ? "" : block.Margins[0];
+                // 글머리만 쓰인 줄에는 본문의 캐럿 위치가 없다.
+                if (margin.AsSpan().IndexOfAny('\r', '\n') >= 0)
+                {
+                    margin = margin.ReplaceLineEndings("\n");
+                    if (raw.AsSpan(at).StartsWith(margin, StringComparison.Ordinal))
+                        at += margin.IndexOf('\n') + 1;
+                    margin = margin[(margin.IndexOf('\n') + 1)..];
+                }
                 if (block is { Kind: Kind.Code, IndentedCode: true, Source: not null })
                 {
                     // 코드 안의 공백을 바깥 들여쓰기와 구분하려고 각 줄의 끝에서부터 맞춘다.
                     int first = block.Source.AsSpan().IndexOfAny('\r', '\n');
                     string line = first < 0 ? block.Source : block.Source[..first];
-                    int match = raw.IndexOf(block.Margins[0] + line, at, StringComparison.Ordinal);
+                    int match = raw.IndexOf(margin + line, at, StringComparison.Ordinal);
                     if (match >= 0) at = match;
                     foreach (var range in block.Text.AsSpan().Split('\n'))
                     {
