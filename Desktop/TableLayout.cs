@@ -40,7 +40,7 @@ public sealed partial class EditorSurface
             var cell = block.Cell!;
             var layout = Layout(block, limit, CellAlignment(table, cell)).Layout;
             int c = cell.Column;
-            float min = Math.Clamp(CellMinimum(layout.MinIntrinsicWidth, layout.MaxIntrinsicWidth), 1, limit);
+            float min = Math.Max(1, CellMinimum(layout.MinIntrinsicWidth, layout.MaxIntrinsicWidth));
             minimum[c] = Math.Max(minimum[c], min);
             preferred[c] = Math.Max(preferred[c], Math.Max(min, layout.MaxIntrinsicWidth));
         }
@@ -54,13 +54,6 @@ public sealed partial class EditorSurface
         if (pan != null)
         {
             clip = new Rect(x, viewport.Top, width, viewport.Height);
-            if ((reveal || arrangedSize != viewport.Size) && Editor.Row >= table.Start && Editor.Row < table.End)
-            {
-                int column = Editor.Current.Cell!.Column;
-                float from = 0;
-                for (int c = 0; c < column; c++) from += widths[c] + CellPadding * 2;
-                pan.Reveal(from, from + widths[column] + 2 * CellPadding + 1);
-            }
             x -= pan.Offset;
         }
 
@@ -98,6 +91,23 @@ public sealed partial class EditorSurface
             for (int i = rows.Count - table.Columns; i < rows.Count; i++)
                 rows[i] = rows[i] with { CellHeight = height, Y = y + (height - rows[i].Height) / 2 };
             y += height;
+        }
+        if (pan != null && (reveal || arrangedSize != viewport.Size) && Editor.Row >= table.Start && Editor.Row < table.End)
+        {
+            // 셀 전체가 들어가지 않으면 최종 줄바꿈과 정렬이 반영된 캐럿 위치를 따라간다.
+            var active = rows[Editor.Row];
+            var box = active.CellBox;
+            float margin = 0.5f;
+            if (box.Width + 1 > width)
+            {
+                box = active.Caret(Editor.Caret, upstream);
+                margin = dragging ? 0 : CellPadding + 0.5f;
+            }
+            float before = pan.Offset;
+            pan.Reveal(box.Left - x - margin, box.Right - x + margin);
+            if (pan.Offset != before)
+                for (int i = table.Start; i < table.End; i++)
+                    rows[i] = rows[i] with { X = rows[i].X + (before - pan.Offset) };
         }
         y += 0.5f;
         FinishPan(pan, ref y);

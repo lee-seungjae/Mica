@@ -15,7 +15,8 @@ public sealed partial class EditorSurface
         return layout.Width > 0 ? layout.Width / 100 : 0.6f;
     }
 
-    // 코드 여백과 자동 링크 끝의 역슬래시는 화면에만 추가한다. 문서와 입력기의 위치는 원래 UTF-16 기준이다.
+    // 코드 여백, 자동 링크 끝의 역슬래시와 줄바꿈 제어 문자는 화면에만 추가한다.
+    // 문서와 입력기의 위치는 원래 UTF-16 기준이다.
     private sealed class InlineLayout(float em, float cell, bool heading)
     {
         public const float CodeScale = 0.85f;
@@ -31,10 +32,10 @@ public sealed partial class EditorSurface
             trailing.Add(after);
         }
 
-        public void AddEscape(int offset, ParagraphBuilder builder)
+        public void AddSuffix(int offset, ParagraphBuilder builder, char value)
         {
             Record(offset, builder, after: true);
-            builder.AddText("\\");
+            builder.AddText([value]);
         }
 
         public void AddSpace(int offset, ParagraphBuilder builder)

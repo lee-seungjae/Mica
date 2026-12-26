@@ -279,6 +279,8 @@ static class ImageResizing
             window.Resize(560);
             Open("| A | B |\n| --- | --- |\n| " + new string('m', 60) + " | " + src + " |");
             cell = model.Editor.Doc.Start(3);
+            // 두 번째 열을 표의 오른쪽 경계까지 스크롤해 여백 뒤에 그림을 둔다.
+            window.Wheel(Position(new Point(280, Box(cell).Center.Y)), 0, surface.GetBlockBounds(3).Left - 527.5f);
             var hidden = Position(new Point(Box(cell).Left + 8, Box(cell).Center.Y));
             Eq(hidden.X is > 528 and < 560, true, "표 바깥 여백 뒤에 그림이 놓이는 조건");
             window.MouseMove(hidden);

@@ -296,6 +296,26 @@ public sealed partial class EditorSurface
             }
         }
 
+        void AddText(int start, int end, bool escape)
+        {
+            // 표에서는 GitHub처럼 슬래시 등으로 이어진 영문 경로를 한 덩어리로 측정하고 그린다.
+            // 서식이 바뀌는 곳도 포함하되 코드 여백이나 역슬래시가 들어가는 경계는 제외한다.
+            if (block.Cell != null)
+            {
+                for (int i = start + 1; i <= end && i < block.Length; i++)
+                {
+                    if (block.Text[i - 1] is not ('/' or '!' or '|' or '}') || block.Text[i] is < '!' or > '~') continue;
+                    if (i == end && (escape ||
+                        block.Content.Styles[i - 1].Has(Mark.Code) != block.Content.Styles[i].Has(Mark.Code))) break;
+                    builder.AddText(block.Text.AsSpan(start, i - start));
+                    Extras().AddSuffix(i, builder, '\u2060');
+                    start = i;
+                }
+            }
+            if (start < end) builder.AddText(block.Text.AsSpan(start, end - start));
+            if (escape) Extras().AddSuffix(end, builder, '\\');
+        }
+
         if (block.IsMermaid)
         {
             if (figures[block].Error != null)
@@ -316,8 +336,7 @@ public sealed partial class EditorSurface
             else
             {
                 if (ink != default) builder.PushStyle(StyleFor(block, ink));
-                builder.AddText(block.Text.AsSpan(start, end - start));
-                if (escape) Extras().AddEscape(end, builder);
+                AddText(start, end, escape);
                 if (ink != default) builder.Pop();
             }
             if (inline && (end == block.Length || !block.Content.Styles[end].Has(Mark.Code)))

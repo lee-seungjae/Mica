@@ -118,6 +118,78 @@ static class GitHubLayout
         Eq(view.GetCaretRect().X is > 32 and < 528, true, "표가 넘쳐도 마지막 열 캐럿 표시");
         e.Move(0);
         Near(Cell(0).Left, 32.5f, "첫 열 복귀 시 가로 위치 원상 복구");
+        WideCells(window, open, key);
         window.Resize(original);
+    }
+
+    private static void WideCells(MainWindow window, Action<string> open, Action<PhysicalKey, KeyModifiers> key)
+    {
+        var view = window.Surface;
+        const string segment = "abcdefghijklmnopqrstuvwxyz0123456789";
+        const string url = "https://example.org/" + segment + segment + segment;
+        const string single = "| 주소 |\n| --- |\n| " + url + " |";
+        const string pair = "| 주소 | 설명 |\n| --- | --- |\n| " + url + " | 내용 |";
+        bool Visible() => view.GetCaretRect() is { Left: >= 32, Right: <= 528 };
+        Point At(int at) => ToWindow(view, view.GetTextBounds(at).Center);
+
+        foreach (string raw in new[] { single, pair })
+        {
+            open(raw);
+            var editor = view.Editor;
+            int row = raw == single ? 1 : 2;
+            int start = editor.Doc.Start(row), end = start + url.Length;
+            editor.Move(start);
+            Eq(view.GetBlockBounds(row).Width > 496 && view.TableThumb(0) != null, true, "긴 주소 한 셀만으로도 가로 스크롤");
+            Near(At(start).Y, At(end).Y, "주소의 슬래시나 경로 중간에서 줄을 바꾸지 않음");
+            editor.Move(end - 1);
+            key(PhysicalKey.ArrowRight, KeyModifiers.None);
+            Eq((editor.Caret, Visible()), (end, true), "넓은 셀 끝의 캐럿을 따라 오른쪽으로 이동");
+            editor.Move(start + 1);
+            key(PhysicalKey.ArrowLeft, KeyModifiers.None);
+            Eq((editor.Caret, Visible()), (start, true), "넓은 셀 시작의 캐럿을 따라 왼쪽으로 이동");
+            if (raw == pair)
+            {
+                key(PhysicalKey.Tab, KeyModifiers.None);
+                Eq((editor.Row, Visible()), (3, true), "넓은 셀 다음 열도 화면에 표시");
+            }
+        }
+
+        string document = "본문\n\n" + single + "\n\n" + pair;
+        open(document);
+        var e = view.Editor;
+        int first = e.Doc.Start(2);
+        float other = view.GetBlockBounds(5).Left;
+        window.Wheel(At(first + 1), 0, 85);
+        Eq(view.GetBlockBounds(2).Left < 0, true, "첫 번째 표만 가로 이동");
+        Near(view.GetBlockBounds(5).Left, other, "다른 표의 가로 위치 유지");
+        Near(view.GetBlockBounds(0).Width, 496, "본문 폭 유지");
+        var from = At(first + 12);
+        var to = At(first + 38);
+        window.MouseDown(from);
+        window.MouseMove(to);
+        window.MouseUp(to);
+        Eq(e.SelectedText, url[12..38], "가로 이동한 셀에서 슬래시를 가로질러 드래그");
+        key(PhysicalKey.KeyC, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
+        Eq(window.Clipboard!.GetTextAsync().GetAwaiter().GetResult(), url[12..38], "표시한 범위와 복사한 주소 일치");
+        window.Resize(900);
+        window.Resize(560);
+        Eq((Markdown.Write(e.Doc), e.CanUndo, window.Model.Dirty), (document, false, false), "표 이동과 창 크기 변경은 원문과 편집 기록을 유지");
+
+        foreach (var text in new[]
+        {
+            new string('x', 128), $"<{url}>", $"[{url}](https://example.net)",
+            $"[https://example.org/**{segment}{segment}{segment}**](https://example.net)"
+        })
+        {
+            open(single.Replace(url, text));
+            Eq(view.GetBlockBounds(1).Width > 496 && view.TableThumb(0) != null, true, "표시 문자열의 최소 폭 보존");
+            Near(At(view.Editor.Doc.Start(1)).Y, At(view.Length).Y, "서식이나 링크 종류와 무관하게 표시 문자열을 한 줄로 유지");
+        }
+        foreach (var text in new[] { $"[제주]({url})", string.Concat(Enumerable.Repeat("일반 문장 ", 30)),
+            string.Join("-", Enumerable.Repeat(segment[..8], 16)) })
+        {
+            open(single.Replace(url, text));
+            Eq(view.GetBlockBounds(1).Width <= 496 && view.TableThumb(0) == null, true, "짧은 표시 글자와 줄바꿈 가능한 문장은 본문 폭 안에 배치");
+        }
     }
 }

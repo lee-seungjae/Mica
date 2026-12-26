@@ -419,8 +419,15 @@ static class Links
         Eq(launched.Count, 6, "왼쪽 셀보다 높은 오른쪽 셀의 첫 줄과 끝 줄 링크 열기");
         Eq((launched[4], launched[5]), (new Uri(Address), new Uri(Other)), "각 줄의 링크 주소 확인");
 
+        // 긴 문자열의 실제 폭과 무관하게 열 경계를 표의 오른쪽 또는 왼쪽 끝에 맞춘다.
+        void AlignSecondColumn(float left)
+        {
+            var box = surface.GetBlockBounds(3);
+            window.Wheel(ToWindow(surface, new Point(280, box.Center.Y)), 0, box.Left - left);
+        }
         open(header + "| " + new string('m', 60) + $" | [연결]({Address}) |");
         first = surface.Editor.Doc.Start(3);
+        AlignSecondColumn(527.5f);
         var hidden = At(first, 0.5);
         Eq(hidden.X is > 528 and < 560, true, "오른쪽 여백 뒤에 가려진 링크 위치");
         window.MouseMove(hidden, ctrl);
@@ -433,6 +440,7 @@ static class Links
         Eq(launched.Count, 7, "가로 이동으로 드러난 링크는 열림");
         open(header + $"| [연결]({Address}) | " + new string('m', 60) + " |");
         surface.Editor.Move(surface.Editor.Doc.Start(3));
+        AlignSecondColumn(32.5f);
         hidden = At(surface.Editor.Doc.Start(2) + 1, 0.5);
         Eq(hidden.X is > 0 and < 32, true, "왼쪽 여백에 가려진 링크 위치");
         Click(hidden, ctrl);
