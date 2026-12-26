@@ -37,6 +37,7 @@ static class NestedLists
         Eq(code.Doc.Blocks.Any(b => b.IsList), false, "들여쓴 코드와 코드 블록 내부는 목록에서 제외");
 
         EditedMargins();
+        ConvertedMargins();
         Indent();
         Enter();
         DeleteParent();
@@ -108,6 +109,75 @@ static class NestedLists
         moved.Move(moved.Doc.Start(1));
         moved.Indent();
         Check(moved, "  1. 가\n     1.   나\n  2. 다", 0, 1, 0);
+    }
+
+    private static void ConvertedMargins()
+    {
+        foreach (string indent in new[] { "  ", "   ", " ", "" })
+        {
+            string rest = $"\n{indent}- 나\n{indent}- 다";
+            var original = Markdown.ReadFile(indent + "- 가" + rest);
+            string body = indent + "  ";
+            foreach (var (kind, first) in new[]
+            {
+                (Kind.Task, "- [ ] 가"), (Kind.Number, "1. 가"), (Kind.H1, "- # 가"),
+                (Kind.Quote, "- > 가"), (Kind.Code, $"- ```\n{body}가\n{body}```")
+            })
+            {
+                var edit = new Editor(original);
+                edit.SetKind(kind);
+                Check(edit, indent + first + rest, 0, 0, 0);
+                edit.Undo();
+                Eq(edit.Doc, original, $"{kind} 변환 취소 후 원문 복원");
+                edit.Redo();
+                Eq(Markdown.Write(edit.Doc), indent + first + rest, $"{kind} 변환 다시 실행");
+            }
+        }
+
+        var partial = new Editor(Markdown.ReadFile("  - 가\n  - 나\n  - 다"));
+        partial.Select(0, 3);
+        partial.SetKind(Kind.Task);
+        Check(partial, "  - [ ] 가\n  - [ ] 나\n  - 다", 0, 0, 0);
+
+        foreach (var (source, kind, expected) in new[]
+        {
+            ("  - [x] 가\n  - 나", Kind.Bullet, "  - 가\n  - 나"),
+            ("  1. 가\n  2. 나", Kind.Bullet, "  - 가\n  1. 나"),
+            ("-   가\n   - 나", Kind.Task, "-   [ ] 가\n   - 나"),
+            (">   - 가\r\n>   - 나", Kind.Task, ">   - [ ] 가\r\n>   - 나"),
+            ("  - > 가\n  - 나", Kind.Quote, "  - 가\n  - 나"),
+            ("  - > 가\n  - 나", Kind.H2, "  - > ## 가\n  - 나"),
+            ("  -\n    가\n  - 나", Kind.Task, "  - [ ] 가\n  - 나"),
+            ("  -\n    가\n  - 나", Kind.H1, "  - # 가\n  - 나"),
+            ("1. 가\n  2. 나", Kind.Bullet, "-  가\n  1. 나"),
+            ("> 1. 가\n>   2. 나", Kind.Bullet, "> -  가\n>   1. 나"),
+            ("12) 가\n   13) 나", Kind.Task, "-   [ ] 가\n   12) 나")
+        })
+        {
+            var edit = new Editor(Markdown.ReadFile(source));
+            edit.SetKind(kind);
+            Check(edit, expected, 0, 0);
+        }
+
+        var parent = new Editor(Markdown.ReadFile("  - 가\n    - 자식\n  - 나"));
+        parent.SetKind(Kind.Number);
+        Check(parent, "  1. 가\n     - 자식\n  - 나", 0, 1, 0);
+        parent.Undo();
+        parent.SetKind(Kind.Task);
+        Check(parent, "  - [ ] 가\n    - 자식\n  - 나", 0, 1, 0);
+
+        var narrow = new Editor(Markdown.ReadFile("1. 가\n   - 자식\n  2. 나"));
+        narrow.SetKind(Kind.Bullet);
+        Check(narrow, "-  가\n   - 자식\n  2. 나", 0, 1, 0);
+
+        var quoted = new Editor(Markdown.ReadFile("  - > 가\n  - 나"));
+        quoted.SetKind(Kind.Task);
+        Check(quoted, "  - > - [ ] 가\n  - 나", 1, 0);
+
+        var nested = new Editor(Markdown.ReadFile("- 부모\n    - 가\n    - 나\n- 둘째"));
+        nested.Move(nested.Doc.Start(1));
+        nested.SetKind(Kind.Task);
+        Check(nested, "- 부모\n    - [ ] 가\n    - 나\n- 둘째", 0, 1, 1, 0);
     }
 
     private static void Indent()

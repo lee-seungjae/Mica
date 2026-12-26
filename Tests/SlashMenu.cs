@@ -60,6 +60,17 @@ internal static class SlashMenuTests
             Key(PhysicalKey.Enter);
             Eq((editor.Current.Kind, editor.Current.Text), (kind, "내용"), query + " 선택 후 기존 내용 유지");
         }
+        const string siblings = "  - 가\n  - 나\n  - 다";
+        editor = Open(siblings);
+        w.TextInput("/체크리스트");
+        Key(PhysicalKey.Enter);
+        Eq(Markdown.Write(editor.Doc), "  - [ ] 가\n  - 나\n  - 다", "슬래시로 첫 항목을 바꿔도 뒤 형제 유지");
+        model.Undo();
+        Eq((Markdown.Write(editor.Doc), model.Dirty), (siblings, false), "검색어와 체크리스트 변환을 함께 취소");
+        editor.Move(editor.Doc.Start(1));
+        w.Click("TaskButton");
+        Eq(Markdown.Write(editor.Doc), "  - 가\n  - [ ] 나\n  - 다", "툴바로 중간 항목을 바꿔도 뒤 형제 유지");
+
         editor = Open("아래");
         w.TextInput("/구분선");
         w.Click("SlashRule");

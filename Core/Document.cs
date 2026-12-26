@@ -162,6 +162,7 @@ public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source =
     public bool InList => ItemLevel >= 0;
     public bool Quoted => Path.Any(s => s.Kind == ContainerKind.Quote);
     public bool IsList => Path is [.., { Kind: ContainerKind.Item, IsStart: true }];
+    internal bool StartsItem => Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true });
     public int Depth => Math.Max(0, Path.Count(s => s.Kind == ContainerKind.Item) - 1);
     public ItemMarker? Marker => Markers.IsEmpty ? null : Markers[^1];
     public bool Done => Marker?.Done == true;
@@ -222,7 +223,14 @@ public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source =
             path = [.. path, PathStep.Quote];
             kind = Kind.Body;
         }
-        return new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol) { Path = path };
+        // 본문은 다시 쓰되 항목의 첫 줄 여백은 남긴다. 글머리 뒤에 인용이 올 수도 있다.
+        bool keepMargin = StartsItem && !Margins.IsEmpty;
+        return new(kind, kind == Kind.Code ? Rich.Plain(Text) : Content, Eol)
+        {
+            Path = path,
+            OriginalPrefix = keepMargin ? OriginalPrefix : null,
+            Margins = keepMargin ? Margins[..1] : []
+        };
     }
 }
 

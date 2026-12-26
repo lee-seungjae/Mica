@@ -12,7 +12,8 @@ public static partial class Markdown
     private static readonly Regex Prefix = new(
         @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|" + ListMarker + ")");
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
-    private static readonly Regex LastListMarker = new(ListMarker + @"\z");
+    // 항목 안에 인용을 추가하거나 해제해도 인용 기호 앞의 글머리를 찾는다.
+    private static readonly Regex LastListMarker = new(ListMarker + @"(?:>[ \t]*)*\z");
     // 백틱 펜스의 정보 문자열에는 백틱이 올 수 없다. 한 줄에서 닫힌 인라인 코드와 구별한다.
     private static readonly Regex Fence = new(@"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$");
     private static readonly Regex ClosingHashes = new(@"(?<![^ \t])#+[ \t]*$");
@@ -560,20 +561,23 @@ public static partial class Markdown
         b.Path[current.Level - 1].IsStart && marker.Groups["number"] is { Success: true } number &&
         int.Parse(number.Value) != current.Number;
 
+    // 빈 인용 줄은 건너뛴다. 글머리만 따로 쓴 줄의 후행 공백은 본문 시작 열에 포함되지 않는다.
+    private static string ItemPrefixLine(string prefix)
+    {
+        if (!prefix.AsSpan().ContainsAny('\r', '\n')) return prefix;
+        foreach (Match line in Lines.Matches(prefix))
+        {
+            if (line.Groups[1].ValueSpan.Trim(" \t>").IsEmpty) continue;
+            string margin = line.Groups[1].Value;
+            return line.Groups[2].Length == 0 ? margin : margin.TrimEnd(' ', '\t');
+        }
+        return prefix;
+    }
+
     // 보존한 글머리의 공백 폭은 새로 추가한 문단과 표 행에도 적용한다.
     private static bool MeasureItems(Block b, string prefix, List<int> widths)
     {
-        // 빈 인용 줄을 지나 글머리가 있는 줄에서 폭을 잰다. 글머리만 있으면 뒤 공백은 제외한다.
-        if (prefix.AsSpan().ContainsAny('\r', '\n'))
-        {
-            foreach (Match line in Lines.Matches(prefix))
-            {
-                if (line.Groups[1].ValueSpan.Trim(" \t>").IsEmpty) continue;
-                prefix = line.Groups[1].Value;
-                if (line.Groups[2].Length != 0) prefix = prefix.TrimEnd(' ', '\t');
-                break;
-            }
-        }
+        prefix = ItemPrefixLine(prefix);
         bool sameStart = true;
         int cursor = 0, item = 0;
         foreach (var step in b.Path)
@@ -604,58 +608,96 @@ public static partial class Markdown
         return sameStart;
     }
 
-    // 바깥 경로가 같으면 번호나 체크 상태가 바뀌어도 글머리 앞뒤의 공백을 이어받는다.
-    private static string EditedItemPrefix(Block b, string canonical, string first)
+    // 글머리가 짧아지면 뒤 형제의 들여쓰기가 새 본문 시작 열에 닿아 자식으로 읽힐 수 있다.
+    // 자손을 건너뛰고 그 형제가 같은 깊이에 남는 데 필요한 공백만 보충한다.
+    private static string ProtectSibling(Document doc, int index, string outer, int markerWidth, string padding)
     {
-        if (!b.IsList || b.OriginalPrefix == null || b.Margins.IsEmpty) return first;
+        int end = doc.SubtreeEnd(index);
+        if (end == doc.Blocks.Count) return padding;
+        var next = doc.Blocks[end];
+        int level = doc.Blocks[index].ItemLevel;
+        if (next.Path.Shared() < level - 1 || next.ItemLevel != level || next.Margins.IsEmpty) return padding;
+        string raw = ItemPrefixLine(next.Margins[0]);
+        var marker = LastListMarker.Match(raw);
+        if (!marker.Success) return padding;
+
+        // 인용 기호 앞의 여백은 줄마다 다를 수 있다.
+        static int Column(ReadOnlySpan<char> prefix)
+        {
+            int quote = prefix.LastIndexOf('>');
+            return quote < 0 ? Columns(prefix) : Math.Max(0, Columns(prefix) - Columns(prefix[..(quote + 1)]) - 1);
+        }
+        int indent = Column(raw.AsSpan(0, marker.Index));
+        int start = Columns(outer) + markerWidth;
+        int needed = indent + 1 - Column(outer) - markerWidth;
+        return needed > Columns(padding, start) - start && needed <= 4 ? new string(' ', needed) : padding;
+    }
+
+    // 바깥 경로가 같으면 항목 종류나 번호가 바뀌어도 글머리 앞뒤의 공백을 이어받는다.
+    private static string EditedItemPrefix(Block b, string canonical, string first, Document doc, int index)
+    {
+        if (b.OriginalPrefix == null || b.Margins.IsEmpty) return first;
         var before = LastListMarker.Match(b.OriginalPrefix);
         var current = LastListMarker.Match(canonical);
-        string raw = b.Margins[0];
+        string raw = ItemPrefixLine(b.Margins[0]);
         var original = LastListMarker.Match(raw);
         if (!before.Success || !current.Success || !original.Success) return first;
+
+        // 기존 항목 안에서 새 목록을 시작하면 바깥 글머리의 여백은 그대로 둔다.
+        if (current.Index >= b.OriginalPrefix.Length && canonical.StartsWith(b.OriginalPrefix, StringComparison.Ordinal))
+            return raw + (raw.EndsWith(' ') || raw.EndsWith('\t') ? "" : " ") + canonical[b.OriginalPrefix.Length..];
 
         bool sameParent = b.OriginalPrefix.AsSpan(0, before.Index).SequenceEqual(canonical.AsSpan(0, current.Index));
         // 체크만 바꿨다면 원문에 반복해서 쓴 번호와 체크박스 뒤의 공백도 그대로 둔다.
         if (sameParent && original.Groups["task"] is { Success: true } task && current.Groups["task"].Success &&
+            before.Groups["bullet"].Value == current.Groups["bullet"].Value &&
             before.Groups["number"].Value == current.Groups["number"].Value && !StartNumberChanged(b, b.Markers[^1], original))
             return raw[..task.Index] + current.Groups["task"].Value + raw[(task.Index + 1)..];
 
         // 항목을 이동했으면 부모의 실제 본문 폭에 맞춰 계산한 들여쓰기를 쓴다.
         string outer = sameParent ? raw[..original.Index] : first[..^current.Length];
         var gap = current.Groups["gap"];
-        var padding = original.Groups["gap"].Value;
-        return outer + canonical[current.Index..gap.Index] +
-            (padding.Length == 0 ? " " : padding) + canonical[(gap.Index + gap.Length)..];
+        string marker = canonical[current.Index..gap.Index];
+        var oldGap = original.Groups["gap"];
+        string padding = oldGap.Length == 0 ? " " : oldGap.Value;
+        if (sameParent && oldGap.Index - original.Index > marker.Length)
+            padding = ProtectSibling(doc, index, outer, marker.Length, padding);
+        return outer + marker + padding + canonical[(gap.Index + gap.Length)..];
     }
 
-    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths, bool last)
+    private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths, Document doc, int index)
     {
         bool nestedCodeSource = b.Leaf == Kind.Code && b.Source != null && b.OriginalPrefix != null;
         if (b.Path.IsEmpty && !nestedCodeSource) { output.Append(value); return; }
         var (first, rest) = Prefixes(b, widths: widths);
         string canonical = Prefixes(b).First;
         bool samePrefix = !b.Margins.IsEmpty && b.OriginalPrefix == canonical;
-        bool startsItem = b.Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true });
+        bool startsItem = b.StartsItem;
         if (startsItem)
         {
             // 글머리 폭이 줄면 다음 형제가 자식으로 바뀐다. 본문 편집과 첫 줄 여백의 유효성을 따로 판단한다.
             if (samePrefix) samePrefix = MeasureItems(b, b.Margins[0], widths);
             if (!samePrefix)
             {
-                first = EditedItemPrefix(b, canonical, first);
+                first = EditedItemPrefix(b, canonical, first, doc, index);
                 MeasureItems(b, first, widths);
             }
             rest = Prefixes(b, widths: widths, levels: b.Path.Length).Following;
         }
         bool keep = b.Source != null && samePrefix;
-        if (keep || startsItem && samePrefix) first = b.Margins[0];
+        if (keep || startsItem && samePrefix)
+        {
+            first = b.Margins[0];
+            // 별도 줄에 제목 기호를 쓰면 글머리만 있는 빈 항목이 하나 더 생긴다.
+            if (!keep && b.Leaf is >= Kind.H1 and <= Kind.H6) first = ItemPrefixLine(first);
+        }
         // 글머리로 끝나던 빈 줄에 자리 표시자를 쓸 때도 글머리 뒤에는 공백이 필요하다.
         if (b.IsList && value.Length > 0 && first is [.., not (' ' or '\t')]) first += " ";
         // 이동·붙여넣기로 여백이 바뀌면 탭의 폭이 달라지고 본문의 기호가 닫는 펜스가 될 수도 있다.
         // 원래 펜스의 기호와 정보 문자열은 유지하고 본문에는 새 여백만 붙인다.
         if (!keep && nestedCodeSource && Fence.Match(FirstLine(value)) is { Success: true } open)
             value = FencedCode(b.Text, FirstNewLine(value), open.Groups[1].Value, open.Groups[2].Value,
-                close: !last || b.UnclosedFence == null);
+                close: index + 1 < doc.Blocks.Count || b.UnclosedFence == null);
         int i = 0;
         foreach (Match line in Lines.Matches(value))
         {
@@ -803,7 +845,7 @@ public static partial class Markdown
             bool last = i == doc.Blocks.Count - 1;
             if (!last && block.Source != null && block.UnclosedFence is { } fence)
                 value += doc.NewLine + fence;
-            WriteMargins(output, block, value, widths, last);
+            WriteMargins(output, block, value, widths, doc, i);
             var left = doc.Blocks[i];
             if (last) { output.Append(left.Eol); continue; }
             var right = doc.Blocks[i + 1];
