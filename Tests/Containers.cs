@@ -217,11 +217,62 @@ static class Containers
         ConvertListsToBody();
         QuoteSeparators();
         ListRules();
+        ListCodeBlankLines();
         TaskText();
         TaskFormatting();
         TaskBlocks();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
+    }
+
+    private static void ListCodeBlankLines()
+    {
+        foreach (var (head, margin, blank, expected) in new[]
+        {
+            ("- 항목\n\n  ", "  ", "", ""),
+            ("- ", "  ", " ", ""),
+            ("- ", "  ", "      ", "    "),
+            ("- ", "  ", "\t", "  "),
+            ("- ", "  ", " \t\t", "  \t"),
+            ("- [x] 항목\n\n  ", "  ", "  \t", "\t"),
+            ("10. 항목\r\n\r\n    ", "    ", "    ", ""),
+            ("- 부모\n  - ", "    ", "\t\t", "\t"),
+            ("1. 부모\n   - ", "     ", "\t\t", "   "),
+            ("> - ", ">   ", "> \t", ""),
+            ("- > ", "  > ", "  >   ", "  "),
+            ("", "", "  \t", "  \t")
+        })
+        {
+            string nl = head.Contains('\r') ? "\r\n" : "\n";
+            string source = string.Join(nl, head + "```cs", margin + "code", blank, margin + "after", margin + "```");
+            var doc = Markdown.Read(source);
+            Eq(Markdown.Write(doc), source, "편집 전에는 탭과 빈 줄의 원문 보존");
+            var pasted = new Editor(Markdown.Read(""));
+            pasted.Paste(source);
+            RoundTrip(pasted.Doc);
+            for (int n = 0; n < 3; n++)
+            {
+                string first = "code" + new string('x', n);
+                Eq(doc.Blocks[^1].Text, $"{first}\n{expected}\nafter", "빈 줄에서 목록 들여쓰기만 제외");
+                var edit = new Editor(doc);
+                edit.Move(doc.Start(doc.Blocks.Count - 1) + first.Length);
+                edit.Insert("x");
+                RoundTrip(edit.Doc);
+                doc = Markdown.Read(Markdown.Write(edit.Doc));
+            }
+        }
+
+        var moved = new Editor(Markdown.Read("- 앞\n- 항목\n\n  ~~~\n  code\n\t\n  after\n  ~~~"));
+        moved.Move(moved.Doc.Start(1));
+        moved.Indent();
+        Eq(Markdown.Write(moved.Doc), "- 앞\n  - 항목\n\n    ~~~\n    code\n      \n    after\n    ~~~",
+            "항목 이동 시 탭에서 남은 코드 공백 두 칸과 기존 펜스 유지");
+        RoundTrip(moved.Doc);
+
+        var diagram = new Editor(Markdown.Read("- 항목\n\n  ```mermaid\n  graph TD\n\n  A-->B\n  ```"));
+        diagram.Move(diagram.Doc.Start(1));
+        diagram.ApplyMermaid("graph TD\n\n  \nA-->C");
+        RoundTrip(diagram.Doc);
     }
 
     private static void ListRules()

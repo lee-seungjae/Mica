@@ -77,12 +77,12 @@ public static partial class Markdown
         return end + (padding is >= 1 and <= 4 ? padding : 1);
     }
 
-    private static int ListIndentLength(ReadOnlySpan<char> line, int width, out int indent)
+    private static int ListIndentLength(ReadOnlySpan<char> line, int width, out int indent, int column = 0)
     {
         int cut = 0;
         indent = 0;
         while (indent < width && cut < line.Length && line[cut] is ' ' or '\t')
-            indent += line[cut++] == '\t' ? 4 - indent % 4 : 1;
+            indent += line[cut++] == '\t' ? 4 - (column + indent) % 4 : 1;
         return cut;
     }
 
@@ -111,6 +111,14 @@ public static partial class Markdown
         public string Margin => Raw[..(Raw.Length - Text.Length)];
         public bool Blank => Text.AsSpan().Trim(" \t").IsEmpty;
         public bool Closes(string marker) => ClosesFence(Text, marker, Raw.AsSpan(0, Raw.Length - Text.Length));
+
+        // 목록을 읽을 때 건너뛴 빈 줄에도 들여쓰기가 남아 있다. 경계에 걸친 탭은 남는 칸만 코드에 넣는다.
+        public string CodeText(int listIndent)
+        {
+            if (listIndent == 0 || Text.Length == 0 || !Blank) return Text;
+            int cut = ListIndentLength(Text, listIndent, out int indent, Columns(Margin));
+            return indent > listIndent ? new string(' ', indent - listIndent) + Text[cut..] : Text[cut..];
+        }
     }
 
     // 직접 입력한 소스는 본문에서 실제 편집이 일어나기 전까지 다시 직렬화하지 않는다.
@@ -168,7 +176,7 @@ public static partial class Markdown
             consumed = last + 1;
         }
 
-        void ReadRange(int begin, int end, ImmutableArray<PathStep> outer)
+        void ReadRange(int begin, int end, ImmutableArray<PathStep> outer, int listIndent = 0)
         {
             if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
                 throw new InvalidDataException("마크다운이 너무 깊이 중첩되어 있습니다.");
@@ -222,6 +230,7 @@ public static partial class Markdown
                         else if (!lazy || lines[i].Blank || Interrupts(Raw(i)) || Raw(i).Contains('|')) break;
                         i++;
                     }
+                    // 인용 기호 앞의 목록 여백은 이미 제거했으므로 빈 줄의 들여쓰기를 새로 센다.
                     ReadRange(start, i, [.. path, PathStep.Quote]);
                     continue;
                 }
@@ -255,7 +264,8 @@ public static partial class Markdown
                         i = ++next;
                         empty = false;
                     }
-                    ReadRange(start, i, [.. path, step, PathStep.Item(task.Success ? task.Value is "x" or "X" : null)]);
+                    ReadRange(start, i, [.. path, step, PathStep.Item(task.Success ? task.Value is "x" or "X" : null)],
+                        listIndent + column);
                     continue;
                 }
 
@@ -267,7 +277,8 @@ public static partial class Markdown
                     string marker = fence.Groups[1].Value;
                     int stop = i + 1;
                     while (stop < end && !lines[stop].Closes(marker)) stop++;
-                    var body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1).Select(Raw));
+                    var body = string.Join('\n', Enumerable.Range(i + 1, stop - i - 1)
+                        .Select(n => lines[n].CodeText(listIndent)));
                     block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
                         { UnclosedFence = stop == end ? marker : null };
                     i = Math.Min(stop, end - 1);
@@ -700,7 +711,8 @@ public static partial class Markdown
 
     private static void WriteMargins(StringBuilder output, Block b, string value, List<int> widths)
     {
-        if (b.Path.IsEmpty) { output.Append(value); return; }
+        bool nestedCodeSource = b.Leaf == Kind.Code && b.Source != null && b.OriginalPrefix != null;
+        if (b.Path.IsEmpty && !nestedCodeSource) { output.Append(value); return; }
         var (first, rest) = Prefixes(b, widths: widths);
         bool keep = b.Source != null && !b.Margins.IsEmpty && b.OriginalPrefix == Prefixes(b).First;
         if (b.Path.Any(s => s is { Kind: ContainerKind.Item, IsStart: true }))
@@ -722,6 +734,8 @@ public static partial class Markdown
         // 글머리로 끝나던 빈 줄에 자리 표시자를 쓸 때도 글머리 뒤에는 공백이 필요하다.
         if (keep && b.IsList && value.Length > 0 && b.Margins[0] is [.., not (' ' or '\t')])
             value = " " + value;
+        // 이동·붙여넣기로 여백을 다시 쓸 때 빈 줄에는 이전 목록의 들여쓰기가 없는 코드 내용만 쓴다.
+        var code = !keep && nestedCodeSource ? b.Text.Split('\n') : null;
         int i = 0;
         foreach (Match line in Lines.Matches(value))
         {
@@ -731,7 +745,9 @@ public static partial class Markdown
             if (!keep && i == 0 && b.Kind == Kind.Bullet && b.Marker?.Symbol == '-' &&
                 line.Groups[1].ValueSpan.TrimEnd().SequenceEqual("--"))
                 output.Append('\\');
-            output.Append(line.Value);
+            if (code != null && i > 0 && i <= code.Length && line.Groups[1].ValueSpan.Trim(" \t").IsEmpty)
+                output.Append(code[i - 1]).Append(line.Groups[2].Value);
+            else output.Append(line.Value);
             i++;
         }
     }
