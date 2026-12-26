@@ -18,13 +18,6 @@ public static partial class Markdown
         }
     }
 
-    private static Destination? LinkAt(string text, int start)
-    {
-        if (start > 0 && text[start - 1] == '!' && (start == 1 || text[start - 2] != '\\')) return null;
-        int end = FindDelimiter(text, start + 1, "]");
-        return end > start + 1 ? ReadDestination(text, end) : null;
-    }
-
     private static Destination? ImageAt(string text, int start) =>
         ImageLabel.Match(text, start) is { Success: true } label
             ? ReadDestination(text, start + label.Length - 1) : null;

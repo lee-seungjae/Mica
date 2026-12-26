@@ -31,6 +31,7 @@ if (Environment.GetEnvironmentVariable("OONMO_TEST_WEBVIEW") == "1")
     Diagrams.Native().GetAwaiter().GetResult();
 
 Checks.Run();
+InlineMarkdown.Run();
 Paragraphs.Run();
 NumberedLists.Run();
 NestedLists.Run();

@@ -84,7 +84,8 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
 }
 
 // 한 문단 안에서 원문의 줄 경계는 화면에 공백이나 줄바꿈 한 글자로 표시한다.
-// 같은 문단의 다른 줄을 편집해도 수정하지 않은 줄은 원문 그대로 보존한다.
+// 강조나 인라인 코드로 연결된 줄은 Raw에 내부 개행까지 함께 보관한다.
+// 편집과 검색·치환 모두 여는 기호와 닫는 기호 중 한쪽만 원문으로 남기지 않도록 한다.
 internal readonly record struct SourceLine(int Start, int Length, string Raw, string Eol);
 
 // 저장 전에는 원본 파일 바이트를 공유한다. 저장 후에는 문서를 옮기거나 실행 취소해도

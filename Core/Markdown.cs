@@ -231,61 +231,22 @@ public static partial class Markdown
         Block ReadParagraph(int firstLine, int lastLine, Kind kind, int column, bool paragraph)
         {
             string sourceText = Original(firstLine, lastLine);
-            var map = ImmutableArray.CreateBuilder<SourceLine>();
-            var visible = new StringBuilder();
-            var ink = ImmutableArray.CreateBuilder<Ink>();
-            int at = 0;
-            for (int line = firstLine; line <= lastLine; line++)
+            if (firstLine != lastLine)
             {
-                int firstPart = line;
-                if (line != firstLine) column = Raw(line).Length - Raw(line).AsSpan().TrimStart(" \t").Length;
-                // 목적지나 제목이 차지하는 줄은 표시 글자 사이에 공백을 넣지 않고 한 단위로 보존한다.
-                int end = at + Raw(line).Length;
-                if (line < lastLine && Raw(line).Contains("](", StringComparison.Ordinal))
-                {
-                    int stop = FindDelimiter(sourceText, at + column, "\n");
-                    if (stop < 0) stop = sourceText.Length;
-                    while (end < stop)
-                    {
-                        end += Eol(line).Length;
-                        line++;
-                        end += Raw(line).Length;
-                    }
-                }
-                string raw = sourceText[at..end];
-                string part = raw[column..];
-                if (kind != Kind.Body && ClosingHashes.Match(part) is { Success: true } hashes)
-                    part = part[..hashes.Index].TrimEnd(' ', '\t');
-                bool more = line < lastLine, hard = false;
-                if (more)
-                {
-                    hard = part.EndsWith("  ", StringComparison.Ordinal);
-                    part = part.TrimEnd(' ', '\t');
-                    if (!hard && part.EndsWith('\\') && (part.Length - part.TrimEnd('\\').Length) % 2 == 1)
-                    {
-                        part = part[..^1];
-                        hard = true;
-                    }
-                }
-                var offsets = LineOffsets(firstPart).At(column);
-                if (images.Enabled && line > firstPart)
-                    offsets = images.ForLines(lines, firstPart, line).At(column);
-                var content = kind == Kind.Body && paragraph && part.Trim(' ', '\t') == SpaceEntity && !more && map.Count == 0
-                    ? Rich.Plain("") : Parse(part, default, 0, offsets);
-                if (more && content.Text.EndsWith('\n'))
-                {
-                    content = content.Slice(0, content.Length - 1);
-                    hard = true;
-                }
-                if (more || map.Count > 0) map.Add(new(visible.Length, content.Length, raw, more ? Eol(line) : ""));
-                visible.Append(content.Text);
-                ink.AddRange(content.Styles);
-                if (!more) break;
-                visible.Append(hard ? '\n' : ' ');
-                ink.Add(default);
-                at = end + Eol(line).Length;
+                // 링크 제목과 코드의 공백·개행을 보존하려면 문단을 해석하기 전에 줄을 다듬지 않는다.
+                var sourceMap = new ParagraphSource(sourceText);
+                var offsets = images.Enabled ? images.ForLines(lines, firstLine, lastLine) : default;
+                var content = Parse(sourceText, default, 0, offsets, sourceMap);
+                sourceMap.Boundary(sourceText.Length, content.Length, 0);
+                return new(kind, content, "", sourceText) { Lines = sourceMap.Groups.ToImmutable() };
             }
-            return new(kind, new Rich(visible.ToString(), ink.ToImmutable()), "", sourceText) { Lines = map.ToImmutable() };
+
+            string text = sourceText[column..];
+            if (kind != Kind.Body && ClosingHashes.Match(text) is { Success: true } hashes)
+                text = text[..hashes.Index].TrimEnd(' ', '\t');
+            var single = kind == Kind.Body && paragraph && text.Trim(' ', '\t') == SpaceEntity
+                ? Rich.Plain("") : Parse(text, default, 0, LineOffsets(firstLine).At(column));
+            return new(kind, single, "", sourceText);
         }
 
         int ReadRange(int begin, int end, ImmutableArray<PathStep> outer, int listIndent = 0,
@@ -482,321 +443,6 @@ public static partial class Markdown
 
     private static bool StartsWithPipe(string line) =>
         line.AsSpan(0, Math.Min(line.Length, 4)).TrimStart(' ') is ['|', ..];
-
-    // cmark-gfm은 공백과 유니코드 구두점 외에 ASCII 기호만 경계로 본다.
-    // 이모지나 ∑, ₩ 같은 기호에 바로 붙은 밑줄은 글자로 남긴다.
-    internal static bool EmphasisBoundary(string text, int outside)
-    {
-        if ((uint)outside >= (uint)text.Length) return true;
-        if (outside > 0 && char.IsSurrogatePair(text, outside - 1)) outside--;
-        return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) ||
-            char.IsAscii(text[outside]) && char.IsSymbol(text[outside]);
-    }
-
-    // 별표 묶음 안쪽이 구두점이면 바깥쪽도 구두점이나 공백, 문장 경계여야 한다.
-    internal static bool AsteriskFlanks(string text, int outside, int inside) =>
-        (uint)inside < (uint)text.Length && !char.IsWhiteSpace(text[inside]) &&
-        (!EmphasisBoundary(text, inside) || EmphasisBoundary(text, outside));
-
-    // **+**로 **다음**처럼 앞의 별표가 닫히지 않으면 뒤의 강조부터 짝을 짓는다.
-    private static Dictionary<int, (int Close, int Width)> MatchAsterisks(string text, int start)
-    {
-        var pairs = new Dictionary<int, (int Close, int Width)>();
-        var openings = new List<(int End, int Remaining, int Length, bool CanClose)>();
-        for (int i = start; i >= 0;)
-        {
-            int end = i + 1;
-            while (end < text.Length && text[end] == '*') end++;
-            bool canOpen = AsteriskFlanks(text, i - 1, end);
-            bool canClose = AsteriskFlanks(text, end, i - 1);
-            int close = i;
-            for (int k = openings.Count - 1; canClose && k >= 0 && close < end; k--)
-            {
-                var open = openings[k];
-                // 양쪽 역할이 가능한 묶음에는 GFM의 3의 배수 규칙을 적용한다.
-                if ((open.CanClose || canOpen) && (open.Length + end - i) % 3 == 0 && open.Length % 3 != 0)
-                    continue;
-                int width = Math.Min(open.Remaining, end - close);
-                pairs.Add(open.End - width, (close, width));
-                close += width;
-                openings.RemoveRange(k, openings.Count - k);
-                if (open.Remaining > width)
-                    openings.Add((open.End - width, open.Remaining - width, open.Length, open.CanClose));
-            }
-            if (canOpen && close < end) openings.Add((end, end - close, end - i, canClose));
-            i = FindDelimiter(text, end, "*");
-        }
-        return pairs;
-    }
-
-    public static Rich Parse(string text, Ink parent = default, int depth = 0) => Parse(text, parent, depth, default);
-
-    private static Rich Parse(string text, Ink parent, int depth, ImageOffsets images)
-    {
-        // 서식이나 링크가 공백 사이에서 열리고 닫힐 수 있으므로 표시할 글자를 모두 읽고 판단한다.
-        // 원문에 직접 들어 있던 줄 바꿈 방지 공백과 코드 안의 글자는 변환 대상에서 뺀다.
-        List<int>? entities = text.Contains(SpaceEntity, StringComparison.Ordinal) ? [] : null;
-        var result = ParseInline(text, parent, depth, entities, 0, images);
-        if (parent.Link == null && text.Contains(@"\&", StringComparison.Ordinal))
-            result = RestorePlainUrls(result);
-        if (entities is not { Count: > 0 }) return result;
-        var chars = result.Text.ToCharArray();
-        foreach (int i in entities)
-        {
-            // 앞에서 복원한 공백도 이웃이므로 예전 파일의 연속된 선두 엔티티까지 복원된다.
-            if (i == 0 || chars[i - 1] is ' ' or '\n' || i + 1 == chars.Length || chars[i + 1] is ' ' or '\n')
-                chars[i] = ' ';
-        }
-        return result with { Text = new string(chars) };
-    }
-
-    // 문자 참조와 경계를 나누려고 저장한 링크는 다시 평문으로 편집한다.
-    // 표시 범위와 목적지가 자동 인식 결과와 정확히 같을 때만 서식을 걷어 낸다.
-    private static Rich RestorePlainUrls(Rich rich)
-    {
-        ImmutableArray<Ink>.Builder? styles = null;
-        foreach (var (start, end, ink) in rich.Runs())
-        {
-            if (ink.Target is not { Title: null } target || ink.Has(Mark.Code) ||
-                !target.AutoLink && !rich.Text.AsSpan(start).StartsWith("www.")) continue;
-            var plain = ink with { Target = null };
-            int limit = end;
-            while (limit < rich.Length && !char.IsWhiteSpace(rich.Text[limit]) && rich.Styles[limit] == plain) limit++;
-            if (limit == end || PlainUrl.At(rich.Text, start, limit) is not { TrailingReference: true } url ||
-                url.End != end || url.Address != target.Url || PlainUrl.WebAddress(url.Address) == null) continue;
-            styles ??= rich.Styles.ToBuilder();
-            for (int i = start; i < end; i++) styles[i] = plain;
-        }
-        return styles == null ? rich : rich with { Styles = styles.ToImmutable() };
-    }
-
-    // 짝이 없는 서식 기호는 문자 그대로 두고 인라인 코드 안의 서식은 해석하지 않는다.
-    private static Rich ParseInline(string text, Ink parent, int depth, List<int>? entities, int offset,
-        ImageOffsets images)
-    {
-        if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
-        var value = new StringBuilder();
-        var styles = ImmutableArray.CreateBuilder<Ink>();
-        Dictionary<int, (int Close, int Width)>? asterisks = null;
-        void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
-        void Nested(int start, string body, Ink ink) =>
-            Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start)));
-        for (int i = 0; i < text.Length;)
-        {
-            char c = text[i];
-            if (parent.Link == null && PlainUrl.At(text, i, text.Length, source: true) is { } url)
-            {
-                value.Append(text, i, url.LiteralEnd - i);
-                while (i < url.LiteralEnd) { styles.Add(parent); i++; }
-                continue;
-            }
-            if (c == '\\' && i + 1 < text.Length && Escapable.Contains(text[i + 1]))
-                c = text[++i];
-            else if (c == '<' && parent.Link == null && AutoLinkAt(text, i) is { } auto)
-            {
-                Add(Rich.Plain(auto.Url, parent with { Target = auto }));
-                i += auto.SourceLength + 2;
-                continue;
-            }
-            else if (c == '<' && BreakTag.Match(text, i) is { Success: true } tag)
-            {
-                c = '\n';
-                i += tag.Length - 1;
-            }
-            else if (c == '<' && MarkTag.Match(text, i) is { Success: true } open && !open.Groups["closing"].Success)
-            {
-                string name = open.Groups["name"].Value;
-                string close = $"</{name}>";
-                int start = i + open.Length;
-                int end = FindDelimiter(text, start, close);
-                if (end >= start)
-                {
-                    var mark = name switch { "strong" => Mark.Bold, "em" => Mark.Italic, _ => Mark.Strike };
-                    Nested(start, text[start..end], parent.Set(mark, true));
-                    i = end + close.Length;
-                    continue;
-                }
-            }
-            else if (c == '&' && text.AsSpan(i).StartsWith(TabEntity))
-            {
-                c = '\t';
-                i += TabEntity.Length - 1;
-            }
-            else if (c == '&' && text.AsSpan(i).StartsWith(SpaceEntity))
-            {
-                entities?.Add(offset + value.Length);
-                c = '\u00a0';
-                i += SpaceEntity.Length - 1;
-            }
-            else if (c == '<' && ReadImageTag(text, i, out int length, images) is { } htmlImage)
-            {
-                Add(htmlImage.AsRich(parent));
-                i += length;
-                continue;
-            }
-            else if (c == '!' && ImageAt(text, i) is { } image)
-            {
-                string alt = Regex.Replace(text[(i + 2)..image.LabelEnd], @"\\([\\\[\]*_`~<&])", "$1");
-                images.Add(image.Angled ? image.Start - 1 : image.Start, image.Angled ? image.Length + 2 : image.Length);
-                var path = image.Read(text);
-                Add(new DocumentImage(alt, path.Url)
-                {
-                    Title = path.Title ?? "", SourceTarget = path.SourceUrl, Angled = path.Angled
-                }.AsRich(parent));
-                i = image.End;
-                continue;
-            }
-            else if (c == '[' && LinkAt(text, i) is { } link)
-            {
-                Nested(i + 1, text[(i + 1)..link.LabelEnd], parent with { Target = link.Read(text) });
-                i = link.End;
-                continue;
-            }
-            else if (c == '*')
-            {
-                asterisks ??= MatchAsterisks(text, i);
-                if (asterisks.TryGetValue(i, out var pair))
-                {
-                    var mark = pair.Width == 1 ? Mark.Italic : pair.Width % 2 == 0 ? Mark.Bold : Mark.Bold | Mark.Italic;
-                    int start = i + pair.Width;
-                    Nested(start, text[start..pair.Close], parent.Set(mark, true));
-                    i = pair.Close + pair.Width;
-                    continue;
-                }
-            }
-            else if (c is '_' or '~' or '`')
-            {
-                int n = 1;
-                while (i + n < text.Length && text[i + n] == c) n++;
-                if (c == '_' && !EmphasisBoundary(text, i - 1))
-                {
-                    // 두 번째 밑줄부터 다시 여는 기호로 해석하지 않도록 묶음 전체를 넘긴다.
-                    value.Append('_', n);
-                    for (int k = 0; k < n; k++) styles.Add(parent);
-                    i += n;
-                    continue;
-                }
-                int width = c == '`' ? n : Math.Min(n, c == '~' ? 2 : 3);
-                if (c == '~' && width < 2) width = 0;
-                bool found = false;
-                for (; width > 0; width--)
-                {
-                    if ((c == '~' || c == '`') && width != n) break;
-                    int start = i + width;
-                    if (start >= text.Length || (c != '`' && char.IsWhiteSpace(text[start]))) break;
-                    int end = FindDelimiter(text, start, text.Substring(i, width));
-                    if (end <= start) continue;
-                    var flag = c == '`' ? Mark.Code : c == '~' ? Mark.Strike :
-                        width == 3 ? Mark.Bold | Mark.Italic : width == 2 ? Mark.Bold : Mark.Italic;
-                    string body = text[start..end];
-                    if (flag == Mark.Code && HasCodePadding(body))
-                        body = body[1..^1];
-                    Nested(start, body, parent.Set(flag, true));
-                    i = end + width;
-                    found = true;
-                    break;
-                }
-                if (found) continue;
-            }
-            value.Append(c);
-            styles.Add(parent);
-            i++;
-        }
-        return new(value.ToString(), styles.ToImmutable());
-    }
-
-    // GFM은 일반 공백(U+0020)만으로 된 코드가 아니면 양끝의 일반 공백을 한 칸씩 걷어 낸다.
-    // 탭이나 줄 바꿈 방지 공백도 코드 내용이므로 읽기와 쓰기에 같은 기준을 적용한다.
-    private static bool HasCodePadding(string text) =>
-        text.StartsWith(' ') && text.EndsWith(' ') && !text.AsSpan().Trim(' ').IsEmpty;
-
-    // 인라인 코드 안에서는 역슬래시도 문자 그대로 읽고, 길이가 같은 백틱 묶음만 짝으로 인정한다.
-    private static int FindCodeClose(string text, int start, int width)
-    {
-        for (int i = start; i < text.Length;)
-        {
-            int next = text.AsSpan(i).IndexOfAny('`', '\r', '\n');
-            if (next < 0 || text[i + next] != '`') return -1;
-            i += next;
-            int end = i + 1;
-            while (end < text.Length && text[end] == '`') end++;
-            if (end - i == width) return i;
-            i = end;
-        }
-        return -1;
-    }
-
-    private static int FindDelimiter(string text, int start, string token)
-    {
-        if (token[0] == '`') return FindCodeClose(text, start, token.Length);
-        for (int j = start; j < text.Length; j++)
-        {
-            // 문단을 미리 훑을 때 링크와 이미지가 소비한 개행만 건너뛴다.
-            if (text[j] is '\r' or '\n') return token[0] == '\n' ? j : -1;
-            // 주소 속 기호는 바깥 서식을 닫지 않는다. 주소 바로 뒤의 닫는 기호는 남겨 둔다.
-            if (token[0] is '*' or '_' or '~' or '\n' && PlainUrl.At(text, j, text.Length, source: true) is { } url)
-            {
-                j = url.End - 1;
-                continue;
-            }
-            // 역슬래시 두 개는 문자 하나이므로 그 뒤의 닫는 기호는 유효하다.
-            if (text[j] == '\\' && j + 1 < text.Length && Escapable.Contains(text[j + 1]))
-            {
-                j++;
-                continue;
-            }
-            if (text[j] == '<' && AutoLinkAt(text, j) is { } auto)
-            {
-                j += auto.SourceLength + 1;
-                continue;
-            }
-            // 이미지 안의 대괄호나 별표는 바깥 링크와 서식을 닫지 않는다.
-            if (text[j] == '<' && ReadImageTag(text, j, out int length) != null)
-            {
-                j += length - 1;
-                continue;
-            }
-            if (text[j] == '!' && ImageAt(text, j) is { } image)
-            {
-                j = image.End - 1;
-                continue;
-            }
-            // 링크의 표시 글자나 제목 안에 있는 기호는 바깥 서식을 닫지 않는다.
-            if (token[0] != ']' && text[j] == '[' && LinkAt(text, j) is { } link)
-            {
-                j = link.End - 1;
-                continue;
-            }
-            if (text[j] == '`')
-            {
-                int ticks = 1;
-                while (j + ticks < text.Length && text[j + ticks] == '`') ticks++;
-                // 코드에 들어 있는 별표나 닫는 태그가 바깥 서식을 끝내지 않도록 건너뛴다.
-                int close = FindCodeClose(text, j + ticks, ticks);
-                j = (close >= 0 ? close : j) + ticks - 1;
-                continue;
-            }
-            if (text[j] != token[0] || !text.AsSpan(j).StartsWith(token, StringComparison.Ordinal)) continue;
-            if (token[0] is '<' or ']' or '*') return j;
-            int end = j + token.Length;
-            if (token[0] == '_')
-            {
-                int runEnd = end;
-                while (runEnd < text.Length && text[runEnd] == '_') runEnd++;
-                if (char.IsWhiteSpace(text[j - 1]) || !EmphasisBoundary(text, runEnd))
-                {
-                    j = runEnd - 1;
-                    continue;
-                }
-            }
-            if (char.IsWhiteSpace(text[j - 1])) continue;
-            if (token.Length == 1 && end < text.Length && text[end] == token[0]) { j++; continue; }
-            if (token.Length == 2 && end < text.Length && text[end] == token[0] &&
-                text.AsSpan(start, j - start).Contains(token[0])) return j + 1;
-            return j;
-        }
-        return -1;
-    }
 
     // 첫 줄에는 새 항목의 기호를, 그 뒤에는 같은 폭의 들여쓰기를 쓴다.
     private static (string First, string Following) Prefixes(Block b, int? levels = null, List<int>? widths = null)
@@ -1163,6 +809,13 @@ public static partial class Markdown
 
     internal static bool NeedsParagraphGap(Block left, Block right)
     {
+        // 한 서식이 여러 줄을 감싸도 블록 사이의 간격은 맞닿은 실제 두 줄로 판단한다.
+        static string FirstLine(string text)
+        {
+            int end = text.AsSpan().IndexOfAny('\r', '\n');
+            return end < 0 ? text : text[..end];
+        }
+
         // 앞 인용의 빈 줄이 이미 문단을 끝냈으면 바깥 목록을 넓힐 필요가 없다.
         if (right.Path.Shared() == right.Path.Length && OuterGapStart(left, right.Path.Length) > 0) return false;
         if (left.Leaf == Kind.Body && right is { IndentedCode: true, Source: not null } &&
@@ -1175,7 +828,7 @@ public static partial class Markdown
             // 원문이 있는 표를 붙여넣어도 같은 목록·인용 안의 다음 문단이 표 행으로 읽히면 빈 줄이 필요하다.
             return right.Leaf == Kind.Body && left.Path.Length == right.Path.Length + 1 &&
                 right.Path.Shared() == right.Path.Length &&
-                TableBodyFields(right.Lines.IsEmpty ? right.Source : right.Lines[0].Raw) != null;
+                TableBodyFields(FirstLine(right.Source)) != null;
         }
         // 독립된 img 태그로 시작한 HTML 블록이 같은 컨테이너의 다음 제목이나 목록을 삼키지 않게 한다.
         if (left.IsImageParagraph && right.Path.Shared() == left.Path.Length &&
@@ -1193,8 +846,8 @@ public static partial class Markdown
         }
         if (left.Leaf != Kind.Body) return false;
         if (left.Source == null || right.Source == null) return true;
-        return Continues(left.Lines.IsEmpty ? left.Source : left.Lines[^1].Raw,
-            right.Lines.IsEmpty ? right.Source : right.Lines[0].Raw);
+        int last = left.Source.AsSpan().LastIndexOfAny('\r', '\n') + 1;
+        return Continues(left.Source[last..], FirstLine(right.Source));
     }
 
     private static string Serialize(Block b, string nl)
@@ -1249,14 +902,14 @@ public static partial class Markdown
     private static void WriteInline(StringBuilder output, Rich value, string nl, Block block)
     {
         var kind = block.Leaf;
-        int start = 0;
-        while (start < value.Length)
+        bool CanBreak(int at) => at > 0 && at + 1 < value.Length &&
+            kind is not (>= Kind.H1 and <= Kind.H6) &&
+            !char.IsWhiteSpace(value.Text[at - 1]) && !char.IsWhiteSpace(value.Text[at + 1]);
+
+        void WriteLine(string part, bool continuation, bool last)
         {
-            int end = value.Text.IndexOf('\n', start);
-            if (end < 0) end = value.Length;
-            string part = Inline(value.Slice(start, end - start), kind);
             // 사용자가 쓴 마지막 # 묶음을 제목의 닫는 기호로 읽지 않도록 한다.
-            if (kind is >= Kind.H1 and <= Kind.H6 && end == value.Length &&
+            if (kind is >= Kind.H1 and <= Kind.H6 && last &&
                 ClosingHashes.Match(part) is { Success: true } hashes)
                 part = part.Insert(hashes.Index, "\\");
             // 강제 줄바꿈 뒤의 본문이나 목록·인용 안의 글자가 새 블록으로 해석되지 않게 한다.
@@ -1267,16 +920,39 @@ public static partial class Markdown
                 part = part.Insert(at, "\\");
             }
             // 앞줄을 제목이나 표 머리글로 바꾸는 밑줄도 보호한다. 앞줄이 보존한 원문일 수 있다.
-            bool continuationLine = start > 0 || output.Length > 0 && output[^1] is '\n' or '\r';
+            bool continuationLine = continuation || output.Length > 0 && output[^1] is '\n' or '\r';
             if ((kind == Kind.Body && part.StartsWith('|')) || (continuationLine && Underline.IsMatch(part)))
                 output.Append('\\');
             output.Append(part);
+        }
+
+        int start = 0;
+        while (start < value.Length)
+        {
+            int end = value.Text.IndexOf('\n', start);
+            // 강조가 강제 개행을 감싸면 기호도 두 줄을 함께 감싸도록 쓴다.
+            while (CanBreak(end) && value.Styles[end].Marks != Mark.Plain &&
+                value.Styles[end].Link == null && !value.Styles[end].Has(Mark.Code))
+                end = value.Text.IndexOf('\n', end + 1);
+            if (end < 0) end = value.Length;
+            string part = Inline(value.Slice(start, end - start), kind);
+            int cursor = 0;
+            // 링크·이미지의 제목에 포함된 원문 개행에는 강제 개행용 공백을 붙이지 않는다.
+            var scanner = value.Text.AsSpan(start, end - start).Contains('\n') ? new InlineScanner(part) : null;
+            while (scanner != null)
+            {
+                int at = scanner.FindDelimiter(cursor, "\n");
+                if (at < 0) break;
+                WriteLine(part[cursor..at], start > 0 || cursor > 0, false);
+                output.Append("  ").Append(nl);
+                cursor = at + 1;
+            }
+            WriteLine(part[cursor..], start > 0 || cursor > 0, end == value.Length);
             if (end == value.Length) break;
             int next = end + 1;
             while (next < value.Length && value.Text[next] == '\n') next++;
             // 같은 마크다운 블록 안에서 줄바꿈 앞뒤에 글자가 있을 때만 공백 두 칸을 쓴다.
-            if (end > start && !char.IsWhiteSpace(value.Text[end - 1]) && next == end + 1 && next < value.Length &&
-                kind is not (>= Kind.H1 and <= Kind.H6) && !char.IsWhiteSpace(value.Text[next]))
+            if (CanBreak(end))
                 output.Append("  ").Append(nl);
             else
                 for (int i = end; i < next; i++) output.Append("<br>");
@@ -1423,21 +1099,43 @@ public static partial class Markdown
             }
             active = next;
         }
-        foreach (var (a, z, ink) in InlineRuns(TrimMarkEdges(rich)))
+        bool multiline = rich.Text.Contains('\n');
+        int linkEnd = 0;
+        Mark outside = Mark.Plain;
+        rich = TrimMarkEdges(rich);
+        foreach (var (a, z, ink) in InlineRuns(rich))
         {
             var marks = new List<(string, string)>();
+            void AddMarks(Mark flags)
+            {
+                if (flags.HasFlag(Mark.Bold)) marks.Add(("**", "**"));
+                if (flags.HasFlag(Mark.Italic)) marks.Add(("_", "_"));
+                if (flags.HasFlag(Mark.Strike)) marks.Add(("~~", "~~"));
+            }
             string s = rich.Text[a..z];
             // 표시 글자와 주소가 달라졌거나 일부에만 서식이 있으면 일반 링크로 둘 다 보존한다.
             string? autoUrl = ink.Target is { AutoLink: true } auto && auto.Url == s && !ink.Has(Mark.Code)
                 ? auto.SourceUrl ?? ProtectReferences(auto.Url) : null;
             if (autoUrl == null && ink.Target is { } target)
             {
+                // 강제 개행에 걸친 강조를 링크 직후에 다시 열면 개행 앞에 기호만 남는다.
+                // 표시 글자 전체와 이웃이 공유하는 강조는 링크 바깥에서 이어 쓴다.
+                if (multiline && a >= linkEnd)
+                {
+                    linkEnd = z;
+                    outside = ink.Marks;
+                    while (linkEnd < rich.Length && rich.Styles[linkEnd].SharesTarget(target))
+                        outside &= rich.Styles[linkEnd++].Marks;
+                    var adjacent = a > 0 ? rich.Styles[a - 1].Marks : Mark.Plain;
+                    if (linkEnd < rich.Length) adjacent |= rich.Styles[linkEnd].Marks;
+                    outside &= adjacent;
+                }
+                AddMarks(outside);
                 string destination = WriteDestination(target.Url, target.SourceUrl, target.Angled, target.Title, singleLine);
                 marks.Add(("[", "](" + destination + ")"));
+                AddMarks(ink.Marks & ~outside);
             }
-            if (ink.Has(Mark.Bold)) marks.Add(("**", "**"));
-            if (ink.Has(Mark.Italic)) marks.Add(("_", "_"));
-            if (ink.Has(Mark.Strike)) marks.Add(("~~", "~~"));
+            else AddMarks(ink.Marks);
             Update(marks);
             output.Clear();
             if (autoUrl != null) output.Append('<').Append(autoUrl).Append('>');

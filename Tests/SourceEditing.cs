@@ -111,6 +111,7 @@ internal static class SourceEditing
             "# 사진  ![바다](<old.png> '설명') ##",
             "> - **[![사진](old.png)](https://example.org)**",
             "첫 줄  \r\n   <img width='120' src=\"old.png\" alt='예시'>",
+            "> - **첫 줄\r\n>   `![예시](old.png)\n>   코드` [![사진](old.png)](https://example.org)**",
             "| 제목 | 사진 |\n|---|---|\n| 셀 | A\\|B ![가](old.png) |",
             "`![코드](old.png)` [링크](old.png)  ![사진](old.png)"
         })
