@@ -54,7 +54,7 @@ static class FileSafety
             using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, document);
             using var archive = new ZipArchive(memory, ZipArchiveMode.Read);
             var restored = RecoveryFormat.Read(archive);
-            Eq(Markdown.Write(restored), raw, "표 구분선, 목록 원문, 코드 펜스, 줄 끝 복원");
+            Eq(Markdown.WriteSource(restored), raw, "표 구분선, 목록 원문, 코드 펜스, 줄 끝 복원");
             Eq(restored.Blocks.SelectMany(b => b.Content.Images()).Single().Image,
                 document.Blocks.SelectMany(b => b.Content.Images()).Single().Image, "그림 제목, 너비와 기준 문서 복원");
             Eq(restored.Blocks.SelectMany(b => b.Content.Styles).SequenceEqual(

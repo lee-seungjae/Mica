@@ -178,6 +178,20 @@ internal static class SourceEditing
         window.Click("BodyMode");
         Eq(editor.Doc.Blocks[0].Kind, Kind.H2, "본문으로 돌아올 때 붙여넣은 제목 변환");
 
+        const string open = "~~~~cs\r\n코드\r\n\r\n";
+        dialogs.NextOpen = new MemoryFile("미완성.md", open);
+        model.LoadFixture();
+        window.Click("SourceMode");
+        key(PhysicalKey.KeyS, ctrl);
+        Eq(Encoding.UTF8.GetString(dialogs.NextOpen.ReadAllBytes()), open, "소스 저장은 미완성 펜스 유지");
+        window.Click("BodyMode");
+        key(PhysicalKey.KeyS, ctrl);
+        Eq(Encoding.UTF8.GetString(dialogs.NextOpen.ReadAllBytes()), open + "~~~~\r\n", "편집하지 않은 본문도 펜스 닫기");
+        window.Click("SourceMode");
+        Eq(Markdown.Write(model.Editor.Doc), open + "~~~~\r\n", "저장 후 소스에 닫는 펜스 반영");
+        Eq((model.Dirty, model.Editor.CanUndo), (false, false), "펜스 저장은 새 편집이 아님");
+        window.Click("BodyMode");
+
         var longText = string.Join("\n\n", Enumerable.Range(0, 100).Select(i => $"문단 {i} **내용**"));
         dialogs.NextOpen = new MemoryFile("긴 문서.md", longText);
         window.Model.LoadFixture();

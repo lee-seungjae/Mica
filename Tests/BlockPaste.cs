@@ -170,7 +170,7 @@ static class BlockPaste
 
         var end = Type("앞");
         end.Paste(source);
-        Check(end, $"앞\n\n{source}");
+        Check(end, $"앞\n\n{source}\n```");
         end.Enter(after: true);
         end.Insert("뒤");
         Check(end, $"앞\n\n{source}\n```\n\n뒤");
@@ -181,7 +181,20 @@ static class BlockPaste
         copy.Move(0);
         copy.Paste(original.CopySelection());
         Check(copy, $"{source}\n```\n\n뒤");
-        Check(original, source);
+        Check(original, source + "\n```");
+
+        foreach (string tail in new[] { "", "\n", "\n\n", "\n\n\n" })
+        {
+            string clip = "~~~~js\n코드" + tail;
+            var pasted = Type("");
+            pasted.Paste(clip);
+            Check(pasted, (tail.Length == 0 ? clip : clip[..^1]) + "\n~~~~");
+            Eq(pasted.Doc.Text, Markdown.Read(clip).Text, "열린 펜스 끝의 코드 빈 줄 유지");
+        }
+        const string raw = "__앞__\r\n\n> ~~~~\n> 코드\n> \n\n-   ```cs\r\n    뒤";
+        const string closed = "__앞__\r\n\n> ~~~~\n> 코드\n> \r\n> ~~~~\n\n-   ```cs\r\n    뒤\r\n    ```";
+        Check(new(Markdown.ReadFile(raw)), closed);
+        Eq(Markdown.Write(Markdown.ReadFile(closed)), closed, "이미 닫힌 펜스와 혼합 개행 유지");
     }
 
     private static void TableBoundaries()

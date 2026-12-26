@@ -182,7 +182,7 @@ public static partial class Markdown
 
     internal static Document ReadFragment(string source) => Read(source, default, false);
 
-    private static Document Read(string source, ImageOffsets images, bool document = true)
+    private static Document Read(string source, ImageOffsets images, bool document = true, List<int>? fenceEnds = null)
     {
         string newline = Regex.Match(source, @"\r\n|\n|\r").Value;
         if (newline == "") newline = "\n";
@@ -349,6 +349,7 @@ public static partial class Markdown
                     block = new(Kind.Code, Rich.Plain(body), "", Language: fence.Groups[2].Value.Trim())
                         { UnclosedFence = stop == end ? marker : null };
                     i = Math.Min(stop, end - 1);
+                    if (stop == end) fenceEnds?.Add(lines[i].Start + lines[i].Raw.Length);
                 }
                 else if (!taskLine && i + 1 < end && ReadTable(Raw, Eol, end, ref i, blocks, images.Enabled ? LineOffsets : null))
                 {
@@ -956,7 +957,39 @@ public static partial class Markdown
         return b;
     }
 
-    public static string Write(Document doc)
+    // 코드 마지막의 빈 줄도 본문이다. 블록 사이의 개행을 붙이기 전에 펜스를 닫는다.
+    public static Document CloseFences(Document doc)
+    {
+        if (doc.IsSource || !doc.Blocks.Any(b => b.Source != null && b.UnclosedFence != null)) return doc;
+        var blocks = doc.Blocks.ToBuilder();
+        var ends = new List<int>();
+        var widths = new List<int>();
+        // 원문이 남아 있으면 펜스만 끼워 넣어 혼합 개행과 다른 블록의 표기를 보존한다.
+        string? raw = doc.Verbatim;
+        if (raw != null) Read(raw, default, fenceEnds: ends);
+        var output = new StringBuilder();
+        int cursor = 0, index = 0;
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var b = blocks[i];
+            if (raw != null && b.InList && !b.Margins.IsEmpty) MeasureItems(b, b.Margins[0], widths);
+            if (b.Source == null || b.UnclosedFence is not { } fence) continue;
+            blocks[i] = b with { Source = b.Source + doc.NewLine + fence, UnclosedFence = null };
+            if (raw == null) continue;
+            int end = ends[index++];
+            var rest = Prefixes(b, b.Path.Length, widths).Following;
+            output.Append(raw, cursor, end - cursor).Append(doc.NewLine).Append(rest).Append(fence);
+            cursor = end;
+        }
+        return new Document(blocks.ToImmutable(), doc.NewLine, doc.Preamble)
+        {
+            Verbatim = raw == null ? null : output.Append(raw, cursor, raw.Length - cursor).ToString()
+        };
+    }
+
+    public static string Write(Document doc) => WriteSource(CloseFences(doc));
+
+    public static string WriteSource(Document doc)
     {
         if (doc.IsSource) return string.Concat(doc.Blocks.Select(b => b.Text + b.Eol));
         if (doc.Verbatim != null) return doc.Verbatim;

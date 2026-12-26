@@ -156,10 +156,12 @@ public sealed partial class MainWindowViewModel
                     throw new FileConflictException(version);
             }
 
+            bool sourceMode = Editor.SourceMode;
             var original = Editor.BodyDocument;
             var bound = ImageStore.Bind(original, file?.Directory != null ? file : target);
             var snapshot = await ImageStore.Prepare(bound, target);
-            var data = Utf8.GetBytes((bom ? "\uFEFF" : "") + Markdown.Write(snapshot));
+            if (!sourceMode) snapshot = Markdown.CloseFences(snapshot);
+            var data = Utf8.GetBytes((bom ? "\uFEFF" : "") + Markdown.WriteSource(snapshot));
             if (target.LocalPath is { } destination)
                 version = await LocalDocument.Save(destination, data, version);
             else
@@ -171,7 +173,7 @@ public sealed partial class MainWindowViewModel
                 await stream.FlushAsync();
             }
             SetFile(target, snapshot, version);
-            Editor.AcceptImagePaths(original, snapshot);
+            Editor.AcceptSavedDocument(original, snapshot);
             recovery?.Track(Editor, Dirty, name, file?.LocalPath, bom);
             status = "저장 완료";
             Changed(nameof(FileName));

@@ -200,8 +200,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         Apply(Snapshot with { Doc = Doc.Change(index, 1, edited) });
     }
 
-    // 디스크에 기록한 경로를 반영하되 저장 자체는 편집 기록을 만들지 않는다.
-    public void AcceptImagePaths(Document original, Document written)
+    // 디스크에 기록한 이미지 경로와 닫는 펜스를 반영하되 저장 자체는 편집 기록을 만들지 않는다.
+    public void AcceptSavedDocument(Document original, Document written)
     {
         if (!IsCurrent(original) || ReferenceEquals(original, written) || written.Text != original.Text) return;
         var state = InMode(Snapshot, false) with { Doc = written };

@@ -76,7 +76,7 @@ public sealed partial class Editor
             }
         }
         var prepared = blocks.ToImmutable();
-        string raw = Markdown.Write(ReferenceEquals(prepared, body.Blocks) ? body :
+        string raw = Markdown.WriteSource(ReferenceEquals(prepared, body.Blocks) ? body :
             new Document(prepared, body.NewLine, body.Preamble));
         return Document.SourceLines(SplitSource(raw, ""), body.NewLine, [.. images.Values]);
     }
