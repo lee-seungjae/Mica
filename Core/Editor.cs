@@ -312,6 +312,15 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         if (doc.Blocks[range.First].Cell != null || doc.Blocks[range.Last].Cell != null)
             return ReplaceCells(range.First, range.From, range.Last, range.To,
                 Rich.Plain(text, lineBreak ? default : Style));
+        // 길이가 0인 구분선도 같은 항목의 다른 블록과 함께 잘라내면 선택에 포함된다.
+        // 양 끝의 빈 조각으로 남기면 제자리에 붙여넣을 때 구분선이 중복된다.
+        if (HasSelection && text.Length == 0 && i < j && a == 0 && b == last.Length &&
+            (first.Kind == Kind.Rule || last.Kind == Kind.Rule && !doc.Blocks[j - 1].IsList) &&
+            first.Path is [.., { Kind: ContainerKind.Item, IsStart: false }] && j < doc.SubtreeEnd(i))
+        {
+            var blank = new Block(Kind.Body, Rich.Plain(""), last.Eol) { Path = first.Path };
+            return new(doc.Change(i, j - i + 1, blank), from, from);
+        }
         if (i < j && !first.IsMermaid && !last.IsMermaid && (first.Kind == Kind.Code || last.Kind == Kind.Code))
         {
             // 일반 입력도 IME의 선택 교체와 같이 삭제 후 남은 블록에 입력한다.
@@ -456,7 +465,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         for (int i = first + 1; i <= last; i++) cut = Math.Min(cut, Doc.Blocks[i].Path.Shared());
         var head = Doc.Blocks[first];
         if (head.Cell != null && TableRange.At(Doc, first).End > last) cut = head.Path.Length - 1;
-        else if (head.ItemLevel >= 0 && cut >= head.ItemLevel && head.Path.Shared() > 0) cut = head.ItemLevel - 1;
+        // 항목의 시작을 복사할 때만 글머리를 가져온다. 후속 문단과 자식 블록은 부모를 제외한다.
+        else if (head.ItemLevel >= 0 && cut >= head.ItemLevel && head.Path[head.ItemLevel].IsStart &&
+            head.Path.Shared() > 0) cut = head.ItemLevel - 1;
         else cut = Math.Min(cut, head.Path.Shared());
         if (cut > 0 && head.Path[cut - 1].Kind == ContainerKind.List) cut--;
         var open = Doc.OpenAt(first);
@@ -592,6 +603,15 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
 
         // 일반 문단 조각만 주변 글자와 잇는다. 양 끝의 종류는 합치기 전의 조각에서 판단한다.
         var blocks = paste.Blocks.ToBuilder();
+        // 인용문을 잘라낸 자리에 다시 붙일 때 빈 인용과 붙여넣은 인용을 중복해서 열지 않는다.
+        if (!insertAfter && i == j && first is { Kind: Kind.Quote, Length: 0 })
+        {
+            foreach (var step in blocks[0].Path)
+            {
+                if (step.Kind != ContainerKind.Quote || target is not [.., { Kind: ContainerKind.Quote, IsStart: true }]) break;
+                target = target[..^1];
+            }
+        }
         // 이미 서식이 있는 블록을 항목 맨 앞에 삽입할 때는 체크박스를 첫 줄에 남긴다.
         bool keepTask = a == 0 && first.Kind == Kind.Task && !blocks[0].IsList && blocks[0].Kind != Kind.Body;
         if (!insertAfter && first.IsList && blocks[0].IsList)
@@ -668,8 +688,9 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         {
             blocks[^1] = blocks[^1] with { Eol = ParagraphGap };
             // 다음 항목과 이어진 목록이나 인용을 그림 뒤의 빈 문단이 끊지 않게 한다.
-            bool continuePath = insertAfter && j + 1 < Doc.Blocks.Count && Doc.Blocks[j + 1].Path.Shared() > 0;
-            blocks.Add(new(Kind.Body, Rich.Plain(""), "") { Path = continuePath ? target : [] });
+            bool continuePath = (insertAfter || images && first.InList) &&
+                j + 1 < Doc.Blocks.Count && Doc.Blocks[j + 1].Path.Shared() > 0;
+            blocks.Add(new(Kind.Body, Rich.Plain(""), "") { Path = continuePath ? target.Continued() : [] });
             follow = false;
         }
         blocks[^1] = blocks[^1] with { Eol = last.Eol };

@@ -900,6 +900,11 @@ public static partial class Markdown
                 block.Content.Styles.All(s => s.Link == null && !s.Has(Mark.Code | Mark.Strike)))
                 value = i + 1 < doc.Blocks.Count || !block.Path.IsEmpty ? SpaceEntity : "";
             else value = Serialize(block, doc.NewLine);
+            // 빈 체크박스 바로 아래의 ---는 GFM에서 제목 밑줄이 된다.
+            if (block.Leaf == Kind.Rule && i > 0 && doc.Blocks[i - 1] is { Kind: Kind.Task, Length: 0 } task &&
+                block.Path.Length == task.Path.Length && NeedsSingleBreak(task, block) &&
+                !value.AsSpan().Trim().ContainsAnyExcept('-'))
+                value = "***";
             bool last = i == doc.Blocks.Count - 1;
             if (!last && block.Source != null && block.UnclosedFence is { } fence)
                 value += doc.NewLine + fence;

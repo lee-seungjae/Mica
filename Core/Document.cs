@@ -206,7 +206,7 @@ public sealed record Document
     {
         NewLine = newLine;
         Preamble = preamble;
-        Blocks = contentOnly ? blocks : ContainerPaths.Resolve(blocks);
+        Blocks = contentOnly ? blocks : ContainerPaths.Resolve(blocks, newLine);
         Text = string.Join('\n', Blocks.Select(b => b.Text));
     }
 

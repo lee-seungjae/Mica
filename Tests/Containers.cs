@@ -221,6 +221,7 @@ static class Containers
         TaskText();
         TaskFormatting();
         TaskBlocks();
+        TaskChildren();
 
         for (int seed = 1; seed <= 32; seed++) RoundTrip(GeneratedDocument.CreateNested(seed).Build());
     }
@@ -462,6 +463,77 @@ static class Containers
             editor.Undo();
             Eq(editor.Doc, original, "한 번에 체크 항목의 블록 삽입 취소");
         }
+    }
+
+    private static void TaskChildren()
+    {
+        var picture = new DocumentImage("그림", "image.png");
+        foreach (string child in new[] { "| a | b |\n|---|---|\n| 1 | 2 |", "> 인용", "~~~cs\n코드\n~~~",
+            "~~~mermaid\ngraph LR\nA --> B\n~~~", "---", "# 제목" })
+        {
+            string source = "- [ ] 항목\n\n  " + child.Replace("\n", "\n  ");
+            var original = Markdown.ReadFile(source);
+            var edit = new Editor(original);
+            edit.Select(0, 2);
+            edit.InsertImages([picture]);
+            Eq((edit.Doc.Blocks[0].Kind, edit.Doc.Blocks[0].Content.OnlyImage), (Kind.Task, picture),
+                "선택한 작업 항목의 글자만 그림으로 교체");
+            Eq((edit.Row, Shape(edit.Current), edit.Current.Text), (1, "L/I", ""), "그림 뒤 입력 문단도 같은 항목");
+            Eq(Markdown.Write(edit.Doc), source.Replace("항목", "![그림](image.png)\n\n  &nbsp;"),
+                "그림 뒤의 자식 앞에 체크박스를 추가하지 않음");
+            RoundTrip(edit.Doc);
+            edit.Undo();
+            Eq((edit.Doc, edit.SelectedText), (original, "항목"), "그림 삽입 취소 후 선택과 자식 유지");
+            edit.Redo();
+            edit.Insert("설명");
+            Eq(Markdown.Write(edit.Doc), source.Replace("항목", "![그림](image.png)\n\n  설명"), "설명과 자식 모두 같은 항목");
+            RoundTrip(edit.Doc);
+
+            var remaining = original.Change(0, 1, []);
+            Eq((remaining.Blocks[0].Kind, remaining.Blocks[0].Text), (Kind.Task, ""), "첫 문단 제거 시 체크박스를 분리");
+            Eq(Shape(remaining.Blocks[1]), Shape(original.Blocks[1]), "구조가 있는 자식은 체크박스 다음 줄에 유지");
+            if (child == "---")
+                Eq(Markdown.Write(remaining), "- [ ] \n  ***", "빈 체크박스를 제목으로 바꾸지 않는 구분선");
+            RoundTrip(remaining);
+            if (child != "---") CutAndPaste(original);
+        }
+
+        // 길이가 0인 구분선은 앞뒤 문단과 함께 선택한다.
+        CutAndPaste(Markdown.ReadFile("- [x] 항목\n\n  ---\n\n  설명"));
+        CutAndPaste(Markdown.ReadFile("- [x] 항목\n\n  설명\n\n  ---"));
+
+        static void CutAndPaste(Document original)
+        {
+            var cut = new Editor(original);
+            cut.Select(original.Start(1), original.Text.Length);
+            var fragment = cut.CopySelection();
+            Eq(fragment.Blocks.All(b => !b.InList), true, "자식 블록만 복사하면 부모 체크박스 제외");
+            RoundTrip(fragment);
+            cut.Delete(false);
+            cut.Paste(fragment);
+            Eq(cut.Doc.Text, original.Text, "자식을 잘라 제자리에 붙여넣은 뒤 내용 유지");
+            Eq(cut.Doc.Blocks.Select(Shape).SequenceEqual(original.Blocks.Select(Shape)), true, "원래 자식 깊이로 복원");
+            RoundTrip(cut.Doc);
+            cut.Undo();
+            cut.Undo();
+            Eq(cut.Doc, original, "자식 붙여넣기와 잘라내기 취소");
+        }
+
+        const string nested = "> 7) [x] 항목\r\n>\r\n>    > 인용\r\n> 8) 다음";
+        var numbered = new Editor(Markdown.ReadFile(nested));
+        numbered.Select(2, 0);
+        numbered.InsertImages([picture]);
+        Eq(numbered.Doc.Blocks[0].Done, true, "인용 안에서 역방향 선택한 번호 항목의 완료 상태 유지");
+        Eq(numbered.Doc.Blocks[3].Number, 8, "그림 뒤 자식과 다음 번호 항목 구분");
+        RoundTrip(numbered.Doc);
+        numbered.Undo();
+        numbered.Select(numbered.Doc.Start(1), numbered.Doc.Start(2) - 1);
+        var quote = numbered.CopySelection();
+        Eq(Markdown.Write(quote), "> 인용", "자식 인용만 복사할 때 바깥 인용과 작업 번호 제외");
+        numbered.Delete(false);
+        numbered.Paste(quote);
+        Eq(Markdown.Write(numbered.Doc), nested, "제자리에 붙여넣어도 인용 깊이와 번호, 개행 유지");
+        RoundTrip(numbered.Doc);
     }
 
     private static void ConvertListsToBody()

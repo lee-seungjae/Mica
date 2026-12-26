@@ -61,16 +61,27 @@ internal static class ContainerPaths
         return -1;
     }
 
-    public static ImmutableList<Block> Resolve(ImmutableList<Block> blocks)
+    public static ImmutableList<Block> Resolve(ImmutableList<Block> blocks, string newLine)
     {
         if (blocks.IsEmpty) throw new InvalidDataException("빈 문서에는 본문이 필요합니다.");
         var result = blocks.ToBuilder();
         var reader = new PathReader();
-        for (int i = 0; i < blocks.Count; i++)
+        for (int i = 0; i < result.Count; i++)
         {
-            var b = blocks[i];
+            var b = result[i];
             if (!Enum.IsDefined(b.Leaf) || b.Leaf is Kind.Bullet or Kind.Number or Kind.Task or Kind.Quote)
                 throw new InvalidDataException("내용 블록 종류가 잘못되었습니다.");
+            // 첫 문단이 사라지면 자식이 체크박스를 이어받을 수 있다. 같은 줄에는 본문만
+            // 올 수 있으므로 표·인용 등의 앞에 빈 작업 문단을 두고 자식은 그 항목을 잇는다.
+            for (int d = 1; !b.Path.IsDefault && d < b.Path.Length; d++)
+            {
+                if (b.Path[d].Done == null || d == b.Path.Length - 1 && b.Leaf == Kind.Body) continue;
+                var item = b.Path[..(d + 1)];
+                result[i] = b with { Path = [.. item.Continued(), .. b.Path[(d + 1)..]] };
+                b = new Block(Kind.Body, Rich.Plain(""), newLine) { Path = item };
+                result.Insert(i, b);
+                break;
+            }
             reader.Visit(i, b.Path, b.Leaf == Kind.Cell);
             var markers = ImmutableArray<ItemMarker>.Empty;
             for (int d = 1; d < b.Path.Length; d++)
@@ -91,7 +102,7 @@ internal static class ContainerPaths
             if (cell != b.Cell || !markers.SequenceEqual(b.Markers))
                 result[i] = b with { Cell = cell, Markers = markers };
         }
-        reader.Visit(blocks.Count, [], false);
+        reader.Visit(result.Count, [], false);
         return result.ToImmutable();
     }
 
