@@ -98,6 +98,7 @@ static class Checks
         whitespace.Toggle(Mark.Italic);
         Eq(Markdown.Read(Markdown.Write(whitespace.Doc)).Text, "단어 강조", "multiple marks");
         Underscores();
+        Asterisks();
         InlineRoundTrips();
         var literal = Type("# ");
         literal.Undo();
@@ -217,6 +218,79 @@ static class Checks
         Eq(nested.Text, "snake_case_name a__b__c", "식별자 내부 밑줄은 바깥 서식을 닫지 않음");
         Eq(nested.Blocks[0].Content.Styles[5].Marks, Mark.Italic, "식별자 전체 기울임");
         Eq(nested.Blocks[0].Content.Styles[^2].Marks, Mark.Bold, "식별자 전체 굵게");
+    }
+
+    private static void Asterisks()
+    {
+        foreach (var source in new[] { "**+**로", "**!**로", "앞**+**", "*+*로", "앞*!*", "**+**a", "**。**로" })
+        {
+            string raw = $"- {source} 속성을 추가합니다.";
+            var editor = new Editor(Markdown.ReadFile(raw));
+            Eq(Markdown.Write(editor.Doc), raw, "별표를 포함한 원문 보존");
+            void Check(Rich rich, string suffix)
+            {
+                Eq(rich.Text, raw[2..] + suffix, $"강조 경계에 맞지 않는 별표 표시 {source}");
+                Eq(rich.Styles.All(s => s.Marks == Mark.Plain), true, $"별표와 기호 모두 평문 {source}");
+            }
+            Check(editor.Current.Content, "");
+            editor.Move(editor.Current.Length);
+            editor.Insert("x");
+            string saved = Markdown.Write(editor.Doc);
+            Check(Markdown.ReadFile(saved).Blocks.Single().Content, "x");
+            Eq(Markdown.Write(Markdown.ReadFile(saved)), saved, "평문 별표를 반복 저장해도 변화 없음");
+        }
+
+        foreach (var (source, visible, start, length, mark) in new[]
+        {
+            ("**+** 로", "+ 로", 0, 1, Mark.Bold),
+            ("**버튼**으로", "버튼으로", 0, 2, Mark.Bold),
+            ("<strong>+</strong>로", "+로", 0, 1, Mark.Bold),
+            ("**+**!", "+!", 0, 1, Mark.Bold),
+            ("(*!*)", "(!)", 1, 1, Mark.Italic),
+            ("**👋**로", "👋로", 0, 2, Mark.Bold),
+            ("**+**로 **다음**", "**+**로 다음", 7, 2, Mark.Bold),
+            ("*+*로 *다음*", "*+*로 다음", 5, 2, Mark.Italic),
+            ("***버튼***으로", "버튼으로", 0, 2, Mark.Bold | Mark.Italic)
+        })
+        {
+            var editor = new Editor(Markdown.ReadFile(source));
+            void Check(Rich rich, string suffix)
+            {
+                Eq(rich.Text, visible + suffix, $"별표와 글자 표시 {source}");
+                Eq(rich.Styles.Select(s => s.Marks).SequenceEqual(Enumerable.Range(0, rich.Length)
+                    .Select(i => i >= start && i < start + length ? mark : Mark.Plain)), true, $"별표 강조 범위 {source}");
+            }
+            Check(editor.Current.Content, "");
+            editor.Move(editor.Current.Length);
+            editor.Insert("x");
+            Check(Markdown.ReadFile(Markdown.Write(editor.Doc)).Blocks.Single().Content, "x");
+        }
+
+        Eq(Type("+ 로").Current.Kind, Kind.Bullet, "평문 더하기 뒤의 공백은 목록 단축키 유지");
+        Eq(Markdown.Write(Type("**+** 로").Doc), "**+** 로", "단축 문법으로 굵게 만든 더하기 뒤에 공백 입력");
+        var direct = Type("+로");
+        direct.Select(0, 1);
+        direct.Toggle(Mark.Bold);
+        direct.Move(1);
+        direct.Insert(" ");
+        Eq(Markdown.Write(direct.Doc), "**+** 로", "조사 앞에 공백이 있으면 별표로 굵게 저장");
+        direct.Move(2);
+        direct.Delete(true);
+        Eq(Markdown.Write(direct.Doc), "<strong>+</strong>로", "공백을 지우면 태그로 굵게 유지");
+        var reopened = new Editor(Markdown.ReadFile(Markdown.Write(direct.Doc)));
+        Eq(reopened.Current.Content.Styles[0].Marks, Mark.Bold, "다시 열어도 직접 지정한 굵게 유지");
+        reopened.Move(1);
+        reopened.Insert(" ");
+        Eq(Markdown.Write(reopened.Doc), "**+** 로", "공백을 다시 넣으면 별표로 굵게 저장");
+
+        var middle = Type("**+로");
+        middle.Move(3);
+        middle.Insert("**");
+        Eq(middle.Doc.Text, "**+**로", "닫는 별표 오른쪽에 이미 있는 글자 확인");
+        Eq(Type("앞**+**").Doc.Text, "앞**+**", "여는 별표 앞 글자 확인");
+        var pasted = Type("");
+        pasted.Paste("**+**로");
+        Eq(pasted.Doc.Text, "**+**로", "붙여넣은 별표 평문 유지");
     }
 
     private static void InlineRoundTrips()
@@ -345,7 +419,11 @@ static class Checks
             editor.Toggle(mark);
             Verify(editor);
         }
-        Eq(Markdown.Parse(@"**a\**b**").Text, "a**b", "홀수 개의 역슬래시는 별표를 이스케이프");
+        var escaped = Markdown.Parse(@"**a\**b**");
+        Eq(escaped.Text, "*a*b", "역슬래시 다음 별표 하나만 이스케이프하고 나머지는 GFM 규칙으로 짝지음");
+        Eq(escaped.Styles.Select(s => s.Marks).SequenceEqual([Mark.Plain, Mark.Italic, Mark.Italic, Mark.Italic]),
+            true, "이스케이프한 별표 뒤에서 다시 열린 기울임");
+        Eq(Markdown.Parse(@"**a\*\*b**").Text, "a**b", "별표 두 개를 모두 이스케이프하면 굵게 안에 그대로 표시");
         Eq(Markdown.Parse("**a `**` b**").Text, "a ** b", "코드 속 별표는 바깥 서식을 닫지 않음");
         Eq(Markdown.Parse("<em>한`</em>`글</em>").Text, "한</em>글", "코드 속 태그는 문자로 유지");
         Eq(Markdown.Parse("<em>미완성").Text, "<em>미완성", "짝이 없는 태그 보존");

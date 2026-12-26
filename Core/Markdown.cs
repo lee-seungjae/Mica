@@ -386,12 +386,48 @@ public static partial class Markdown
 
     // cmark-gfm은 공백과 유니코드 구두점 외에 ASCII 기호만 경계로 본다.
     // 이모지나 ∑, ₩ 같은 기호에 바로 붙은 밑줄은 글자로 남긴다.
-    internal static bool UnderscoreBoundary(string text, int outside)
+    internal static bool EmphasisBoundary(string text, int outside)
     {
         if ((uint)outside >= (uint)text.Length) return true;
         if (outside > 0 && char.IsSurrogatePair(text, outside - 1)) outside--;
         return char.IsWhiteSpace(text, outside) || char.IsPunctuation(text, outside) ||
             char.IsAscii(text[outside]) && char.IsSymbol(text[outside]);
+    }
+
+    // 별표 묶음 안쪽이 구두점이면 바깥쪽도 구두점이나 공백, 문장 경계여야 한다.
+    internal static bool AsteriskFlanks(string text, int outside, int inside) =>
+        (uint)inside < (uint)text.Length && !char.IsWhiteSpace(text[inside]) &&
+        (!EmphasisBoundary(text, inside) || EmphasisBoundary(text, outside));
+
+    // **+**로 **다음**처럼 앞의 별표가 닫히지 않으면 뒤의 강조부터 짝을 짓는다.
+    private static Dictionary<int, (int Close, int Width)> MatchAsterisks(string text, int start)
+    {
+        var pairs = new Dictionary<int, (int Close, int Width)>();
+        var openings = new List<(int End, int Remaining, int Length, bool CanClose)>();
+        for (int i = start; i >= 0;)
+        {
+            int end = i + 1;
+            while (end < text.Length && text[end] == '*') end++;
+            bool canOpen = AsteriskFlanks(text, i - 1, end);
+            bool canClose = AsteriskFlanks(text, end, i - 1);
+            int close = i;
+            for (int k = openings.Count - 1; canClose && k >= 0 && close < end; k--)
+            {
+                var open = openings[k];
+                // 양쪽 역할이 가능한 묶음에는 GFM의 3의 배수 규칙을 적용한다.
+                if ((open.CanClose || canOpen) && (open.Length + end - i) % 3 == 0 && open.Length % 3 != 0)
+                    continue;
+                int width = Math.Min(open.Remaining, end - close);
+                pairs.Add(open.End - width, (close, width));
+                close += width;
+                openings.RemoveRange(k, openings.Count - k);
+                if (open.Remaining > width)
+                    openings.Add((open.End - width, open.Remaining - width, open.Length, open.CanClose));
+            }
+            if (canOpen && close < end) openings.Add((end, end - close, end - i, canClose));
+            i = FindDelimiter(text, end, "*");
+        }
+        return pairs;
     }
 
     public static Rich Parse(string text, Ink parent = default, int depth = 0) => Parse(text, parent, depth, default);
@@ -420,6 +456,7 @@ public static partial class Markdown
         if (depth > 12 || parent.Has(Mark.Code)) return Rich.Plain(text, parent);
         var value = new StringBuilder();
         var styles = ImmutableArray.CreateBuilder<Ink>();
+        Dictionary<int, (int Close, int Width)>? asterisks = null;
         void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
         void Nested(int start, string body, Ink ink) =>
             Add(ParseInline(body, ink, depth + 1, entities, offset + value.Length, images.At(start)));
@@ -450,7 +487,7 @@ public static partial class Markdown
                 string name = open.Groups["name"].Value;
                 string close = $"</{name}>";
                 int start = i + open.Length;
-                int end = FindClose(text, start, close);
+                int end = FindDelimiter(text, start, close);
                 if (end >= start)
                 {
                     var mark = name switch { "strong" => Mark.Bold, "em" => Mark.Italic, _ => Mark.Strike };
@@ -494,11 +531,23 @@ public static partial class Markdown
                 i = link.Index + link.Length;
                 continue;
             }
-            else if (c is '*' or '_' or '~' or '`')
+            else if (c == '*')
+            {
+                asterisks ??= MatchAsterisks(text, i);
+                if (asterisks.TryGetValue(i, out var pair))
+                {
+                    var mark = pair.Width == 1 ? Mark.Italic : pair.Width % 2 == 0 ? Mark.Bold : Mark.Bold | Mark.Italic;
+                    int start = i + pair.Width;
+                    Nested(start, text[start..pair.Close], parent.Set(mark, true));
+                    i = pair.Close + pair.Width;
+                    continue;
+                }
+            }
+            else if (c is '_' or '~' or '`')
             {
                 int n = 1;
                 while (i + n < text.Length && text[i + n] == c) n++;
-                if (c == '_' && !UnderscoreBoundary(text, i - 1))
+                if (c == '_' && !EmphasisBoundary(text, i - 1))
                 {
                     // 두 번째 밑줄부터 다시 여는 기호로 해석하지 않도록 묶음 전체를 넘긴다.
                     value.Append('_', n);
@@ -514,7 +563,7 @@ public static partial class Markdown
                     if ((c == '~' || c == '`') && width != n) break;
                     int start = i + width;
                     if (start >= text.Length || (c != '`' && char.IsWhiteSpace(text[start]))) break;
-                    int end = FindClose(text, start, text.Substring(i, width));
+                    int end = FindDelimiter(text, start, text.Substring(i, width));
                     if (end <= start) continue;
                     var flag = c == '`' ? Mark.Code : c == '~' ? Mark.Strike :
                         width == 3 ? Mark.Bold | Mark.Italic : width == 2 ? Mark.Bold : Mark.Italic;
@@ -557,13 +606,13 @@ public static partial class Markdown
     {
         if (start > 0 && text[start - 1] == '!' && (start == 1 || text[start - 2] != '\\')) return null;
         // 표시 글자 안의 이스케이프된 대괄호와 인라인 코드 안의 대괄호는 건너뛴다.
-        int end = FindClose(text, start + 1, "]");
+        int end = FindDelimiter(text, start + 1, "]");
         if (end <= start + 1) return null;
         var link = LinkDestination.Match(text, end);
         return link.Success ? link : null;
     }
 
-    private static int FindClose(string text, int start, string token)
+    private static int FindDelimiter(string text, int start, string token)
     {
         if (token[0] == '`') return FindCodeClose(text, start, token.Length);
         for (int j = start; j < text.Length; j++)
@@ -612,13 +661,13 @@ public static partial class Markdown
                 continue;
             }
             if (text[j] != token[0] || !text.AsSpan(j).StartsWith(token, StringComparison.Ordinal)) continue;
-            if (token[0] is '<' or ']') return j;
+            if (token[0] is '<' or ']' or '*') return j;
             int end = j + token.Length;
             if (token[0] == '_')
             {
                 int runEnd = end;
                 while (runEnd < text.Length && text[runEnd] == '_') runEnd++;
-                if (char.IsWhiteSpace(text[j - 1]) || !UnderscoreBoundary(text, runEnd))
+                if (char.IsWhiteSpace(text[j - 1]) || !EmphasisBoundary(text, runEnd))
                 {
                     j = runEnd - 1;
                     continue;
@@ -1050,8 +1099,8 @@ public static partial class Markdown
         char first = parts[open + 1][0];
         char last = parts[close - 1][^1];
         string right = close == parts.Count - 1 ? "" : parts[close + 1];
-        bool leftBoundary = UnderscoreBoundary(left, left.Length - 1);
-        bool rightBoundary = UnderscoreBoundary(right, 0);
+        bool leftBoundary = EmphasisBoundary(left, left.Length - 1);
+        bool rightBoundary = EmphasisBoundary(right, 0);
 
         // 기호를 구두점으로 보는 파서에서도 읽히도록 서식 안쪽은 더 넓게 보호한다.
         static bool Invalid(bool boundary, char inside) =>
@@ -1170,11 +1219,11 @@ public static partial class Markdown
                         continue;
                     }
                     // 식별자 안의 밑줄 묶음은 서식을 열거나 닫을 수 없으므로 원문 그대로 쓴다.
-                    if (c == '_' && !UnderscoreBoundary(s, i - 1))
+                    if (c == '_' && !EmphasisBoundary(s, i - 1))
                     {
                         int end = i + 1;
                         while (end < s.Length && s[end] == '_') end++;
-                        if (!UnderscoreBoundary(s, end))
+                        if (!EmphasisBoundary(s, end))
                         {
                             output.Append(s, i, end - i);
                             i = end - 1;

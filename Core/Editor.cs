@@ -709,11 +709,13 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             var match = InlineEnd.Match(text, 0, at);
             if (!match.Success) return null;
             var token = match.Groups["token"].Value;
+            if (token[0] == '*' && (!Markdown.AsteriskFlanks(text, match.Index - 1, match.Index + token.Length) ||
+                !Markdown.AsteriskFlanks(text, at, at - token.Length - 1))) return null;
             return match.Groups["body"].Value.Contains(token) ? null : (match.Index, token);
         }
 
         // 캐럿 오른쪽에 이미 있는 글자도 닫는 밑줄의 단어 경계 판정에 포함한다.
-        if (!Markdown.UnderscoreBoundary(text, at) || (at < text.Length && text[at] == '_')) return null;
+        if (!Markdown.EmphasisBoundary(text, at) || (at < text.Length && text[at] == '_')) return null;
         int close = at - 1;
         while (close > 0 && text[close - 1] == '_') close--;
         if (at - close > 2 || close == 0 || char.IsWhiteSpace(text[close - 1])) return null;
@@ -724,7 +726,7 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             if (text[i] != '_') continue;
             int end = i + 1;
             while (i > 0 && text[i - 1] == '_') i--;
-            if (end - i == at - close && !char.IsWhiteSpace(text[end]) && Markdown.UnderscoreBoundary(text, i - 1))
+            if (end - i == at - close && !char.IsWhiteSpace(text[end]) && Markdown.EmphasisBoundary(text, i - 1))
                 return (i, text[close..at]);
         }
         return null;
@@ -748,7 +750,8 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
             "##### " => Kind.H5,
             "###### " => Kind.H6,
             "> " => Kind.Quote,
-            "- " or "* " or "+ " => Kind.Bullet,
+            // **+** 뒤에 공백을 넣어도 서식을 지정한 기호는 글머리표로 바꾸지 않는다.
+            "- " or "* " or "+ " when value.Styles[0].Marks == Mark.Plain => Kind.Bullet,
             "[] " or "[ ] " or "[x] " or "[X] " => Kind.Task,
             "```" when !value.HasImages => Kind.Code,
             "---" when row.Length == at => Kind.Rule,
