@@ -74,7 +74,8 @@ internal static class Program
         {
             var desktop = (DesktopApplicationLifetime)Lifetime!;
             desktop.ShutdownMode = ShutdownMode.OnLastWindowClose;
-            var windows = new DocumentWindows(RemoteImageSource.ForUser, RecoveryStore.UserFolder, options.Trace);
+            var windows = new DocumentWindows(RemoteImageSource.ForUser, RecoveryStore.UserFolder, options.Trace,
+                WindowSettings.ForUser(desktop.PlatformBackend!.Screens));
             var first = windows.First(options.Paths);
             desktop.MainWindow = first.Window;
             desktop.WindowClosed += closed =>

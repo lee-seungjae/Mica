@@ -1,7 +1,8 @@
 namespace Mica;
 
 // 창 목록과 파일의 소유권은 UI 스레드에서만 확인한다. 파일을 읽거나 저장하는 동안의 경로도 포함한다.
-internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? recoveryFolder, bool trace = false)
+internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? recoveryFolder, bool trace = false,
+    WindowSettings? settings = null)
 {
     private readonly List<MainWindow> windows = [];
     private readonly Queue<string[]> waiting = [];
@@ -11,6 +12,7 @@ internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? re
     internal MainWindow First(string[] paths)
     {
         var first = Create(true);
+        settings?.Restore(first.Window);
         first.Window.Opened += async _ =>
         {
             // 복구한 문서를 명령줄 파일로 교체하지 않는다. 복구를 미뤘다면 첫 빈 창을 그대로 쓴다.
@@ -28,7 +30,12 @@ internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? re
     internal void Register(MainWindow view)
     {
         windows.Add(view);
-        view.Window.Closed += _ => windows.Remove(view);
+        var save = settings?.Track(view.Window);
+        view.Window.Closed += _ =>
+        {
+            windows.Remove(view);
+            if (windows.Count == 0) save?.Invoke();
+        };
     }
 
     internal void SyncRemoteImages(bool enabled)

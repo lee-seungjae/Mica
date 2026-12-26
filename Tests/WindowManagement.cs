@@ -71,6 +71,92 @@ internal static class WindowManagement
         finally { screens.SetScreens(original); }
     }
 
+    private static void Restore(HeadlessScreens screens, string folder)
+    {
+        var path = Path.Combine(folder, "설정", "window.json");
+        var original = screens.All.ToArray();
+        var left = new Screen("왼쪽", new(-1600, 0, 1600, 1080), new(-1580, 40, 1580, 1040), 1.5, false);
+        DocumentWindows Start() => new(() => new RemoteImageSource(), null, settings: new(path, screens));
+        MainWindow Open(DocumentWindows app)
+        {
+            var first = app.First([]);
+            first.Show();
+            return first;
+        }
+        try
+        {
+            screens.SetScreens([.. original, left]);
+            var app = Start();
+            var first = Open(app);
+            Eq(first.Window.StartupLocation, WindowStartupLocation.CenterScreen, "저장된 위치가 없으면 중앙에서 시작");
+            var last = app.New(first.Model);
+            first.Close();
+            Eq(File.Exists(path), false, "다른 문서 창이 남아 있으면 설정을 기록하지 않음");
+            var files = new Files();
+            last.Model.Dialogs = files;
+            last.Model.Editor.Insert("편집 중");
+            last.Close();
+            Eq((last.Window.IsClosed, File.Exists(path)), (false, false), "닫기 취소 시 설정을 기록하지 않음");
+            files.Discard = true;
+            last.Native.SendPositionChanged(new(-1300, 140));
+            last.Native.SetClientSize(new(800, 570));
+            PumpUi();
+            last.Close();
+            WaitForUi(() => last.Window.IsClosed);
+
+            var normal = Open(Start());
+            Eq(normal.Window.GetPlacement(), new WindowPlacement(new(-1300, 140), new(800, 570), WindowState.Normal),
+                "마지막으로 닫은 문서 창의 위치와 크기를 보조 화면에 복원");
+            normal.Native.SendPositionChanged(new(-1400, 95));
+            normal.Native.SetClientSize(new(900, 680));
+            PumpUi();
+            normal.Native.SendStateChanged(WindowState.Maximized);
+            normal.Native.SendPositionChanged(left.WorkingArea.TopLeft);
+            normal.Native.SetClientSize(left.WorkingArea.Size);
+            PumpUi();
+            normal.Close();
+
+            var restarted = Start();
+            var maximized = Open(restarted);
+            Eq(maximized.Window.WindowState, WindowState.Maximized, "최대화된 상태로 재시작");
+            var child = restarted.New(maximized.Model);
+            Eq(child.Window.WindowState, WindowState.Normal, "저장된 최대화 상태는 첫 창에만 적용");
+            child.Close();
+            maximized.Close();
+            var again = Open(Start());
+            Eq(again.Window.WindowState, WindowState.Maximized, "최대화한 채 다시 종료해도 상태 유지");
+            again.Window.WindowState = WindowState.Normal;
+            PumpUi();
+            Eq(again.Window.GetPlacement(), new WindowPlacement(new(-1400, 95), new(900, 680), WindowState.Normal),
+                "최대화 해제 시 최대화 직전의 위치와 크기로 복귀");
+            again.Close();
+
+            var reduced = new Rect(-1200, 120, 1200, 800);
+            screens.SetScreens([.. original, new Screen("왼쪽", new(-1200, 0, 1200, 920), reduced, 1.5, false)]);
+            var clamped = Open(Start());
+            Eq((clamped.Window.Position, clamped.Window.ClientSize), (reduced.TopLeft, new Size(900, 680)),
+                "기존 화면이 작아져도 창이 들어가면 크기를 유지하고 벗어난 위치만 보정");
+            clamped.Native.SendStateChanged(WindowState.Minimized);
+            clamped.Close();
+
+            var work = new Rect(20, 35, 780, 565);
+            screens.SetScreens([new Screen("주 화면", new(0, 0, 800, 600), work, 1, true)]);
+            var moved = Open(Start());
+            var p = moved.Window.GetPlacement();
+            Eq(p.State, WindowState.Normal, "최소화한 채 닫아도 다음 실행에서 창 표시");
+            Eq(p.Position.X >= work.Left && p.Position.Y >= work.Top &&
+                p.Position.X + p.Size.Width <= work.Right && p.Position.Y + p.Size.Height <= work.Bottom,
+                true, "보조 화면을 분리하고 해상도를 낮추면 주 화면의 작업 영역에 맞춤");
+            moved.Close();
+
+            File.WriteAllText(path, "{");
+            var fallback = Open(Start());
+            Eq(fallback.Window.StartupLocation, WindowStartupLocation.CenterScreen, "손상된 창 설정은 무시하고 기본 배치");
+            fallback.Close();
+        }
+        finally { screens.SetScreens(original); }
+    }
+
     internal static void Run(DesktopApplicationLifetime lifetime, KeyModifiers ctrl, bool ipc)
     {
         var root = Directory.CreateTempSubdirectory("Mica-Windows-");
@@ -93,7 +179,9 @@ internal static class WindowManagement
         var files = new Files { Path = two };
         try
         {
-            Placement((HeadlessScreens)lifetime.PlatformBackend!.Screens!);
+            var screens = (HeadlessScreens)lifetime.PlatformBackend!.Screens!;
+            Placement(screens);
+            Restore(screens, root.FullName);
             Eq(System.Text.Encoding.UTF8.GetByteCount(SingleInstance.PipeName), 17, "접두사와 해시를 합친 파이프 이름 길이");
             var options = StartupOptions.Parse(["--trace-pointer", one, "--software", "--", "--software"]);
             Eq((options.Trace, options.Software, options.Paths.Length, options.Paths[1]),

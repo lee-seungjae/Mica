@@ -17,6 +17,32 @@ internal static class DocumentWindowLayout
             Math.Clamp(size.Height, (float)(window.MinHeight ?? 0), area.Height));
     }
 
+    internal static void Restore(Window window, WindowPlacement saved, Screens screens)
+    {
+        var bounds = new Rect(saved.Position.X, saved.Position.Y, saved.Size.Width, saved.Size.Height);
+        var screen = screens.Primary;
+        float largest = 0;
+        foreach (var candidate in screens.All)
+        {
+            var overlap = candidate.WorkingArea.Intersect(bounds);
+            float area = overlap.Width * overlap.Height;
+            if (area <= largest) continue;
+            largest = area;
+            screen = candidate;
+        }
+        if (screen == null) return;
+        var work = Available(screen.WorkingArea);
+        if (work.Width <= 0 || work.Height <= 0) return;
+
+        var size = Fit(window, saved.Size, work);
+        // 원래 화면이 사라졌으면 주 화면 중앙에, 일부만 벗어났으면 가장 가까운 위치에 둔다.
+        var position = largest == 0
+            ? new Point(work.Left + (work.Width - size.Width) / 2, work.Top + (work.Height - size.Height) / 2)
+            : new Point(Math.Clamp(bounds.X, work.Left, work.Left + (work.Width - size.Width)),
+                Math.Clamp(bounds.Y, work.Top, work.Top + (work.Height - size.Height)));
+        window.ApplyPlacement(new(position, size, saved.State));
+    }
+
     internal static void PlaceNext(Window source, Window next)
     {
         if (source.CurrentScreen is not { } screen) return;
