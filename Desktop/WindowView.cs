@@ -105,6 +105,8 @@ internal abstract class WindowView : Component
         .toolbar { height:50px;justify-content:center;gap:0;background:#f9fbfa;border-bottom:1px solid #e1e7e5; }
         .tool { background:transparent;padding:0;flex:0 1 38px;min-width:24px;height:33px; }
         .tool:hover { background:#e4efea; }
+        .toolbar-tooltip { position:absolute;left:0;top:0;max-width:calc(100% - 16px);z-index:5;pointer-events:none;white-space:pre-wrap;
+            background:#202d31;color:white;font-size:13px;padding:5px 11px;border-radius:6px; }
         .separator { margin:0 6px;height:18px;width:1px;background:#d9e3df; }
         .bottom { height:35px;padding:0 23px;border-top:1px solid #e1e7e5; }
         .popup { position:absolute;display:flex;flex-direction:column;background:white;border:1px solid #d5dfdb;

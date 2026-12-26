@@ -35,6 +35,47 @@ internal sealed partial class MainWindow
     };
 
     private bool toolDown, cancelled;
+    private IDisposable? tooltipDelay;
+    private (Element Anchor, string Text)? tooltip;
+
+    private Button WithTooltip(Button button, string text)
+    {
+        button.OnPointerEnter = e =>
+        {
+            if (e.PointerType == PointerType.Touch || e.Buttons != PointerButtons.None) return;
+            HideTooltip();
+            var anchor = e.CurrentTarget!;
+            tooltipDelay = Root!.Clock!.Schedule(TimeSpan.FromMilliseconds(300), () =>
+            {
+                tooltipDelay = null;
+                if (!anchor.IsVisible || anchor.Root != Root) return;
+                tooltip = (anchor, text);
+                Refresh();
+            });
+        };
+        button.OnPointerLeave = _ => HideTooltip();
+        return button;
+    }
+
+    private void HideTooltip()
+    {
+        tooltipDelay?.Dispose();
+        tooltipDelay = null;
+        if (tooltip == null) return;
+        tooltip = null;
+        Refresh();
+    }
+
+    private void PositionTooltip()
+    {
+        if (tooltip is not { } tip || Find("ToolbarTooltip") is not { } box) return;
+        // 글꼴과 단축키에 따라 달라지는 실제 너비로 버튼 중앙에 맞춘다.
+        var anchor = tip.Anchor.GetBoundingClientRect();
+        float width = box.GetBoundingClientRect().Width;
+        float x = Math.Clamp(anchor.Center.X - width / 2, 8, Math.Max(8, Root!.ViewportSize.Width - width - 8));
+        // 창을 좁혀도 직전 위치가 다음 너비 측정에 영향을 주지 않게 그릴 위치만 옮긴다.
+        box.SetStyleOverride("transform", FormattableString.Invariant($"translate({MathF.Round(x)}px,{anchor.Bottom + 6}px)"));
+    }
 
     private Button Tool(string id, string hint, Action run, bool enabled = true, bool active = false)
     {
@@ -43,8 +84,6 @@ internal sealed partial class MainWindow
             Id = id, Ref = RefFor(id), TabIndex = -1, AriaLabel = hint,
             Class = "tool" + (active ? " linked" : ""),
             Disabled = Model.Busy || !enabled,
-            OnPointerEnter = _ => Model.ShowHint(hint),
-            OnPointerLeave = _ => Model.ShowHint(null),
             OnPointerDown = e =>
             {
                 e.PreventDefault();
@@ -70,7 +109,7 @@ internal sealed partial class MainWindow
             button.Style = "gap:5px;min-width:80px;";
             button.Children.Add("저장");
         }
-        return button;
+        return WithTooltip(button, hint);
     }
 
     private void SwitchMode(bool source)
@@ -84,9 +123,7 @@ internal sealed partial class MainWindow
         var button = ActionButton(source ? "SourceMode" : "BodyMode", source ? "소스" : "본문",
             () => SwitchMode(source), !Model.Busy, "mode", Model.SourceMode == source);
         button.OnPointerDown = e => e.PreventDefault();
-        button.OnPointerEnter = _ => Model.ShowHint(OperatingSystem.IsMacOS() ? "본문 · 소스 전환   ⌘+/" : "본문 · 소스 전환   Ctrl+/");
-        button.OnPointerLeave = _ => Model.ShowHint(null);
-        return button;
+        return WithTooltip(button, OperatingSystem.IsMacOS() ? "본문 · 소스 전환   ⌘+/" : "본문 · 소스 전환   Ctrl+/");
     }
 
     private Node Header() => Box("row head",

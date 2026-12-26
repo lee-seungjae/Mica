@@ -50,6 +50,7 @@ internal sealed partial class MainWindow : WindowView
         Window.Activated += _ => Model.CheckDisk();
         Window.Deactivated += _ =>
         {
+            HideTooltip();
             if (panel != null) Dismiss();
             Surface.CancelPointer();
             cancelled = true;
@@ -75,6 +76,7 @@ internal sealed partial class MainWindow : WindowView
         Model.ClipboardOwner = Window.TryGetPlatformHandle()?.Handle ?? 0;
         Host.Root.LayoutCompleted += _ =>
         {
+            PositionTooltip();
             Surface.OnLayout();
             var find = Find("FindBar");
             Surface.UpdateSearch(find == null ? 0 : find.GetBoundingClientRect().Height + 9);
@@ -87,6 +89,7 @@ internal sealed partial class MainWindow : WindowView
 
     protected override void Closed()
     {
+        tooltipDelay?.Dispose();
         lifetime.Cancel();
         lifetime.Dispose();
         Model.EditorChanged -= Surface.OnEditorChanged;
@@ -124,6 +127,7 @@ internal sealed partial class MainWindow : WindowView
             OnPointerMove = Observe,
             OnPointerDownCapture = e =>
             {
+                HideTooltip();
                 if (property != null && Find("PropertyInput")?.IsInclusiveAncestorOf(e.Target!) != true &&
                     !FinishProperty()) Handled(e);
             },
@@ -141,6 +145,12 @@ internal sealed partial class MainWindow : WindowView
         root.Children.Add(body);
         root.Children.Add(Footer());
         if (panel != null) root.Children.Add(Panel());
+        if (tooltip is { } tip)
+            root.Children.Add(new Div
+            {
+                Id = "ToolbarTooltip", Ref = RefFor("ToolbarTooltip"), Class = "toolbar-tooltip",
+                Role = Role.Tooltip, Children = { tip.Text }
+            });
         return root;
     }
 
@@ -148,6 +158,7 @@ internal sealed partial class MainWindow : WindowView
 
     private void Shortcut(KeyEvent e)
     {
+        HideTooltip();
         if (Model.Busy || Composing || Model.Editor.Composition != null) return;
         if (PropertyKey(e)) return;
         if (toolDown && e.PhysicalKey == PhysicalKey.Escape)

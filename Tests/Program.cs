@@ -127,10 +127,18 @@ RunDesktop((lifetime, window) =>
         Eq(Targets(window.Get("SaveButton"), Center(window.Get("SaveButton"))), true, $"native save button at scale {scale}");
         window.MouseMove(subtitle);
         Eq(workspace.Element!.ComputedStyle!.Cursor.ToString(), "Text", "text hover before a click");
+        var status = window.Get("StatusLabel").TextContent;
         window.MouseMove(bold);
         Eq(window.Get("BoldButton").ComputedStyle!.Cursor.ToString(), "Pointer", "toolbar hover before a click");
         Eq(window.Get("BoldButton").States.HasFlag(PseudoStates.Hover), true, "real toolbar control receives hover");
-        Eq(window.Get("StatusLabel").TextContent, "굵게   Ctrl+B", "toolbar hover updates status hint");
+        WaitForUi(() => window.Visible("ToolbarTooltip"));
+        var tip = window.Get("ToolbarTooltip");
+        Eq(tip.TextContent, "굵게   Ctrl+B", "굵게 버튼의 기능과 단축키 표시");
+        Eq(window.Get("StatusLabel").TextContent, status, "툴팁을 읽는 동안 저장 상태 유지");
+        var bounds = tip.GetBoundingClientRect();
+        Eq(Math.Abs(bounds.Center.X - bold.X) <= 1 && bounds.Top >= window.Get("BoldButton").GetBoundingClientRect().Bottom,
+            true, $"배율 {scale}에서 버튼 아래 중앙에 툴팁 배치");
+        Eq(Targets(workspace.Element!, bounds.Center), true, "툴팁 위치의 클릭은 본문에 전달");
         ClickAt(subtitle);
         Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(1) + 2, "place caret in subtitle");
         ClickAt(margin);
@@ -144,6 +152,7 @@ RunDesktop((lifetime, window) =>
         Eq(workspace.Editor.Style.Has(Mark.Bold), false, "moving clears pending style");
     }
     window.SetScale(1);
+    ToolbarTooltips.Window(window);
 
     // 드래그 중 포커스가 바뀌면 다른 앱이 마우스 버튼을 놓는 이벤트를 받을 수 있다.
     var start = InEditor(workspace.GetTextBounds(0).Center - new Point(12, 0));
@@ -240,7 +249,8 @@ RunDesktop((lifetime, window) =>
     Key(PhysicalKey.KeyZ, ctrl);
     Eq(window.Get("ItalicButton").HasClass("linked"), false, "keyboard undo updates the toolbar");
     window.MouseMove(Center(window.Get("NewButton")));
-    Eq(window.Get("StatusLabel").TextContent, "새 문서   Ctrl+N", "new button hint");
+    WaitForUi(() => window.Visible("ToolbarTooltip"));
+    Eq(window.Get("ToolbarTooltip").TextContent, "새 문서   Ctrl+N", "상단 새 문서 버튼에도 툴팁 표시");
     window.Model.Blank();
     Text("#"); Text(" ");
     Eq(workspace.Editor.Current.Kind, Kind.H1, "live heading");
@@ -583,9 +593,18 @@ RunDesktop((lifetime, window) =>
     Eq((!SpacingButton().IsDisabled, SpacingButton().HasClass("linked")), (false, false), "한 문단뿐인 목록을 클릭하면 비활성화");
     Open(ListSpacing.Multiple);
     Eq((!SpacingButton().IsDisabled, SpacingButton().HasClass("linked")), (false, true), "필수 간격은 켜진 채 비활성화");
+    var spacingWidth = window.Native.ClientSize.Width;
+    window.Resize(560);
     window.MouseMove(Center(SpacingButton()));
-    Eq(window.Get("StatusLabel").TextContent.Contains("문단") && SpacingButton().AriaLabel!.Contains("문단"),
+    WaitForUi(() => window.Visible("ToolbarTooltip"));
+    var spacingTip = window.Get("ToolbarTooltip");
+    Eq(spacingTip.TextContent.Contains("문단") && spacingTip.TextContent == SpacingButton().AriaLabel,
         true, "필수 간격의 이유를 비활성화된 버튼에서 안내");
+    var spacingBounds = spacingTip.GetBoundingClientRect();
+    Eq(spacingBounds.Left >= 7 && spacingBounds.Right <= 553, true, "긴 목록 간격 설명을 좁은 창 안에 배치");
+    ClickAt(Center(SpacingButton()));
+    Eq((window.Visible("ToolbarTooltip"), SpacingButton().IsDisabled), (false, true), "비활성 버튼 클릭 시 안내만 닫힘");
+    window.Resize(spacingWidth);
     Open("- 하나\n- > - 둘");
     Key(PhysicalKey.KeyA, ctrl);
     ClickAt(Center(window.Get("ParagraphButton")));
