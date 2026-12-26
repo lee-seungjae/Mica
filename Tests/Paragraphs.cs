@@ -5,6 +5,8 @@ static class Paragraphs
 {
     public static void Run()
     {
+        IndentedCode();
+
         static void RoundTrip(Editor e, string expected, string label)
         {
             var saved = Markdown.Write(e.Doc);
@@ -313,5 +315,62 @@ static class Paragraphs
         code.Enter();
         code.Insert("&nbsp;");
         RoundTrip(code, "```\n<br>\n\n&nbsp;\n```", "code is opaque");
+    }
+
+    private static void IndentedCode()
+    {
+        const string source = "본문\r\n\r\n    **코드**\r\n      다음\r\n\r\n      \r\n\t```\r\n  \r\n끝";
+        var doc = Markdown.ReadFile(source);
+        Eq(doc.Blocks.Count, 3, "들여쓴 코드 사이의 빈 줄만 코드에 포함");
+        var code = doc.Blocks[1];
+        Eq((code.Kind, code.Text), (Kind.Code, "**코드**\n  다음\n\n  \n```"), "네 칸만 제거하고 서식 기호와 나머지 공백 보존");
+        Eq(code.Content.Styles.All(s => s == default), true, "들여쓴 코드 안에서는 마크다운 해석 안 함");
+        var editor = new Editor(doc);
+        editor.Insert("앞");
+        Eq(Markdown.Write(editor.Doc), "앞" + source, "옆 문단을 고쳐도 코드의 탭과 개행 보존");
+        editor.Move(editor.Doc.Start(1));
+        editor.Insert("값");
+        string saved = Markdown.Write(editor.Doc);
+        Eq(saved, "앞본문\r\n\r\n````\r\n값**코드**\r\n  다음\r\n\r\n  \r\n```\r\n````\r\n  \r\n끝",
+            "코드를 편집하면 내용보다 긴 펜스로 저장");
+        Eq(Markdown.Read(saved).Blocks[1].Text, "값" + code.Text, "편집한 들여쓰기 코드 재열기");
+        editor.Undo();
+        Eq(Markdown.Write(editor.Doc), "앞" + source, "코드 편집 취소 시 원래 들여쓰기 복원");
+
+        foreach (var (raw, text) in new[]
+        {
+            ("본문\n    code\n끝", "본문 code 끝"), ("본문  \n\tcode", "본문\ncode"),
+            ("본문\n    | 구분 |", "본문 | 구분 |"), ("   code", "   code")
+        })
+        {
+            var body = Markdown.Read(raw).Blocks.Single();
+            Eq((body.Kind, body.Text), (Kind.Body, text), "들여쓰기는 이미 시작된 문단을 끊지 않음");
+        }
+        foreach (var (raw, text) in new[]
+        {
+            ("  \t# 제목", "# 제목"), ("    - 항목\n    ---", "- 항목\n---"),
+            (">     코드\n>     다음", "코드\n다음"), ("-     [ ] 예시", "[ ] 예시"),
+            ("> - \t코드\n>   \t다음", "코드\n다음"), (">\t  > 인용", "> 인용"),
+            ("- 항목\n\n      코드", "코드"), ("- 항목\n\n\t  코드\n\t\t다음", "코드\n  다음"),
+            ("1. 항목\n\n       코드", "코드"), ("- 부모\n  - 자식\n\n        코드", "코드")
+        })
+        {
+            var read = Markdown.Read(raw);
+            Eq((read.Blocks[^1].Kind, read.Blocks[^1].Text), (Kind.Code, text), $"바깥 구조 다음 네 칸은 코드 {raw}");
+            Eq(Markdown.Write(read), raw, "들여쓴 코드의 원문 유지");
+        }
+        Eq(Markdown.Read("- 항목\n\n    본문").Blocks[^1].Leaf, Kind.Body, "목록 자체의 들여쓰기는 제외");
+        Eq(Markdown.Read(">     코드\n밖").Blocks[^1].Quoted, false, "코드 뒤 기호 없는 줄은 인용 밖 본문");
+        const string separate = ">     안\n    밖";
+        Eq(Markdown.Write(Markdown.Read(separate)), separate, "인용 안과 밖의 독립된 코드 원문 보존");
+        var title = new Editor(Markdown.Read("# 제목\n    코드"));
+        title.SetKind(Kind.Body);
+        Eq(Markdown.Write(title.Doc), "제목\n\n    코드", "제목이 본문으로 바뀌어도 다음 코드 블록 보호");
+        var typed = Type("    code");
+        Eq(typed.Current.Kind, Kind.Body, "직접 입력한 공백 네 칸은 본문");
+        string plain = Markdown.Write(typed.Doc);
+        Eq(plain, "&nbsp; &nbsp; code", "직접 입력한 선두 공백 네 칸 보호");
+        var reopened = Markdown.Read(plain).Blocks.Single();
+        Eq((reopened.Kind, reopened.Text), (Kind.Body, "    code"), "본문과 네 칸 공백 복원");
     }
 }

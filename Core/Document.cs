@@ -107,6 +107,7 @@ public sealed record Block(Kind Leaf, Rich Content, string Eol, string? Source =
     public ImmutableArray<PathStep> Path { get; init; } = [];
     internal ImmutableArray<SourceLine> Lines { get; init; } = [];
     internal string? UnclosedFence { get; init; }
+    internal bool IndentedCode { get; init; }
     internal bool OriginalTightStart { get; init; }
     internal ImmutableArray<string> Margins { get; init; } = [];
     internal string? OriginalPrefix { get; init; }

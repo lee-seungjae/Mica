@@ -49,6 +49,19 @@ internal static class SourceEditing
         fenced.SetSourceMode(true);
         Eq(fenced.Caret, fenced.Doc.Start(3), "코드가 언어 이름과 같아도 펜스 안으로 이동");
 
+        var indented = new Editor(Markdown.ReadFile("    첫째\n      둘째\n다음"));
+        indented.Select(0, 2);
+        indented.SetSourceMode(true);
+        Eq((indented.Anchor, indented.SelectedText), (4, "첫째"), "들여쓴 코드는 첫 줄부터 소스와 대응");
+        indented.SetSourceMode(false);
+        indented.Select(3, 7);
+        indented.SetSourceMode(true);
+        Eq((indented.Anchor, indented.SelectedText), (indented.Doc.Start(1) + 4, "  둘째"), "코드 안의 공백 두 칸만 선택");
+        indented.SetSourceMode(false);
+        indented.Move(indented.Doc.Start(1));
+        indented.SetSourceMode(true);
+        Eq(indented.Caret, indented.Doc.Start(2), "닫는 펜스가 없어도 다음 본문 위치 유지");
+
         var source = new Editor(Markdown.Read(""));
         source.SetSourceMode(true);
         source.Insert("# ");

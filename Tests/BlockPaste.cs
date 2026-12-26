@@ -37,9 +37,18 @@ static class BlockPaste
         Check(nested, "- ***\n  - 자식\n- 형제");
         Eq(nested.Doc.Blocks[1].Depth, 1, "구분선이 속한 항목 안에 목록 붙여넣기");
 
+        var adjacent = new Editor(Markdown.Read("    앞\n\n본문"));
+        adjacent.Move(adjacent.Doc.Start(1));
+        adjacent.Paste("    뒤");
+        Check(adjacent, "    앞\n\n```\n뒤\n```\n\n본문");
+        var listed = new Editor(Markdown.Read("- 본문"));
+        listed.Paste("    하나\n\n      둘");
+        Check(listed, "- ```\n  하나\n  \n    둘\n  ```\n  본문");
+
         foreach (var (source, kind) in new[]
         {
             ("```cs\nvar x = 1;\n```", Kind.Code), ("## 제목", Kind.H2),
+            ("    **코드**\n      다음", Kind.Code),
             ("> 인용", Kind.Quote), ("- [x] **완료**", Kind.Task), ("---", Kind.Rule)
         })
         {

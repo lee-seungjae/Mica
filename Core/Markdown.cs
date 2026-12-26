@@ -89,12 +89,15 @@ public static partial class Markdown
     }
 
     // 자식 목록의 기준은 부모의 본문 시작 열이다. 체크박스는 본문에 속한다.
-    private static int ContentColumn(Match marker, int indent)
+    private static int ContentColumn(Match marker, int start, out bool excess)
     {
         var gap = marker.Groups["gap"];
-        int end = indent + gap.Index - marker.Groups["indent"].Length;
+        var indent = marker.Groups["indent"];
+        int end = Columns(indent.ValueSpan, start) + gap.Index - indent.Length;
         int padding = Columns(gap.ValueSpan, end) - end;
-        return end + (padding is >= 1 and <= 4 ? padding : 1);
+        // 글머리 뒤 공백이 네 칸을 넘으면 한 칸만 구분자로 쓴다.
+        excess = padding > 4;
+        return end - start + (padding is >= 1 and <= 4 ? padding : 1);
     }
 
     private static int ListIndentLength(ReadOnlySpan<char> line, int width, out int indent, int column = 0)
@@ -126,18 +129,49 @@ public static partial class Markdown
     {
         public int Start { get; } = match.Index;
         public string Raw { get; } = match.Groups[1].Value;
-        public string Text { get; set; } = match.Groups[1].Value;
+        public string Text { get; private set; } = match.Groups[1].Value;
         public string Eol { get; } = match.Groups[2].Value;
         public string Margin => Raw[..(Raw.Length - Text.Length)];
         public bool Blank => Text.AsSpan().Trim(" \t").IsEmpty;
         public bool Closes(string marker) => ClosesFence(Text, marker, Raw.AsSpan(0, Raw.Length - Text.Length));
 
-        // 목록을 읽을 때 건너뛴 빈 줄에도 들여쓰기가 남아 있다. 경계에 걸친 탭은 남는 칸만 코드에 넣는다.
-        public string CodeText(int listIndent)
+        // 목록이나 인용이 탭의 일부만 차지하면 나머지 칸은 안쪽 블록의 들여쓰기다.
+        public int MarginColumn => Columns(Raw.AsSpan(0, Raw.Length - Text.Length));
+        public int RemainingSpaces { get; private set; }
+
+        public void StripMarker(int length, bool singleSpace)
         {
-            if (listIndent == 0 || Text.Length == 0 || !Blank) return Text;
-            int cut = ListIndentLength(Text, listIndent, out int indent, Columns(Margin));
-            return indent > listIndent ? new string(' ', indent - listIndent) + Text[cut..] : Text[cut..];
+            RemainingSpaces = singleSpace && Text[length - 1] == '\t' ?
+                3 - Columns(Raw.AsSpan(0, Raw.Length - Text.Length + length - 1)) % 4 : 0;
+            Text = Text[length..];
+        }
+
+        public bool StripIndent(int width)
+        {
+            int cut = ListIndentLength(Text, width - RemainingSpaces, out int indent, MarginColumn);
+            if (RemainingSpaces + indent < width) return false;
+            RemainingSpaces += indent - width;
+            Text = Text[cut..];
+            return true;
+        }
+
+        public bool Indented
+        {
+            get
+            {
+                if (Text is not [' ' or '\t', ..]) return false;
+                ListIndentLength(Text, 4 - RemainingSpaces, out int indent, MarginColumn);
+                return indent + RemainingSpaces >= 4;
+            }
+        }
+
+        // 목록을 읽을 때 건너뛴 빈 줄에는 바깥 목록의 들여쓰기도 남아 있다.
+        public string CodeText(int listIndent, bool indented = false)
+        {
+            int width = (listIndent > 0 && Blank ? listIndent : 0) + (indented ? 4 - RemainingSpaces : 0);
+            if (width == 0 || Text.Length == 0) return Text;
+            int cut = ListIndentLength(Text, width, out int indent, MarginColumn);
+            return indent > width ? new string(' ', indent - width) + Text[cut..] : Text[cut..];
         }
     }
 
@@ -218,7 +252,8 @@ public static partial class Markdown
                 }
                 // 체크박스와 같은 줄은 이미 시작된 문단이다. 다음 줄부터 다시 하위 블록을 허용한다.
                 bool taskLine = i == begin && outer is [.., { Done: not null }];
-                string head = taskLine ? "" : Raw(i);
+                bool indented = !taskLine && lines[i].Indented;
+                string head = taskLine || indented ? "" : Raw(i);
                 var m = Prefix.Match(head);
                 if (m.Groups["quote"].Success)
                 {
@@ -228,9 +263,9 @@ public static partial class Markdown
                     while (i < end)
                     {
                         var q = Prefix.Match(Raw(i));
-                        if (q.Groups["quote"].Success)
+                        if (q.Groups["quote"].Success && !lines[i].Indented)
                         {
-                            lines[i].Text = Raw(i)[q.Length..];
+                            lines[i].StripMarker(q.Length, singleSpace: true);
                             // 기호 없는 다음 줄은 문단 안에서만 허용된다. 표와 펜스는 인용 경계에서 닫힌다.
                             string quoteText = Raw(i);
                             if (openFence != null)
@@ -241,10 +276,11 @@ public static partial class Markdown
                             else
                             {
                                 var opening = Fence.Match(quoteText);
-                                if (opening.Success) openFence = opening.Groups[1].Value;
+                                if (opening.Success && !lines[i].Indented) openFence = opening.Groups[1].Value;
                                 inTable = i > start && TableHeader(Raw(i - 1), quoteText) != null ||
                                     inTable && !lines[i].Blank && !Interrupts(quoteText);
-                                lazy = !inTable && !lines[i].Blank && !Interrupts(quoteText) && !quoteText.Contains('|');
+                                lazy = !inTable && !lines[i].Blank && (lazy || !lines[i].Indented) &&
+                                    !Interrupts(quoteText) && !quoteText.Contains('|');
                             }
                         }
                         else if (!lazy || lines[i].Blank || Interrupts(Raw(i)) || Raw(i).Contains('|')) break;
@@ -255,36 +291,34 @@ public static partial class Markdown
                     continue;
                 }
                 var list = ListPrefix.Match(head);
-                if (list.Success && Columns(list.Groups["indent"].ValueSpan) <= 3 && !Rule.IsMatch(head))
+                if (list.Success && !Rule.IsMatch(head))
                 {
-                    int column = ContentColumn(list, Columns(list.Groups["indent"].ValueSpan));
+                    int column = lines[i].RemainingSpaces + ContentColumn(list, lines[i].MarginColumn, out bool excess);
                     var number = list.Groups["number"];
                     char symbol = number.Success ? Raw(i)[number.Index + number.Length] : list.Groups["bullet"].Value[0];
                     var step = previousMarker == symbol ? new PathStep(ContainerKind.List) :
                         PathStep.ListStart(new(symbol, number.Success ? int.Parse(number.Value) : 1));
                     previousMarker = symbol;
+                    var gap = list.Groups["gap"];
+                    bool codeStart = excess && gap.Index + gap.Length < head.Length;
                     var task = list.Groups["task"];
-                    lines[i].Text = Raw(i)[list.Length..];
+                    bool isTask = !codeStart && task.Success;
+                    lines[i].StripMarker(codeStart ? gap.Index + 1 : list.Length, singleSpace: codeStart);
                     bool empty = lines[i].Blank;
-                    bool paragraphOpen = !empty && (task.Success || !Interrupts(Raw(i))) && !Raw(i).Contains('|');
+                    bool paragraphOpen = !empty && !codeStart && (isTask || !Interrupts(Raw(i))) && !Raw(i).Contains('|');
                     i++;
                     int next = i;
                     while (next < end)
                     {
                         if (lines[next].Blank) { next++; continue; }
                         if (empty && next > i) break;
-                        int cut = ListIndentLength(Raw(next), column, out int indent);
-                        if (indent < column)
-                        {
-                            if (!paragraphOpen || next != i || !Continues(Raw(i - 1), Raw(next))) break;
-                            cut = 0;
-                        }
-                        lines[next].Text = Raw(next)[cut..];
+                        if (!lines[next].StripIndent(column) &&
+                            (!paragraphOpen || next != i || !Continues(Raw(i - 1), Raw(next)))) break;
                         paragraphOpen = paragraphOpen && next == i && !Interrupts(Raw(next)) && !Raw(next).Contains('|');
                         i = ++next;
                         empty = false;
                     }
-                    ReadRange(start, i, [.. path, step, PathStep.Item(task.Success ? task.Value is "x" or "X" : null)],
+                    ReadRange(start, i, [.. path, step, PathStep.Item(isTask ? task.Value is "x" or "X" : null)],
                         listIndent + column);
                     continue;
                 }
@@ -292,7 +326,20 @@ public static partial class Markdown
                 previousMarker = '\0';
                 var fence = Fence.Match(head);
                 Block block;
-                if (fence.Success)
+                if (indented)
+                {
+                    // 중간의 빈 줄만 코드에 넣고 마지막 빈 줄은 다음 블록과의 간격으로 남긴다.
+                    for (int next = i + 1; next < end; next++)
+                    {
+                        if (lines[next].Blank) continue;
+                        if (!lines[next].Indented) break;
+                        i = next;
+                    }
+                    var body = string.Join('\n', Enumerable.Range(start, i - start + 1)
+                        .Select(n => lines[n].CodeText(listIndent, indented: true)));
+                    block = new(Kind.Code, Rich.Plain(body), "") { IndentedCode = true };
+                }
+                else if (fence.Success)
                 {
                     string marker = fence.Groups[1].Value;
                     int stop = i + 1;
@@ -381,9 +428,12 @@ public static partial class Markdown
         Prefix.IsMatch(text) || Fence.IsMatch(text) || Rule.IsMatch(text) ||
         TableBoundary.IsMatch(text) && !IsImageLine(text);
 
+    // 네 칸 들여쓰기는 문단을 끊지 않는다. 표처럼 보이는 내용도 문단 안에서는 그대로 이어진다.
     private static bool Continues(string current, string next) => !Interrupts(next) &&
-        !current.TrimStart(' ', '\t').StartsWith('|') && !next.TrimStart(' ', '\t').StartsWith('|') &&
-        !current.StartsWith("    ", StringComparison.Ordinal) && !next.StartsWith("    ", StringComparison.Ordinal);
+        !StartsWithPipe(current) && !StartsWithPipe(next);
+
+    private static bool StartsWithPipe(string line) =>
+        line.AsSpan(0, Math.Min(line.Length, 4)).TrimStart(' ') is ['|', ..];
 
     // cmark-gfm은 공백과 유니코드 구두점 외에 ASCII 기호만 경계로 본다.
     // 이모지나 ∑, ₩ 같은 기호에 바로 붙은 밑줄은 글자로 남긴다.
@@ -770,7 +820,7 @@ public static partial class Markdown
                 var marker = ListPrefix.Match(prefix[cursor..]);
                 // 인용이나 부모 글머리 뒤의 번호도 해당 깊이에서 비교한다.
                 if (StartNumberChanged(b, b.Markers[item], marker)) sameStart = false;
-                int width = marker.Success ? ContentColumn(marker, Columns(marker.Groups["indent"].ValueSpan)) : 2;
+                int width = marker.Success ? ContentColumn(marker, Columns(prefix.AsSpan(0, cursor)), out _) : 2;
                 if (widths.Count == item) widths.Add(width);
                 else widths[item] = width;
                 cursor += marker.Length;
@@ -871,6 +921,19 @@ public static partial class Markdown
         return line.Trim(" \t").IsEmpty;
     }
 
+    // 목록과 인용이 바뀌면 원래의 들여쓰기 폭을 재사용할 수 없다. 두 코드 블록이
+    // 이웃하게 된 경우에도 빈 줄만으로는 구분되지 않으므로 뒤쪽에 펜스를 쓴다.
+    internal static Block ForWriting(Document doc, int index)
+    {
+        var b = doc.Blocks[index];
+        if (!b.IndentedCode || b.Source == null) return b;
+        if (b.Margins.IsEmpty || b.OriginalPrefix != (b.Path.IsEmpty ? null : Prefixes(b).First) ||
+            index > 0 && b.Path.Shared() == b.Path.Length &&
+            doc.Blocks[index - 1] is { IndentedCode: true, Source: not null } prev && prev.Path.Length == b.Path.Length)
+            return b with { Source = null };
+        return b;
+    }
+
     public static string Write(Document doc)
     {
         if (doc.IsSource) return string.Concat(doc.Blocks.Select(b => b.Text + b.Eol));
@@ -882,7 +945,7 @@ public static partial class Markdown
         var widths = new List<int>();
         for (int i = 0; i < doc.Blocks.Count; i++)
         {
-            var block = doc.Blocks[i];
+            var block = ForWriting(doc, i);
             string value;
             if (block.Cell != null)
             {
@@ -958,6 +1021,8 @@ public static partial class Markdown
 
     internal static bool NeedsParagraphGap(Block left, Block right)
     {
+        if (left.Leaf == Kind.Body && right is { IndentedCode: true, Source: not null } &&
+            right.Path.Shared() == right.Path.Length) return true;
         if (left.Cell != null && right.Cell is { Header: false }) return false;
         if (left.Cell != null && right.Cell is { First: true }) return true;
         if (left.Cell != null || right.Cell != null) return left.Source == null || right.Source == null;

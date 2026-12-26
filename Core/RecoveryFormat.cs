@@ -26,7 +26,7 @@ public static class RecoveryFormat
     private sealed record Paragraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source, string Language,
         ImmutableArray<SourceLine> Lines, string? UnclosedFence, bool OriginalTightStart,
         ImmutableArray<PathStep> Path, ImmutableArray<string> Margins, string? OriginalPrefix,
-        string? Divider, string? Extra);
+        string? Divider, string? Extra, bool IndentedCode = false);
     private sealed record Body(string NewLine, string Preamble, Paragraph[] Blocks,
         Picture?[]? SourceImages = null, string? Verbatim = null);
 
@@ -57,7 +57,7 @@ public static class RecoveryFormat
                 r.Style.Target?.AutoLink ?? false, r.Style.Target?.SourceUrl)).ToArray(),
             b.Eol, b.Source, b.Language,
             b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
-            b.Divider, b.Extra)).ToArray();
+            b.Divider, b.Extra, b.IndentedCode)).ToArray();
         var assets = document.IsSource ? document.SourceImages.Select(SaveImage).ToArray() : null;
         using var output = archive.CreateEntry("document.json", CompressionLevel.Fastest).Open();
         JsonSerializer.Serialize(output, new Body(document.NewLine, document.Preamble, blocks, assets, document.Verbatim));
@@ -157,7 +157,7 @@ public static class RecoveryFormat
             blocks.Add(new Block(b.Kind, new Rich(b.Text, styles.MoveToImmutable()), b.Eol, b.Source,
                 b.Language)
             {
-                Path = b.Path, Lines = b.Lines, UnclosedFence = b.UnclosedFence,
+                Path = b.Path, Lines = b.Lines, UnclosedFence = b.UnclosedFence, IndentedCode = b.IndentedCode,
                 OriginalTightStart = b.OriginalTightStart, OriginalPrefix = b.OriginalPrefix,
                 Margins = b.Margins, Divider = b.Divider, Extra = b.Extra
             });

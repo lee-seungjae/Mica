@@ -160,10 +160,28 @@ public sealed partial class Editor
             var map = new int[body.Text.Length + 1];
             string raw = source.Text;
             int pos = 0, at = Math.Min(raw.Length, body.Preamble.ReplaceLineEndings("\n").Length);
-            foreach (var block in body.Blocks)
+            for (int i = 0; i < body.Blocks.Count; i++)
             {
+                var block = Markdown.ForWriting(body, i);
                 // 문단 사이의 빈 줄 다음에 언어 이름이 있는 펜스가 와도 코드 본문부터 찾는다.
                 while (at < raw.Length && raw[at] == '\n') at++;
+                if (block is { Kind: Kind.Code, IndentedCode: true, Source: not null })
+                {
+                    // 코드 안의 공백을 바깥 들여쓰기와 구분하려고 각 줄의 끝에서부터 맞춘다.
+                    int first = block.Source.AsSpan().IndexOfAny('\r', '\n');
+                    string line = first < 0 ? block.Source : block.Source[..first];
+                    int match = raw.IndexOf(block.Margins[0] + line, at, StringComparison.Ordinal);
+                    if (match >= 0) at = match;
+                    foreach (var range in block.Text.AsSpan().Split('\n'))
+                    {
+                        int end = raw.IndexOf('\n', at);
+                        if (end < 0) end = raw.Length;
+                        for (int k = block.Text.AsSpan(range).Length; k >= 0; k--)
+                            map[pos++] = Math.Max(at, end - k);
+                        at = Math.Min(end + 1, raw.Length);
+                    }
+                    continue;
+                }
                 if (block.Kind == Kind.Code && raw.IndexOf('\n', at) is >= 0 and var start) at = start + 1;
                 foreach (var (from, end, ink) in block.Content.Runs())
                 {
