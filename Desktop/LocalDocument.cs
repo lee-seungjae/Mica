@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace Mica;
+namespace Oonmo;
 
 // 기록 도중 오류가 나면 임시 파일만 정리한다. 교체 직전 검사에 실패해도 원본을 직접 열어 쓰지 않는다.
 internal static class AtomicFile
@@ -8,7 +8,7 @@ internal static class AtomicFile
     internal static void Write(string path, Action<Stream> write, Action<string> publish)
     {
         string folder = Path.GetDirectoryName(path)!;
-        string tmp = Path.Combine(folder, $".mica-{Guid.NewGuid():N}.tmp");
+        string tmp = Path.Combine(folder, $".oonmo-{Guid.NewGuid():N}.tmp");
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         var stream = new FileStream(tmp, options);
@@ -55,10 +55,10 @@ internal static class LocalDocument
         string version = Version(data);
         AtomicFile.Write(path, stream => stream.Write(data), tmp =>
         {
-            // 같은 경로를 연 여러 Mica 프로세스가 동시에 검사를 통과하지 않도록 교체 구간만 직렬화한다.
+            // 같은 경로를 연 여러 oonmo 프로세스가 동시에 검사를 통과하지 않도록 교체 구간만 직렬화한다.
             string key = Path.GetFullPath(path);
             if (OperatingSystem.IsWindows()) key = key.ToUpperInvariant();
-            using var mutex = new Mutex(false, "Mica-Save-" + Version(System.Text.Encoding.UTF8.GetBytes(key)));
+            using var mutex = new Mutex(false, "Oonmo-Save-" + Version(System.Text.Encoding.UTF8.GetBytes(key)));
             try
             {
                 if (!mutex.WaitOne(TimeSpan.FromSeconds(10))) throw new IOException("다른 창에서 저장 중입니다.");

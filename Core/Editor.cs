@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Mica;
+namespace Oonmo;
 
 public sealed partial class Editor(Document initial, TimeProvider? timeProvider = null)
 {

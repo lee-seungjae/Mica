@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using Mica;
+using Oonmo;
 
 // 시드 하나가 문서 하나를 결정한다. 원문 편집 사례에서는 앞뒤 원문과 교체할 글을 따로 보관한다.
 internal sealed record GeneratedDocument(string NewLine, ImmutableList<Block> Blocks,

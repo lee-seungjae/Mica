@@ -1,5 +1,5 @@
 using System.IO.Compression;
-using Mica;
+using Oonmo;
 using static Checks;
 
 internal static class FrontmatterTests
@@ -167,7 +167,7 @@ internal static class FrontmatterTests
         try
         {
             Open(Example);
-            if (Environment.GetEnvironmentVariable("MICA_FRONT_PREVIEW") is { } path)
+            if (Environment.GetEnvironmentVariable("OONMO_FRONT_PREVIEW") is { } path)
             {
                 using var frame = win.Capture();
                 PngCodec.Save(frame, path);
@@ -264,7 +264,7 @@ internal static class FrontmatterTests
             Eq(surface.TableThumb(-1) != null && surface.TableThumb(2) != null, true, "독립된 두 스크롤 막대");
             int time = model.Editor.Doc.Start(6);
             Eq(surface.GetTextBounds(time, 1).Top, surface.GetTextBounds(time + 1, 1).Top, "짧은 한글 머리글은 한 줄로 유지");
-            if (Environment.GetEnvironmentVariable("MICA_FRONT_PREVIEW") is { } widePath)
+            if (Environment.GetEnvironmentVariable("OONMO_FRONT_PREVIEW") is { } widePath)
             {
                 using var frame = win.Capture();
                 PngCodec.Save(frame, Path.ChangeExtension(widePath, "wide.png"));

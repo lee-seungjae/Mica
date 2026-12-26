@@ -5,7 +5,7 @@ using Microsoft.Win32.SafeHandles;
 using System.Text;
 using System.Text.Json;
 
-namespace Mica;
+namespace Oonmo;
 
 // 창을 만드는 프로세스만 잠금을 소유한다. 다른 실행은 자기 작업 폴더에서 해석한 절대 경로만 전달한다.
 internal sealed class SingleInstance(string name) : IDisposable
@@ -27,7 +27,7 @@ internal sealed class SingleInstance(string name) : IDisposable
             string key = Environment.UserName + "\n" + Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (OperatingSystem.IsWindows()) key += "\n" + System.Diagnostics.Process.GetCurrentProcess().SessionId;
             // macOS는 임시 폴더를 포함한 소켓 경로 길이가 제한되므로 해시 앞 12자리만 쓴다.
-            return "Mica-" + LocalDocument.Version(Encoding.UTF8.GetBytes(key))[..12];
+            return "Oonmo-" + LocalDocument.Version(Encoding.UTF8.GetBytes(key))[..12];
         }
     }
 

@@ -4,7 +4,7 @@ using PngSharp.Api;
 using PngSharp.Api.Exceptions;
 using PngSharp.Spec.Chunks.IHDR;
 
-namespace Mica;
+namespace Oonmo;
 
 internal readonly record struct PngImage(PixelSize Size, bool NeedsFallback, bool Comparable)
 {

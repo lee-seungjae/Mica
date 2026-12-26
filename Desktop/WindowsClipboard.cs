@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Mica;
+namespace Oonmo;
 
 // AwAUI 0.3.23의 Windows SetImageAsync는 클립보드를 비운 뒤 그림만 쓴다.
 // 평문과 내부 식별자를 유지하며 CF_DIB를 추가한다. 다른 앱이 그 사이 복사한 내용은 건드리지 않는다.

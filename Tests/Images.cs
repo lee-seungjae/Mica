@@ -1,5 +1,5 @@
 using System.Text;
-using Mica;
+using Oonmo;
 using static Checks;
 
 static class Images
@@ -196,7 +196,7 @@ static class Images
 
     public static void Window(DesktopApplicationLifetime lifetime)
     {
-        var root = Directory.CreateTempSubdirectory("Mica-Images-");
+        var root = Directory.CreateTempSubdirectory("Oonmo-Images-");
         var window = new MainWindow(new RemoteImageSource());
         var model = window.Model;
         var surface = window.Surface;

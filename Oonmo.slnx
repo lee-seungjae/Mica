@@ -1,11 +1,11 @@
 <Solution>
   <Folder Name="/Core/">
-    <Project Path="Core/Mica.Core.csproj" />
+    <Project Path="Core/Oonmo.Core.csproj" />
   </Folder>
   <Folder Name="/Desktop/">
-    <Project Path="Desktop/Mica.csproj" />
+    <Project Path="Desktop/Oonmo.csproj" />
   </Folder>
   <Folder Name="/Tests/">
-    <Project Path="Tests/Mica.Tests.csproj" />
+    <Project Path="Tests/Oonmo.Tests.csproj" />
   </Folder>
 </Solution>

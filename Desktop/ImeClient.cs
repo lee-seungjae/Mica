@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 // 조합 중인 문자열과 선택 범위 모두 화면에 표시된 UTF-16 위치를 기준으로 한다.
 internal sealed class ImeClient(EditorSurface surface) : ITextInputClient

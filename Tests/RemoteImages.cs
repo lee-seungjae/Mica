@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text;
-using Mica;
+using Oonmo;
 using static Checks;
 
 static class RemoteImages
@@ -147,9 +147,9 @@ static class RemoteImages
 
     public static void Window(DesktopApplicationLifetime lifetime)
     {
-        const string url = "https://img.example.org/status?name=mica&color=green#badge";
+        const string url = "https://img.example.org/status?name=oonmo&color=green#badge";
         const string raw = $"[![상태]({url} \"제목\")](https://example.org/) ![같은 그림]({url})\n\n![오류](https://img.example.org/error)";
-        var root = Directory.CreateTempSubdirectory("Mica-Remote-");
+        var root = Directory.CreateTempSubdirectory("Oonmo-Remote-");
         string setting = Path.Combine(root.FullName, "settings", "load-remote-images");
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

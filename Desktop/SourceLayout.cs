@@ -1,7 +1,7 @@
 using System.Text.RegularExpressions;
 using AwAUI.Graphics.Text;
 
-namespace Mica;
+namespace Oonmo;
 
 public sealed partial class EditorSurface
 {

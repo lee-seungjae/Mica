@@ -1,7 +1,18 @@
-namespace Mica;
+namespace Oonmo;
 
 internal abstract class WindowView : Component
 {
+    private static readonly Bitmap AppIcon = LoadIcon();
+    protected static readonly ImageSource Logo = ImageSource.FromBitmap(AppIcon);
+
+    private static Bitmap LoadIcon()
+    {
+        using var stream = typeof(WindowView).Assembly.GetManifestResourceStream("Oonmo.ico")!;
+        var data = new byte[stream.Length];
+        stream.ReadExactly(data);
+        return AwAUI.Imaging.IcoCodec.Decode(data);
+    }
+
     internal Window Window { get; }
     internal UIHost Host => Window.Host!;
     private readonly Dictionary<string, Ref<Element>> references = [];
@@ -18,7 +29,7 @@ internal abstract class WindowView : Component
     {
         Window = new(new WindowOptions
         {
-            Title = title, Size = new(width, height), MinWidth = minWidth, MinHeight = minHeight,
+            Title = title, Icon = AppIcon, Size = new(width, height), MinWidth = minWidth, MinHeight = minHeight,
             ShowInTaskbar = main, StartupLocation = main ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner
         }) { Content = this };
         Window.Styles.Add(Styles);
@@ -100,7 +111,6 @@ internal abstract class WindowView : Component
         button.mode { background:transparent;color:#536665;font-size:13px;height:28px;padding:0 11px; }
         button.mode:hover { background:#e4efea; }
         button.mode.linked { background:white;color:#0c7161;font-weight:bold;border:1px solid #c9ded9; }
-        .logo { border-radius:9px;background:#127669;width:30px;height:30px;display:flex;align-items:center;justify-content:center; }
         .brand { font-weight:bold;font-size:21px;margin-right:20px; }
         .toolbar { height:50px;justify-content:center;gap:0;background:#f9fbfa;border-bottom:1px solid #e1e7e5; }
         .tool { background:transparent;padding:0;flex:0 1 38px;min-width:24px;height:33px; }

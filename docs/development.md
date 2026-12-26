@@ -1,4 +1,4 @@
-# Mica 개발 안내
+# oonmo 개발 안내
 
 [제품 소개와 빠른 시작](../README.md) · [사용 설명서](user-guide.md) · [개발 현황](../TODO.md)
 
@@ -7,11 +7,19 @@
 .NET 10 SDK를 사용합니다. 아래 명령은 모두 저장소 루트에서 실행합니다. 처음 빌드할 때 NuGet 패키지를 내려받습니다. 데스크톱 앱은 AwAUI 0.3.23을 사용합니다.
 
 ```sh
-dotnet build Mica.slnx
+dotnet build Oonmo.slnx
 dotnet run --project Desktop
 ```
 
-Mica는 운영체제에 설치된 글꼴을 사용합니다. Linux에서는 Noto Sans CJK KR을 권장합니다. Mermaid를 표시하려면 [사용 설명서](user-guide.md)의 **Mermaid 다이어그램** 항목에서 운영체제별 웹 런타임을 확인하세요.
+oonmo는 운영체제에 설치된 글꼴을 사용합니다. Linux에서는 Noto Sans CJK KR을 권장합니다. Mermaid를 표시하려면 [사용 설명서](user-guide.md)의 **Mermaid 다이어그램** 항목에서 운영체제별 웹 런타임을 확인하세요.
+
+### 앱 아이콘
+
+창과 상단 도구 모음, Windows 실행 파일은 [같은 아이콘](../Desktop/Assets/Oonmo.ico)을 사용합니다. [투명 PNG 원본](../Desktop/Assets/Oonmo.png)을 바꾸면 ImageMagick으로 크기별 아이콘을 다시 만드세요.
+
+```sh
+magick Desktop/Assets/Oonmo.png -define icon:auto-resize=256,128,96,64,48,40,32,24,20,16 Desktop/Assets/Oonmo.ico
+```
 
 ## 테스트
 
@@ -33,15 +41,15 @@ dotnet run --project Tests
 
 전체 검사에 다음 항목을 추가하려면 해당 환경 변수를 설정한 뒤 `dotnet run --project Tests`를 실행합니다.
 
-- `MICA_TEST_IPC=1`로 설정하면 별도 프로세스에서 실행 중인 앱에 파일 열기 요청을 보냅니다.
-- `MICA_TEST_WEBVIEW=1`로 설정하면 실제 웹 엔진으로 Mermaid를 검사합니다. 화면을 사용할 수 있는 환경이 필요합니다.
+- `OONMO_TEST_IPC=1`로 설정하면 별도 프로세스에서 실행 중인 앱에 파일 열기 요청을 보냅니다.
+- `OONMO_TEST_WEBVIEW=1`로 설정하면 실제 웹 엔진으로 Mermaid를 검사합니다. 화면을 사용할 수 있는 환경이 필요합니다.
 
 ### README 편집 화면 갱신
 
-[헤드리스 검사](../Tests/Program.cs)는 [제주 여행 기록](jeju.md)을 연 직후 지정한 경로에 PNG를 저장합니다. 이미지 경로를 생략하면 검증만 수행합니다. README의 [편집 화면](images/mica-jeju.png)을 갱신하려면 다음 명령을 사용하세요.
+[헤드리스 검사](../Tests/Program.cs)는 [제주 여행 기록](jeju.md)을 연 직후 지정한 경로에 PNG를 저장합니다. 이미지 경로를 생략하면 검증만 수행합니다. README의 [편집 화면](images/oonmo-jeju.png)을 갱신하려면 다음 명령을 사용하세요.
 
 ```sh
-dotnet run --project Tests -- docs/images/mica-jeju.png
+dotnet run --project Tests -- docs/images/oonmo-jeju.png
 ```
 
 ## 문제 진단
@@ -62,7 +70,7 @@ dotnet run --project Desktop -- --software
 - [메인 창](../Desktop/MainWindow.cs)과 [도구 모음](../Desktop/Toolbar.cs), [저장 확인 창](../Desktop/FileDialogs.cs)은 AwAUI 컴포넌트로 구성합니다. [헤드리스 검사](../Tests/Headless.cs)에서도 같은 컴포넌트를 사용합니다.
 - 본문은 [EditorSurface](../Desktop/EditorSurface.cs)가 직접 그립니다. 클릭과 드래그, 캐럿, 한글 조합 위치에는 본문을 그릴 때 계산한 `AwAUI.Text.TextLayout`을 사용합니다. 이미지 디코딩과 정적 SVG 배지 렌더링에는 `AwAUI.Imaging`과 `AwAUI.Svg`를 사용합니다.
 
-[줄바꿈과 공백 비교 문서](github-line-breaks.md)를 Mica와 GitHub에서 열어 본문 배치를 대조할 수 있습니다.
+[줄바꿈과 공백 비교 문서](github-line-breaks.md)를 oonmo와 GitHub에서 열어 본문 배치를 대조할 수 있습니다.
 
 ### Mermaid 렌더링
 

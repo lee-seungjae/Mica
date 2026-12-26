@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 // 파일 감시 이벤트는 합쳐서 처리한다. 감시를 지원하지 않는 폴더에서도 창 활성화와 저장 시 다시 검사한다.
 internal sealed class DocumentMonitor : IDisposable

@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 
-namespace Mica;
+namespace Oonmo;
 
 internal interface IDiagramRenderer : IDisposable
 {
@@ -33,7 +33,7 @@ internal sealed class DiagramRenderer : IDiagramRenderer
     internal DiagramRenderer(string? directory = null, TimeSpan? idle = null, TimeSpan? timeout = null)
     {
         cache = new DiagramCache(directory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mica", "Mermaid"));
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Oonmo", "Mermaid"));
         this.idle = idle ?? TimeSpan.FromSeconds(30);
         this.timeout = timeout ?? TimeSpan.FromSeconds(10);
     }
@@ -114,7 +114,7 @@ internal sealed class DiagramRenderer : IDiagramRenderer
     {
         var path = System.Reflection.Assembly.GetEntryAssembly() == typeof(Program).Assembly
             ? Environment.ProcessPath!
-            : Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Mica.exe" : "Mica");
+            : Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "Oonmo.exe" : "Oonmo");
         var config = new ProcessStartInfo(path)
         {
             RedirectStandardInput = true,

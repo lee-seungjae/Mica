@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 internal sealed record DocumentFile(string Name, Func<Task<Stream>> OpenReadAsync,
     Func<Task<Stream>> OpenWriteAsync, IDisposable? Handle = null, string? LocalPath = null,

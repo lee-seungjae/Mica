@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 public enum ListGap { None, Tight, Loose }
 

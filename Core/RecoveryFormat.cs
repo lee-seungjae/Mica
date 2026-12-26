@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Text.Json;
 
-namespace Mica;
+namespace Oonmo;
 
 // 저장용 마크다운은 편집한 줄을 정규화하며 마지막 빈 문단도 생략할 수 있다.
 // 복구에는 편집 중인 블록과 서식 구간, 원문 정보를 그대로 사용한다.

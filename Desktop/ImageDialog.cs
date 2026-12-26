@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 internal sealed class ImageDialog(DocumentImage image, string? directory, IDocumentDialogs dialogs,
     RemoteImageSource remote) : WindowView("이미지 편집", 550, 555, 430, 400)

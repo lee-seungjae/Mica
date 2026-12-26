@@ -1,6 +1,6 @@
 using AwAUI.Svg;
 
-namespace Mica;
+namespace Oonmo;
 
 internal sealed partial class MainWindow
 {
@@ -31,7 +31,6 @@ internal sealed partial class MainWindow
         ["ListSpacingButton"] = Icon("M5 4V20 M2 7L5 4L8 7 M2 17L5 20L8 17 M11 5H21 M11 12H21 M11 19H21"),
         ["QuoteButton"] = Icon("M5 7H11V13L9 17L6 19L5 17L8 15L9 13H5Z M14 7H20V13L18 17L15 19L14 17L17 15L18 13H14Z"),
         ["BoldButton"] = Icon("M7 5H13Q18 5 18 8.5T13 12H7V5 M7 12H14Q19 12 19 15.5T14 19H7V12"),
-        ["Logo"] = Icon("M5 18V6L12 13L19 6V18"),
     };
 
     private bool toolDown, cancelled;
@@ -133,8 +132,8 @@ internal sealed partial class MainWindow
     }
 
     private Node Header() => Box("row head",
-        Box("logo", new AwAUI.UI.Svg(Icons["Logo"]) { Width = 26, Height = 26, Style = "color:white;" }),
-        Box("brand", "Mica"), Label("DocumentName", Model.FileName, "grow ellipsis"),
+        new Image { Source = Logo, Width = 36, Height = 36, Alt = "" },
+        Label("AppName", "oonmo", "brand"), Label("DocumentName", Model.FileName, "grow ellipsis"),
         Box("row modes", ModeButton(false), ModeButton(true)),
         Tool("SearchButton", "찾기   Ctrl+F  ·  바꾸기   Ctrl+H", () => ShowSearch(false), active: Model.Search.IsOpen),
         Tool("NewButton", "새 문서   Ctrl+N", Model.New),

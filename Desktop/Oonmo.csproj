@@ -1,15 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <Product>oonmo</Product>
+    <AssemblyTitle>oonmo</AssemblyTitle>
+    <ApplicationIcon>Assets/Oonmo.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Core/Mica.Core.csproj" />
+    <ProjectReference Include="../Core/Oonmo.Core.csproj" />
     <PackageReference Include="AwAUI.Desktop.App" Version="[0.3.23]" />
     <PackageReference Include="AwAUI.WebView.Desktop" Version="[0.3.23]" />
     <PackageReference Include="PngSharp" Version="[0.6.1]" />
-    <InternalsVisibleTo Include="Mica.Tests" />
+    <InternalsVisibleTo Include="Oonmo.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="Oonmo.ico" />
     <Content Include="../AwAUI-LICENSE.txt;../PngSharp-LICENSE.txt;../YamlDotNet-LICENSE.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Mermaid/Web/*.js;Mermaid/Web/*.html;Mermaid/Web/*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

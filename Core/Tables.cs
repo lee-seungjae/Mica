@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 public enum ColumnAlignment { Default, Left, Center, Right }
 public enum TableAction { RowAbove, RowBelow, DeleteRow, ColumnLeft, ColumnRight, DeleteColumn, DeleteTable }

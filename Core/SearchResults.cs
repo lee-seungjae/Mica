@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 
-namespace Mica;
+namespace Oonmo;
 
 public readonly record struct TextMatch(int BlockIndex, int Offset, int Start, int End);
 

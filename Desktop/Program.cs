@@ -1,7 +1,7 @@
 using AwAUI.Desktop;
 using AwAUI.Threading;
 
-namespace Mica;
+namespace Oonmo;
 
 internal sealed class UiContext(IDispatcher dispatcher) : SynchronizationContext
 {
@@ -58,17 +58,17 @@ internal static class Program
         catch (Exception e) when (e is IOException or ArgumentException or OperationCanceledException
             or TimeoutException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
-            Console.Error.WriteLine($"Mica를 시작할 수 없습니다. {e.Message}");
+            Console.Error.WriteLine($"oonmo를 시작할 수 없습니다. {e.Message}");
             Environment.ExitCode = 1;
             return;
         }
 
         var app = AwAppBuilder.Create();
         if (options.Software) app.UseSoftwareRenderer();
-        Environment.ExitCode = app.RunApplication(new MicaApplication(instance, options));
+        Environment.ExitCode = app.RunApplication(new OonmoApplication(instance, options));
     }
 
-    private sealed class MicaApplication(SingleInstance instance, StartupOptions options) : Application
+    private sealed class OonmoApplication(SingleInstance instance, StartupOptions options) : Application
     {
         public override void OnFrameworkInitializationCompleted()
         {

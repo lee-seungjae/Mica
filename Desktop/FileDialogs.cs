@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 internal sealed class DiscardDialog() : WindowView("저장하지 않은 변경 사항", 380, 144, 350, 144)
 {

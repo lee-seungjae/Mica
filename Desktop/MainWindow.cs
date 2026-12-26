@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 internal sealed partial class MainWindow : WindowView
 {
@@ -15,7 +15,7 @@ internal sealed partial class MainWindow : WindowView
 
     internal MainWindow(RemoteImageSource remote, string? recoveryFolder = null, bool trace = false,
         DocumentWindows? windows = null)
-        : base("Mica", 1040, 820, 560, 380, main: true)
+        : base("oonmo", 1040, 820, 560, 380, main: true)
     {
         if (trace) tracePointer = new(Window);
         windows ??= new DocumentWindows(RemoteImageSource.ForUser, recoveryFolder, trace);
@@ -23,12 +23,12 @@ internal sealed partial class MainWindow : WindowView
             uri => Host.Platform.Launcher?.LaunchUriAsync(uri) ?? Task.FromResult(false), remote, recoveryFolder, windows);
         windows.Register(this);
         Surface = new(Model);
-        Window.Title = $"{Model.FileName} — Mica";
+        Window.Title = $"{Model.FileName} — oonmo";
         Model.PropertyChanged += (_, e) =>
         {
             if (tracePointer == null && e.PropertyName is null or nameof(Model.FileName))
             {
-                string title = $"{Model.FileName} — Mica";
+                string title = $"{Model.FileName} — oonmo";
                 if (Window.Title != title) Window.Title = title;
             }
             Refresh();

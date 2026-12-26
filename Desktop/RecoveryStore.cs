@@ -1,7 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 
-namespace Mica;
+namespace Oonmo;
 
 internal sealed record RecoveryHeader(int Version, string Name, string? OriginalPath, bool Bom, int Anchor, int Caret);
 internal sealed record RecoveryPoint(RecoveryHeader Header, Document Document);
@@ -98,7 +98,7 @@ internal sealed class RecoveryStore : IDisposable
 
     internal static string UserFolder => System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
-        "Mica", "Recovery");
+        "Oonmo", "Recovery");
 
     internal RecoveryStore(string folder, Action<string?> warning)
     {

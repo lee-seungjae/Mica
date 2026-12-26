@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Events;
 
-namespace Mica;
+namespace Oonmo;
 
 public enum FrontKind { Text, Number, Boolean, Sequence, Mapping, Literal, Alias }
 

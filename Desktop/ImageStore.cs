@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using AwAUI.Imaging;
 using static System.Buffers.Binary.BinaryPrimitives;
 
-namespace Mica;
+namespace Oonmo;
 
 internal static class ImageStore
 {
@@ -268,7 +268,7 @@ internal static class ImageStore
         // 같은 이름이어도 내용이 다르면 별도 파일로 둔다. 다른 문서가 참조하는 파일은 건드리지 않는다.
         var existing = await Task.Run(() => FindExisting(folder, name, data));
         if (existing != null) return Relative(existing);
-        string temp = Path.Combine(folder, $".mica-{Guid.NewGuid():N}.tmp");
+        string temp = Path.Combine(folder, $".oonmo-{Guid.NewGuid():N}.tmp");
         try
         {
             await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))

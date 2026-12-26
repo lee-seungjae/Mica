@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
-namespace Mica;
+namespace Oonmo;
 
 public sealed class SearchViewModel : INotifyPropertyChanged
 {

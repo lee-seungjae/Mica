@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Mica;
+namespace Oonmo;
 
 // 글자별 서식과 무관하게 보이는 텍스트에서만 단어를 찾는다.
 // 인덱스는 결합 문자와 이모지를 포함한 글자 단위이고, 반환 위치는 편집기의 UTF-16 오프셋이다.

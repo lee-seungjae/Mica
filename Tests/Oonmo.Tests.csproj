@@ -3,6 +3,6 @@
   <ItemGroup>
     <EmbeddedResource Include="../docs/jeju.md" LogicalName="jeju.md" />
     <EmbeddedResource Include="Fixtures/recovery-v1.json" LogicalName="recovery-v1.json" />
-    <ProjectReference Include="../Desktop/Mica.csproj" />
+    <ProjectReference Include="../Desktop/Oonmo.csproj" />
   </ItemGroup>
 </Project>

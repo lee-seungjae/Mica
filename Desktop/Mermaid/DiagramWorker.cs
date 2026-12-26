@@ -5,7 +5,7 @@ using AwAUI.Imaging;
 using AwAUI.WebView;
 using AwAUI.WebView.Desktop;
 
-namespace Mica;
+namespace Oonmo;
 
 internal readonly record struct DiagramRequest(string Source, bool Dark);
 internal sealed record DiagramResult(byte[]? Png, string? Error = null)
@@ -19,7 +19,7 @@ internal static class DiagramWorker
     internal const string Argument = "--mermaid-worker";
     internal const int Width = 1420, MaxHeight = 8192, MaxBytes = 32 * 1024 * 1024;
     private static readonly string DirectoryPath = Path.Combine(AppContext.BaseDirectory, "Mermaid", "Web");
-    private static readonly Uri Page = new("mica://mermaid/index.html");
+    private static readonly Uri Page = new("oonmo://mermaid/index.html");
 
     internal static string InstallationHint => OperatingSystem.IsLinux()
         ? "WebKitGTK 4.1을 확인해 주세요. Debian·Ubuntu에서는 libwebkit2gtk-4.1-0을 설치하세요."
@@ -42,7 +42,7 @@ internal static class DiagramWorker
             !File.Exists(Path.Combine(DirectoryPath, "mermaid.min.js")) ||
             !File.Exists(Path.Combine(DirectoryPath, "render.js")))
         {
-            Send(DiagramResult.Failure("Mermaid 파일이 없습니다. Mica를 다시 설치해 주세요."));
+            Send(DiagramResult.Failure("Mermaid 파일이 없습니다. oonmo를 다시 설치해 주세요."));
             return;
         }
 
@@ -51,7 +51,7 @@ internal static class DiagramWorker
         SynchronizationContext.SetSynchronizationContext(new UiContext(platform.Dispatcher));
         using var window = platform.CreateWindow(new WindowOptions
         {
-            Title = "Mica Mermaid", Size = new(4, 4), Decorations = WindowDecorations.None,
+            Title = "oonmo Mermaid", Size = new(4, 4), Decorations = WindowDecorations.None,
             ShowInTaskbar = false, CanActivate = false, ShowActivated = false
         });
         platform.Dispatcher.Post(async () =>
@@ -73,7 +73,7 @@ internal static class DiagramWorker
     {
         var options = new WebViewCreationOptions
         {
-            ProfileDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mica", "WebView2"),
+            ProfileDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Oonmo", "WebView2"),
             IsIncognito = true, InjectBridgeScript = false,
             CustomSchemes = { new(Page.Scheme, allowCors: false, allowFetch: false) }
         };

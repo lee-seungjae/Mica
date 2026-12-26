@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text;
-using Mica;
+using Oonmo;
 using static Checks;
 
 static class ImageResizing
@@ -135,7 +135,7 @@ static class ImageResizing
 
     public static void Window(DesktopApplicationLifetime lifetime)
     {
-        var root = Directory.CreateTempSubdirectory("Mica-Resize-");
+        var root = Directory.CreateTempSubdirectory("Oonmo-Resize-");
         var server = new BadgeServer();
         var window = new MainWindow(new RemoteImageSource(handler: server));
         var model = window.Model;

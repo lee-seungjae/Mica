@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
-using Mica;
+using Oonmo;
 using static Checks;
 
 internal static class WindowManagement
@@ -210,7 +210,7 @@ internal static class WindowManagement
 
     internal static void Run(DesktopApplicationLifetime lifetime, KeyModifiers ctrl, bool ipc)
     {
-        var root = Directory.CreateTempSubdirectory("Mica-Windows-");
+        var root = Directory.CreateTempSubdirectory("Oonmo-Windows-");
         var original = lifetime.Windows.ToArray();
         MainWindow[] Views() => lifetime.Windows.Except(original).Select(w => w.Content).OfType<MainWindow>().ToArray();
         void Key(MainWindow view, PhysicalKey key)
@@ -235,7 +235,7 @@ internal static class WindowManagement
             Restore(screens, root.FullName);
             RelativeLinks(root, manager, ctrl);
             Eq(Views().Length, 0, "링크를 따라간 두 창 외에 빈 창이나 중복 창이 남지 않음");
-            Eq(System.Text.Encoding.UTF8.GetByteCount(SingleInstance.PipeName), 17, "접두사와 해시를 합친 파이프 이름 길이");
+            Eq(System.Text.Encoding.UTF8.GetByteCount(SingleInstance.PipeName), 18, "접두사와 해시를 합친 파이프 이름 길이");
             var options = StartupOptions.Parse(["--trace-pointer", one, "--software", "--", "--software"]);
             Eq((options.Trace, options.Software, options.Paths.Length, options.Paths[1]),
                 (true, true, 2, Path.GetFullPath("--software")), "실행 옵션과 파일 이름 구분");
@@ -251,6 +251,8 @@ internal static class WindowManagement
             first.Show();
             WaitForUi(() => !first.Model.Busy);
             Eq((Views().Length, first.Model.Editor.Doc.Text), (1, "하나"), "시작 인자의 중복 파일은 한 창에 열기");
+            Eq((first.Get("AppName").TextContent, first.Window.Title), ("oonmo", "문서 1.md — oonmo"), "앱 이름과 창 제목");
+            Eq(first.Native.Icon is { Width: 256, Height: 256, IsDisposed: false }, true, "새 창에 내장 아이콘 적용");
             first.Model.Editor.Insert("수정");
             var before = first.Model.Editor;
             first.Window.Resize(new(840, 620));

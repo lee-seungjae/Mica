@@ -1,4 +1,4 @@
-using Mica;
+using Oonmo;
 using static Checks;
 
 internal static class Diagrams
@@ -107,10 +107,10 @@ internal static class Diagrams
         return false;
     }
 
-    // MICA_TEST_WEBVIEW=1일 때만 실제 플랫폼 엔진을 연다.
+    // OONMO_TEST_WEBVIEW=1일 때만 실제 플랫폼 엔진을 연다.
     internal static async Task Native()
     {
-        var dir = Directory.CreateTempSubdirectory("Mica-DiagramTest-");
+        var dir = Directory.CreateTempSubdirectory("Oonmo-DiagramTest-");
         var renderer = new DiagramRenderer(dir.FullName, TimeSpan.FromMilliseconds(450));
         try
         {
@@ -202,7 +202,7 @@ internal static class Diagrams
         }
         void Save(WindowView frame, string name)
         {
-            if (Environment.GetEnvironmentVariable("MICA_DIAGRAM_IMAGES") is not { } folder) return;
+            if (Environment.GetEnvironmentVariable("OONMO_DIAGRAM_IMAGES") is not { } folder) return;
             using var shot = frame.Capture();
             PngCodec.Save(shot, Path.Combine(folder, name + ".png"));
         }

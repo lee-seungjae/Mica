@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 // 자동 링크는 서식이나 저장 데이터가 아니다. 파서와 편집기, 화면이 같은 글자 범위를 사용한다.
 public readonly record struct PlainUrl(int Start, int End, string Address)

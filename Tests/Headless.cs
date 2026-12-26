@@ -6,7 +6,7 @@ global using AwAUI.Platform;
 global using AwAUI.UI;
 global using static Headless;
 using AwAUI.Desktop;
-using Mica;
+using Oonmo;
 
 // 실제 데스크톱과 동일한 창 수명, 입력 전달, 배치와 그리기를 사용한다.
 internal static class Headless

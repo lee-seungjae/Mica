@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 
-namespace Mica;
+namespace Oonmo;
 
 public sealed partial class Editor
 {

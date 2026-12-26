@@ -1,13 +1,13 @@
 using System.IO.Compression;
 using System.Text;
-using Mica;
+using Oonmo;
 using static Checks;
 
 static class FileSafety
 {
     public static void Model()
     {
-        var folder = Directory.CreateTempSubdirectory("Mica-Save-");
+        var folder = Directory.CreateTempSubdirectory("Oonmo-Save-");
         try
         {
             string path = Path.Combine(folder.FullName, "공백 있는 이름.md");
@@ -110,7 +110,7 @@ static class FileSafety
 
     public static void Window(DesktopApplicationLifetime lifetime)
     {
-        var root = Directory.CreateTempSubdirectory("Mica-FileUI-");
+        var root = Directory.CreateTempSubdirectory("Oonmo-FileUI-");
         var folder = root.CreateSubdirectory("복구").FullName;
         string path = Path.Combine(root.FullName, "문서.md");
         string copy = Path.Combine(root.FullName, "사본.md");

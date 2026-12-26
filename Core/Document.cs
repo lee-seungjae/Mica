@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 
-namespace Mica;
+namespace Oonmo;
 
 public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule, Cell }
 [Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
@@ -189,7 +189,7 @@ public sealed record Document
     public ImmutableList<Block> Blocks { get; }
     public string NewLine { get; }
     public string Preamble { get; }
-    public Frontmatter? Frontmatter => Mica.Frontmatter.From(Preamble);
+    public Frontmatter? Frontmatter => Oonmo.Frontmatter.From(Preamble);
     // 소스 문서는 한 블록이 물리적인 한 줄이다. 이미지 바이트는 텍스트와 별도로 공유한다.
     internal ImmutableArray<DocumentImage> SourceImages { get; init; }
     public bool IsSource => !SourceImages.IsDefault;

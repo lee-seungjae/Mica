@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 // 링크 편집과 마우스 안내, 실제 열기에서 같은 주소 규칙을 사용한다.
 internal readonly record struct LinkAddress(Uri? Web = null, string? RelativePath = null, string? Anchor = null)

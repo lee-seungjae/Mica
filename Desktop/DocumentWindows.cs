@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 // 창 목록과 파일의 소유권은 UI 스레드에서만 확인한다. 파일을 읽거나 저장하는 동안의 경로도 포함한다.
 internal sealed class DocumentWindows(Func<RemoteImageSource> images, string? recoveryFolder, bool trace = false,

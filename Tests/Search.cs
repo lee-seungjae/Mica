@@ -1,4 +1,4 @@
-using Mica;
+using Oonmo;
 using static Checks;
 
 static class Search
@@ -30,10 +30,10 @@ static class Search
         editor.Redo();
         Eq(Markdown.Write(editor.Doc), saved, "모두 바꾸기 다시 실행");
 
-        var words = Markdown.Read("한글 한글1 앞한글 한글_끝 (한글) Mica mica MICA miCa2");
+        var words = Markdown.Read("한글 한글1 앞한글 한글_끝 (한글) Oonmo oonmo OONMO ooNmo2");
         Eq(new SearchResults(words, "한글", wholeWord: true).Matches.Length, 2, "한글, 숫자, 밑줄의 단어 경계");
-        Eq(new SearchResults(words, "mica").Matches.Length, 4, "기본은 대소문자 구분 없이 부분 검색");
-        Eq(new SearchResults(words, "mica", true, true).Matches.Length, 1, "대소문자 구분과 단어 단위 조합");
+        Eq(new SearchResults(words, "oonmo").Matches.Length, 4, "기본은 대소문자 구분 없이 부분 검색");
+        Eq(new SearchResults(words, "oonmo", true, true).Matches.Length, 1, "대소문자 구분과 단어 단위 조합");
         var emoji = Markdown.Read("👩‍💻 👩 e\u0301 e");
         Eq(new SearchResults(emoji, "👩").Matches.Length, 1, "결합된 이모지의 일부 제외");
         Eq(new SearchResults(emoji, "e").Matches.Length, 1, "결합 글자의 일부 제외");
@@ -146,9 +146,9 @@ static class Search
         Click(window.Get("CloseButton"));
         Eq(surface.IsFocused, true, "닫기 버튼을 누르면 본문으로 복귀");
 
-        open("MiCa mica\n\n" + string.Concat(Enumerable.Repeat("여행 기록\n\n", 40)) + "mica");
+        open("OoNmO oonmo\n\n" + string.Concat(Enumerable.Repeat("여행 기록\n\n", 40)) + "oonmo");
         Press(PhysicalKey.KeyF, ctrl);
-        window.TextInput("mica");
+        window.TextInput("oonmo");
         Click(window.Get("CaseButton"));
         Eq(window.Get("Counter").TextContent, "1 / 2", "대소문자 구분 버튼");
         Click(window.Get("NextButton"));

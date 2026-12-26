@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 
-namespace Mica;
+namespace Oonmo;
 
 public enum ContainerKind { Quote, List, Item, Table }
 

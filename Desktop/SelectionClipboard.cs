@@ -1,11 +1,11 @@
 using AwAUI.Imaging;
 
-namespace Mica;
+namespace Oonmo;
 
 // 클립보드에는 서식 있는 문서나 로컬 경로를 쓰지 않는다. 마지막 복사본과 식별자가 일치할 때만 서식을 복원한다.
 internal sealed class SelectionClipboard
 {
-    private const string Format = "application/x-mica-selection";
+    private const string Format = "application/x-oonmo-selection";
     private string format = Format;
     private byte[]? token;
     private Document? fragment;

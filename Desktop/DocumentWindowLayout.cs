@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 internal static class DocumentWindowLayout
 {

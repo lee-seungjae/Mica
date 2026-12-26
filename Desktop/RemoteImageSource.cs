@@ -1,4 +1,4 @@
-namespace Mica;
+namespace Oonmo;
 
 internal sealed record RemoteImageData(byte[] Bytes, byte[]? Svg)
 {
@@ -28,14 +28,14 @@ internal sealed class RemoteImageSource : IDisposable
     internal static RemoteImageSource ForUser()
     {
         string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        return new(string.IsNullOrEmpty(root) ? null : Path.Combine(root, "Mica", "load-remote-images"));
+        return new(string.IsNullOrEmpty(root) ? null : Path.Combine(root, "Oonmo", "load-remote-images"));
     }
 
     internal RemoteImageSource(string? preference = null, HttpMessageHandler? handler = null)
     {
         this.preference = preference;
         client = new(handler ?? RemoteImageHttp.CreateHandler());
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mica/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("oonmo/1.0");
         if (preference == null) return;
         try { Enabled = File.Exists(preference) && File.ReadAllText(preference) == "1"; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

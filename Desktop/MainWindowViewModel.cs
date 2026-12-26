@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Text;
 
-namespace Mica;
+namespace Oonmo;
 
 // 화면에 표시할 편집 상태는 본문 입력을 처리하는 동일한 Editor에서 읽는다.
 public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDisposable

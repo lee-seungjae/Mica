@@ -1,6 +1,6 @@
 using System.IO.Compression;
 using System.Text;
-using Mica;
+using Oonmo;
 using static Checks;
 
 internal static class SourceEditing
@@ -126,7 +126,7 @@ internal static class SourceEditing
         Eq((model.SourceMode, surface.IsFocused, model.Dirty), (true, true, false), "버튼으로 소스 모드 전환");
         Eq(window.Visible("BoldButton"), false, "소스에서는 서식 도구 모음 숨김");
         Eq(surface.GetTextBounds(editor.Doc.Start(2)).Y > surface.GetTextBounds(0).Y + 30, true, "빈 줄에도 줄 높이 유지");
-        if (Environment.GetEnvironmentVariable("MICA_SOURCE_PREVIEW") is { } path)
+        if (Environment.GetEnvironmentVariable("OONMO_SOURCE_PREVIEW") is { } path)
         {
             using var frame = window.Capture();
             PngCodec.Save(frame, path);
@@ -178,7 +178,7 @@ internal static class SourceEditing
         Eq(editor.Row, 45, "원문에서 같은 본문 문단으로 이동");
         Eq(Math.Abs(surface.GetCaretRect().Y - y) < 2, true, "스크롤한 상태에서 캐럿 화면 위치 유지");
 
-        var folder = Directory.CreateTempSubdirectory("Mica-Source-");
+        var folder = Directory.CreateTempSubdirectory("Oonmo-Source-");
         try
         {
             model.Blank();

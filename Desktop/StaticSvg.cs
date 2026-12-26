@@ -4,7 +4,7 @@ using AwAUI.Imaging;
 using AwAUI.Render;
 using AwAUI.Svg;
 
-namespace Mica;
+namespace Oonmo;
 
 // 외부 배지는 도형과 텍스트만 새 SVG에 옮겨 한 번 그린다.
 // 원문의 스타일시트, 스크립트, 파일 참조 등은 렌더러로 전달하지 않는다.

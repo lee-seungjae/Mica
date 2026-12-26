@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Mica;
+namespace Oonmo;
 
 internal sealed class WindowSettings(string path, Screens? screens)
 {
@@ -10,7 +10,7 @@ internal sealed class WindowSettings(string path, Screens? screens)
     {
         string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
             Environment.SpecialFolderOption.DoNotVerify);
-        return string.IsNullOrEmpty(root) ? null : new(Path.Combine(root, "Mica", "window.json"), screens);
+        return string.IsNullOrEmpty(root) ? null : new(Path.Combine(root, "Oonmo", "window.json"), screens);
     }
 
     internal void Restore(Window window)

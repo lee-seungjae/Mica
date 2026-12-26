@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Mica;
+namespace Oonmo;
 
 // 진단 옵션이 켜진 창에서만 메시지 개수를 센다. 포인터 좌표나 입력 내용은 기록하지 않는다.
 internal sealed class PointerTrace
@@ -34,7 +34,7 @@ internal sealed class PointerTrace
             while (await timer.WaitForNextTickAsync(token))
             {
                 string counts = native ? $"위치 판정 {hit}   창 테두리 {frame}   창 내부 {client}   " : "";
-                window.Title = $"Mica   UI {++ticks}   {counts}AwAUI {routed}   편집기 {editor}";
+                window.Title = $"oonmo   UI {++ticks}   {counts}AwAUI {routed}   편집기 {editor}";
             }
         }
         catch (OperationCanceledException) { }

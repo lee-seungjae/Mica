@@ -1,5 +1,5 @@
 using System.Text;
-using Mica;
+using Oonmo;
 using static Checks;
 
 if (args is ["--send-window-request", var name, .. var request])
@@ -27,7 +27,7 @@ RemoteImages.Model();
 Tables.Model();
 Containers.Legacy();
 Containers.Structure();
-if (Environment.GetEnvironmentVariable("MICA_TEST_WEBVIEW") == "1")
+if (Environment.GetEnvironmentVariable("OONMO_TEST_WEBVIEW") == "1")
     Diagrams.Native().GetAwaiter().GetResult();
 
 Checks.Run();
@@ -82,7 +82,7 @@ RunDesktop((lifetime, window) =>
 
     Eq(workspace.IsFocused, true, "surface focus");
     if (!args.Contains("--diagrams-only"))
-        WindowManagement.Run(lifetime, ctrl, args.Contains("--windows-only") || Environment.GetEnvironmentVariable("MICA_TEST_IPC") == "1");
+        WindowManagement.Run(lifetime, ctrl, args.Contains("--windows-only") || Environment.GetEnvironmentVariable("OONMO_TEST_IPC") == "1");
     if (args.Contains("--windows-only"))
     {
         window.Close();
