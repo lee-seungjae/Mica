@@ -181,6 +181,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
     internal event Action? BeforeCommand;
     internal event Action? EditorChanged;
     internal event Action? LinkRequested;
+    internal event Action<int>? HeadingRequested;
 
     private void OnEditorChanged()
     {
@@ -227,12 +228,34 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
 
     internal void SetLink(string? url, string? label = null) => Edit(() => Editor.SetLink(url, label));
 
-    // 파일에서 읽은 주소도 실행하기 직전에 검사한다. 로컬 파일이나 외부 앱을 여는 스킴은 허용하지 않는다.
+    // 파일에서 읽은 주소도 실행 직전에 검사하고 웹 주소만 브라우저로 보낸다.
     internal void OpenLink(string address) => Run(async () =>
     {
         hint = null;
-        if (PlainUrl.WebAddress(address) is not { } uri) status = "http 또는 https 웹 주소만 열 수 있습니다.";
-        else if (!await LaunchUri(uri)) status = "브라우저에서 링크를 열 수 없습니다.";
+        switch (LinkAddress.Parse(address))
+        {
+            case { Web: { } uri }:
+                if (!await LaunchUri(uri)) status = "브라우저에서 링크를 열 수 없습니다.";
+                break;
+            case { RelativePath: { } relative }:
+                if (file?.Directory is not { Length: > 0 } directory)
+                {
+                    status = "상대 경로를 열려면 먼저 현재 문서를 저장하세요.";
+                    break;
+                }
+                string path = Path.GetFullPath(relative, directory);
+                if (windows.Find(path) == null && !await Task.Run(() => File.Exists(path)))
+                    status = $"연결된 파일을 찾을 수 없습니다.  {relative}";
+                else windows.Route(DocumentFile.Local(path), this);
+                break;
+            case { Anchor: { } anchor }:
+                if (Editor.Doc.FindHeading(anchor) is int index) HeadingRequested?.Invoke(index);
+                else status = $"해당 제목을 찾을 수 없습니다.  {address}";
+                break;
+            default:
+                status = "웹 주소, .md 상대 경로 또는 #앵커만 열 수 있습니다.";
+                break;
+        }
     });
 
     internal void Edit(Action edit)

@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 
 namespace Mica;
 
@@ -218,6 +220,40 @@ public sealed record Document
     public string PlainText => string.Concat(Blocks.Select((block, i) =>
         (i == 0 ? "" : block.Cell is { Column: > 0 } ? "\t" : "\n") + block.Content.PlainText));
     public int Start(int index) => Blocks.Take(index).Sum(b => b.Length + 1);
+
+    // GitHub처럼 서식 기호와 링크 주소를 제외한 제목의 표시 글자로 앵커를 만든다.
+    private static string HeadingId(string text)
+    {
+        var id = new StringBuilder();
+        foreach (var rune in text.Trim().EnumerateRunes())
+        {
+            if (rune.Value == ' ') id.Append('-');
+            else if (rune.Value is '-' or '_' || Rune.IsLetter(rune) || Rune.IsNumber(rune) ||
+                Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or
+                    UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark)
+                id.Append(Rune.ToLowerInvariant(rune));
+        }
+        return id.ToString();
+    }
+
+    public int? FindHeading(string anchor)
+    {
+        var used = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (int i = 0; i < Blocks.Count; i++)
+        {
+            var block = Blocks[i];
+            if (block.Kind is < Kind.H1 or > Kind.H6) continue;
+            string name = HeadingId(block.Text);
+            string id = name;
+            // 실제 제목이 '예시-1'인 경우도 있으므로 앞에서 배정한 앵커를 모두 건너뛴다.
+            int suffix = used.GetValueOrDefault(name);
+            while (!used.TryAdd(id, 0)) id = $"{name}-{++suffix}";
+            used[name] = suffix;
+            if (id.Equals(anchor, StringComparison.OrdinalIgnoreCase)) return i;
+        }
+        return null;
+    }
+
     public (int Index, int Offset) Locate(int position)
     {
         position = Math.Clamp(position, 0, Text.Length);

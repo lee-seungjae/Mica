@@ -46,11 +46,11 @@ internal sealed partial class MainWindow
                 if (insertLink)
                 {
                     box.Children.Add(Box("small", "표시할 텍스트"));
-                    box.Children.Add(Edit("LinkLabel", label, "비워 두면 웹 주소가 표시됩니다", s => label = s));
+                    box.Children.Add(Edit("LinkLabel", label, "비워 두면 주소가 표시됩니다", s => label = s));
                 }
-                box.Children.Add(Box("small", "웹 주소"));
-                box.Children.Add(Edit("LinkAddress", address, "https://example.com", s => address = s));
-                if (linkError) box.Children.Add(Label("LinkError", "http:// 또는 https://로 시작하는 웹 주소를 입력하세요.", "error"));
+                box.Children.Add(Box("small", "링크 주소"));
+                box.Children.Add(Edit("LinkAddress", address, "https://example.com, ./안내.md, #설치", s => address = s));
+                if (linkError) box.Children.Add(Label("LinkError", "웹 주소, .md 상대 경로 또는 #앵커를 입력하세요.", "error"));
                 var actions = Box("row");
                 if (Model.Editor.CurrentLink != null)
                     actions.Children.Add(ActionButton("RemoveLinkButton", "링크 해제", () => { Model.SetLink(null); Dismiss(); }));
@@ -95,7 +95,7 @@ internal sealed partial class MainWindow
     private void ApplyLink()
     {
         string url = address.Trim();
-        if (PlainUrl.WebAddress(url) == null)
+        if (LinkAddress.Parse(url) == null)
         {
             linkError = true;
             Refresh();

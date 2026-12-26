@@ -157,6 +157,57 @@ internal static class WindowManagement
         finally { screens.SetScreens(original); }
     }
 
+    private static void RelativeLinks(DirectoryInfo root, DocumentWindows manager, KeyModifiers ctrl)
+    {
+        string folder = root.CreateSubdirectory("docs").FullName;
+        string index = Path.Combine(folder, "목차.md");
+        string path = Path.Combine(folder, "안내.md");
+        File.WriteAllText(index, "[안내](./안내.md) [옆](안내.md) [상위](../docs/안내.md) [없음](없는.md) [자신](목차.md)");
+        File.WriteAllText(path, "원본");
+        var source = manager.New();
+        var model = source.Model;
+        model.Dialogs = new TestDialogs();
+        int launched = 0;
+        model.LaunchUri = _ => { launched++; return Task.FromResult(true); };
+        void Follow(string label)
+        {
+            int at = model.Editor.Doc.Text.IndexOf(label, StringComparison.Ordinal);
+            var point = ToWindow(source.Surface, source.Surface.GetTextBounds(at, 1).Center);
+            source.Window.Activate();
+            source.MouseMove(point, ctrl);
+            Eq(model.Message.Contains("+클릭"), true, "상대 경로 링크에 열기 안내");
+            source.MouseDown(point, ctrl);
+            source.MouseUp(point, ctrl);
+            WaitForUi(() => !model.Busy);
+        }
+
+        model.Editor.Paste("[안내](./안내.md)");
+        Follow("안내");
+        Eq((model.Message.Contains("저장"), model.Dirty), (true, true), "기준 폴더가 없으면 저장 안내와 원고 유지");
+        model.OpenFile(DocumentFile.Local(index));
+        WaitForUi(() => !model.Busy);
+        model.Editor.Insert("수정 ");
+        var before = model.Editor.Doc;
+        Follow("없음");
+        Eq(model.Message.Contains("찾을 수 없"), true, "연결한 파일이 없으면 원래 창에 안내");
+        Follow("안내");
+        WaitForUi(() => manager.Find(path)?.Model.Busy == false);
+        var target = manager.Find(path)!;
+        target.Model.Dialogs = new TestDialogs();
+        Eq((target != source, target.Model.Editor.Doc.Text), (true, "원본"), "같은 폴더의 문서를 새 창에 열기");
+        target.Model.Editor.Insert("편집");
+        foreach (string label in new[] { "옆", "상위", "안내" })
+        {
+            Follow(label);
+            Eq((target.Window.IsActive, target.Model.Editor.Doc.Text, target.Model.Dirty),
+                (true, "편집원본", true), "같은 경로는 저장 전 편집을 유지하고 해당 창 활성화");
+        }
+        Follow("자신");
+        Eq((model.Editor.Doc, model.Dirty, launched), (before, true, 0), "원본 변경 유지와 브라우저 호출 방지");
+        target.Close();
+        source.Close();
+    }
+
     internal static void Run(DesktopApplicationLifetime lifetime, KeyModifiers ctrl, bool ipc)
     {
         var root = Directory.CreateTempSubdirectory("Mica-Windows-");
@@ -182,6 +233,8 @@ internal static class WindowManagement
             var screens = (HeadlessScreens)lifetime.PlatformBackend!.Screens!;
             Placement(screens);
             Restore(screens, root.FullName);
+            RelativeLinks(root, manager, ctrl);
+            Eq(Views().Length, 0, "링크를 따라간 두 창 외에 빈 창이나 중복 창이 남지 않음");
             Eq(System.Text.Encoding.UTF8.GetByteCount(SingleInstance.PipeName), 17, "접두사와 해시를 합친 파이프 이름 길이");
             var options = StartupOptions.Parse(["--trace-pointer", one, "--software", "--", "--software"]);
             Eq((options.Trace, options.Software, options.Paths.Length, options.Paths[1]),

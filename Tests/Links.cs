@@ -313,6 +313,30 @@ static class Links
         Eq(Markdown.Write(RecoveryFormat.Read(archive)), replaced, "복구본에서도 제목이 다른 링크를 구분");
     }
 
+    private static void DocumentLinks()
+    {
+        static LinkAddress? Read(string raw) =>
+            LinkAddress.Parse(Markdown.Read($"[연결]({raw})").Blocks[0].Content.Styles[0].Link!);
+        Eq(Read("../자료/안내%20문서.MD")?.RelativePath, "../자료/안내 문서.MD", "경로의 공백 디코딩");
+        Eq(Read("./A&amp;B%2520.md")?.RelativePath, "./A&B%20.md", "경로의 문자 참조와 퍼센트 인코딩을 한 번씩 해석");
+        Eq(Read("&#35;%EC%98%88%EC%8B%9C-1")?.Anchor, "예시-1", "문자 참조로 시작하는 한글 앵커 디코딩");
+        Eq(Read("&#47;tmp/a.md"), null, "문자 참조를 풀면 절대 경로가 되는 주소 차단");
+        foreach (string address in new[] { "/tmp/a.md", "C:/a.md", @"\\host\share\a.md", "//host/a.md",
+            "file:///tmp/a.md", "other:a.md", "%2Ftmp/a.md", "%5C%5Chost/a.md", "C%3A/a.md", "a%00.md",
+            "a.txt", "a.md.exe", "a.md#설치", "a?b.md", "#" })
+            Eq(LinkAddress.Parse(address), null, "지원하지 않는 주소 차단 " + address);
+
+        var doc = Markdown.Read("# **설치** [방법](url)\n\n## Hello,  `API_v2`! 🎉\n\n" +
+            "~~~\n## 예시\n~~~\n\n### 예시\n\n#### 예시-1\n\n##### 예시\n\n###### 예시-1");
+        Eq(doc.FindHeading("설치-방법"), 0, "제목 서식과 링크 주소 제외");
+        Eq(doc.FindHeading("hello--api_v2-"), 1, "대소문자, 공백, 문장 부호와 밑줄 처리");
+        Eq(doc.FindHeading("예시"), 3, "코드 블록의 제목 모양은 제외");
+        Eq(doc.FindHeading("예시-1"), 4, "번호가 붙은 원래 제목");
+        Eq(doc.FindHeading("예시-2"), 5, "이미 배정된 번호를 건너뜀");
+        Eq(doc.FindHeading("예시-1-1"), 6, "번호가 붙은 제목도 중복 처리");
+        Eq(doc.FindHeading("없는-제목"), null, "없는 제목은 일치하지 않음");
+    }
+
     public static void Model()
     {
         PlainAddresses();
@@ -320,6 +344,7 @@ static class Links
         AngleLinks();
         LinkTitles();
         LinkReferences();
+        DocumentLinks();
         var editor = new Editor(Markdown.Read("앞**제주**도뒤"));
         editor.Select(4, 1);
         int changes = 0;
@@ -627,7 +652,46 @@ static class Links
         Eq(Markdown.Write(surface.Editor.Doc), Titled + "!", "링크 뒤 입력 시 꺾쇠 중복 방지");
         open("[파일](<file:///tmp/local> '제목')");
         Click(At(0, 0.5), ctrl);
-        Eq(launched.Count, 1, "제목이 있어도 로컬 파일 링크는 열지 않음");
+        Eq(launched.Count, 1, "제목이 있어도 file 스킴은 열지 않음");
+
+        launched.Clear();
+        foreach (string address in new[] { "./안내.md", "#설치-방법" })
+        {
+            open("안내");
+            surface.Editor.Select(0, 2);
+            Press(PhysicalKey.KeyK, ctrl);
+            window.TextInput(address);
+            Press(PhysicalKey.Enter);
+            Eq(Markdown.Write(surface.Editor.Doc), $"[안내]({address})", "문서 링크도 주소 편집과 저장 지원");
+        }
+
+        string gap = string.Concat(Enumerable.Repeat("\n\n본문", 32));
+        open("[설치 방법](#설치-방법) · [두 번째 예시](#예시-1) · [없음](#없는-제목)" +
+            gap + "\n\n## 설치 방법\n\n## 예시\n\n## 예" + gap);
+        var editor = surface.Editor;
+        int heading = editor.Doc.Blocks.FindIndex(b => b.Kind == Kind.H2);
+        int second = editor.Doc.Text.IndexOf("두 번째", StringComparison.Ordinal);
+        int missing = editor.Doc.Text.IndexOf("없음", StringComparison.Ordinal);
+        window.MouseMove(At(0, 0.5));
+        Eq(window.Model.Message.Contains("+클릭으로 이동"), true, "앵커 이동 안내");
+        Click(At(1, 0.9));
+        Eq((editor.Caret, surface.ScrollOffset), (2, 0f), "일반 클릭은 링크 안에 캐럿만 이동");
+        Click(At(0, 0.5), ctrl);
+        Eq((surface.GetBlockBounds(heading).Top is >= 0 and < 32, window.Model.Dirty, editor.Caret),
+            (true, false, 2), "목표 제목까지 스크롤하고 저장 상태와 캐럿 유지");
+
+        editor.Move(editor.Doc.Start(heading + 2) + 1);
+        window.TextInput("시");
+        var draft = editor.Doc;
+        surface.ScrollOffset = 0;
+        Click(At(second, 0.5), ctrl);
+        Eq(surface.GetBlockBounds(heading + 2).Top is >= 0 and < 32, true, "편집 중 생긴 두 번째 제목으로 이동");
+        surface.ScrollOffset = 8;
+        Click(At(missing, 0.5), ctrl);
+        Eq((surface.ScrollOffset, window.Model.Message.Contains("제목을 찾을 수 없")), (8f, true), "없는 제목은 위치 유지와 안내");
+        Eq((editor.Doc, window.Model.Dirty, launched.Count), (draft, true, 0), "이동 전후 원고와 수정 상태 유지, 브라우저 호출 없음");
+        Press(PhysicalKey.KeyZ, ctrl);
+        Eq((editor.Doc.Blocks[heading + 2].Text, window.Model.Dirty), ("예", false), "앵커 이동은 실행 취소 기록에 남지 않음");
         window.Model.LaunchUri = launch;
     }
 }

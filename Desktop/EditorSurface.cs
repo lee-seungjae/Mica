@@ -186,9 +186,16 @@ public sealed partial class EditorSurface
         if (hoveredLink == url) return;
         hoveredLink = url;
         string modifier = OperatingSystem.IsMacOS() ? "⌘" : "Ctrl";
-        Model.ShowHint(url == null ? null : PlainUrl.WebAddress(url) == null
-            ? $"열 수 없는 주소   {url}" : $"{modifier}+클릭으로 열기   {url}");
+        Model.ShowHint(url == null ? null : LinkAddress.Parse(url) switch
+        {
+            null => $"열 수 없는 주소   {url}",
+            { Anchor: not null } => $"{modifier}+클릭으로 이동   {url}",
+            _ => $"{modifier}+클릭으로 열기   {url}"
+        });
     }
+
+    internal void RevealHeading(int index) =>
+        ScrollOffset += GetBlockBounds(index).Top - searchInset - 16;
 
     internal void CancelPointer()
     {
