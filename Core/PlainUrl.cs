@@ -6,6 +6,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
     // 문장 끝의 밑줄도 이스케이프하면 역슬래시가 주소에 붙는다. 클릭 범위와 별도로 보존한다.
     internal int LiteralEnd { get; init; }
     internal bool SplitByStyle { get; init; }
+    public bool TrailingEscape { get; init; }
 
     public static IEnumerable<PlainUrl> Find(string text, int start, int end)
     {
@@ -17,7 +18,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
         }
     }
 
-    internal static PlainUrl? At(string text, int start, int limit)
+    internal static PlainUrl? At(string text, int start, int limit, bool source = false)
     {
         if (text[start] is not ('h' or 'H' or 'w')) return null;
         var rest = text.AsSpan(start, limit - start);
@@ -33,17 +34,24 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
             if (!www && (char.IsAsciiLetter(prev) || prev == '[')) return null;
         }
 
+        // <주소>로 감싼 경우에만 >가 경계다. 평문에서는 따옴표나 > 뒤의 글자도 주소에 포함된다.
+        bool angled = !www && start > 0 && text[start - 1] == '<';
         int end = start + prefix, balance = 0;
         for (; end < limit; end++)
         {
             char c = text[end];
-            if (char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '>' or '\\' or '\uFFFC') break;
+            if (char.IsWhiteSpace(c) || char.IsControl(c) || c is '<' or '\uFFFC' || angled && c == '>') break;
             if (c == '(') balance++;
             if (c == ')') balance--;
         }
+        // GFM은 < 직전의 이스케이프까지 링크로 표시한다. 원문을 읽을 때는 인라인 파서가
+        // 역슬래시와 <를 함께 처리하도록 남겨 두어, 편집할 때마다 역슬래시가 늘지 않게 한다.
+        bool escape = end < limit && text[end] == '<' && Markdown.EscapesLiteral(text, end) &&
+            (!source || text[end - 1] == '\\');
+        if (escape && source) end--;
         int literalEnd = end;
         // GFM은 짝이 있는 괄호를 경로에 남기고, 주소를 감싼 괄호와 끝의 문장부호는 제외한다.
-        while (end > start)
+        while (!escape && end > start)
         {
             char c = text[end - 1];
             if (c == ')' && balance < 0) balance++;
@@ -63,11 +71,17 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
         if (end <= start + prefix) return null;
         string address = text[start..end];
         if (www) address = "http://" + address;
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Host.Length == 0) return null;
+        // 표시 범위에 주소로 열 수 없는 문자가 섞여도 앞의 호스트가 유효하면 밑줄을 유지한다.
+        // 실제로 열 때는 생략 없이 전체 주소를 검사한다.
+        int suffix = address.AsSpan().IndexOfAny("\"'>\\");
+        string candidate = suffix < 0 ? address : address[..suffix];
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || uri.Host.Length == 0) return null;
+        if (escape) address += "\\";
         // 서식을 직접 지정해 도중에 끊긴 주소는 일부만 클릭 대상으로 만들지 않는다.
         return new(start, end, address)
         {
             LiteralEnd = literalEnd,
+            TrailingEscape = escape,
             SplitByStyle = literalEnd == limit && limit < text.Length && !char.IsWhiteSpace(text[limit])
         };
     }

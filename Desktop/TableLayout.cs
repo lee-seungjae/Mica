@@ -82,7 +82,7 @@ public sealed partial class EditorSurface
                         entry.Images[i] = entry.Images[i] with { Bounds = entry.Layout.GetPlaceholderRect(i) };
                 }
                 // 한 줄의 일반 셀은 대체 글꼴의 위아래 여분이 행마다 누적되지 않게 24px 줄 상자에 맞춘다.
-                if (entry.Layout.LineCount != 1 || entry.Images.Length != 0 || entry.Code != null)
+                if (entry.Layout.LineCount != 1 || entry.Images.Length != 0 || entry.Inline != null)
                     height = Math.Max(height, entry.Layout.Height);
                 rows.Add(new(block, entry, pos, left + CellPadding, y, w, null)
                 {

@@ -7,6 +7,49 @@ static class Links
     private const string Address = "https://example.org/jeju";
     private const string Other = "https://example.net/여행_(제주)?a=1&b=2";
 
+    private const string Tag = "<a href=\"https://e.org\">링크</a>";
+    private const string SavedTag = "\\<a href=\"https://e.org\">링크\\</a>";
+    private const string TagAddress = "https://e.org\">링크\\";
+
+    private static void AutoLinkBoundaries()
+    {
+        static PlainUrl Link(string value) => PlainUrl.Find(value, 0, value.Length).Single();
+        var typed = Type(Tag);
+        Eq(typed.Doc.Text, Tag, "본문에 표시할 역슬래시는 편집 글자에 추가하지 않음");
+        Eq(Markdown.Write(typed.Doc), SavedTag, "글자로 입력한 태그에서 기존 꺾쇠만 이스케이프");
+        foreach (var editor in new[] { typed, new Editor(Markdown.ReadFile(SavedTag)) })
+        {
+            var link = Link(editor.Doc.Text);
+            Eq((link.Start, link.End, link.Address, link.TrailingEscape),
+                (Tag.IndexOf("https", StringComparison.Ordinal), Tag.LastIndexOf('<'), TagAddress, true),
+                "공백이 없으면 GFM처럼 꺾쇠 직전의 역슬래시까지 자동 링크로 표시");
+            editor.Move(Tag.IndexOf('>'));
+            editor.Insert(" ");
+            Eq(Link(editor.Doc.Text).Address, "https://e.org", "공백을 넣으면 닫는 따옴표 앞에서 주소 종료");
+            Eq(Markdown.Write(editor.Doc), SavedTag.Replace("\">", "\" >"), "입력한 공백만 추가");
+            editor.Undo();
+            Eq(Link(editor.Doc.Text).Address, TagAddress, "공백 입력을 취소하면 원래 범위 복원");
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!");
+            Eq(Markdown.Write(editor.Doc), SavedTag + "!", "다시 편집해도 이스케이프 중복 방지");
+            Eq(Markdown.ReadFile(Markdown.Write(editor.Doc)).Text, Tag + "!", "재열기 후 원래 글자 유지");
+        }
+
+        foreach (var (text, expected) in new[]
+        {
+            ("\"https://e.org\"라고 적었다", "https://e.org\"라고"),
+            ("\"https://e.org\" 라고 적었다", "https://e.org"),
+            ("https://e.org>바로", "https://e.org>바로"),
+            ("https://e.org/path_a>나!", "https://e.org/path_a>나"),
+            (@"https://e.org/a\b", @"https://e.org/a\b"),
+            ("www.e.org>다음", "http://www.e.org>다음")
+        })
+        {
+            Eq(Link(text).Address, expected, $"일반 문장의 자동 링크 범위 {text}");
+            Eq(Markdown.Read(Markdown.Write(Type(text).Doc)).Text, text, "일반 문장 안의 주소와 기호 유지");
+        }
+    }
+
     private static void PlainAddresses()
     {
         foreach (string raw in new[]
@@ -131,6 +174,7 @@ static class Links
     public static void Model()
     {
         PlainAddresses();
+        AutoLinkBoundaries();
         LinkTitles();
         var editor = new Editor(Markdown.Read("앞**제주**도뒤"));
         editor.Select(4, 1);
@@ -365,6 +409,38 @@ static class Links
         open(header + "| 1 | " + plain + " |");
         Click(At(surface.Editor.Doc.Start(3) + 4, 0.5), ctrl);
         Eq(launched[^1], new Uri(plain), "표 안의 평문 URL도 열기");
+        launched.Clear();
+        const string example = "https://example.org";
+        const string both = "<" + example + "> 와 " + example;
+        open(both);
+        int firstAddress = surface.Editor.Doc.Text.IndexOf(example, StringComparison.Ordinal);
+        Click(At(firstAddress + example.Length - 1, 0.9), ctrl);
+        Click(At(surface.Length - 1, 0.9), ctrl);
+        Eq(launched.SequenceEqual([new Uri(example), new Uri(example)]), true, "꺾쇠 자동 링크와 평문 주소 모두 열기");
+        Eq(Markdown.Write(surface.Editor.Doc), both, "링크를 열어도 꺾쇠와 평문 구분 유지");
+        open("<" + example + ">라고 적었다");
+        Click(At(surface.Editor.Doc.Text.IndexOf('라'), 0.1), ctrl);
+        Eq(launched.Count, 2, "꺾쇠로 한정한 주소 바로 뒤의 조사는 링크에서 제외");
+
+        launched.Clear();
+        open("");
+        foreach (char c in Tag) window.TextInput(c.ToString());
+        int close = Tag.LastIndexOf('<');
+        window.MouseMove(At(close - 1, 0.95), ctrl);
+        Eq((surface.Cursor, window.Model.Message.EndsWith(TagAddress, StringComparison.Ordinal)),
+            ("pointer", true), "화면의 역슬래시에도 같은 링크 범위와 주소 안내 적용");
+        var wide = surface.GetTextBounds(close - 1, 1).Width;
+        window.MouseMove(At(close, 0.1), ctrl);
+        Eq(surface.Cursor, "text", "닫는 태그의 꺾쇠는 링크 범위 밖");
+        Click(At(close - 1, 0.95), ctrl);
+        Eq(launched.Count, 0, "열 수 없는 주소를 앞부분만 잘라 실행하지 않음");
+        surface.Editor.Move(Tag.IndexOf('>'));
+        window.TextInput(" ");
+        Eq(surface.GetTextBounds(close, 1).Width < wide, true, "공백으로 주소가 끝나면 표시용 역슬래시도 사라짐");
+        window.MouseMove(At(close, 0.5), ctrl);
+        Eq(surface.Cursor, "text", "공백을 추가하면 한글은 링크에서 제외");
+        Click(At(Tag.IndexOf('>') - 2, 0.9), ctrl);
+        Eq(launched.Single(), new Uri("https://e.org"), "공백으로 분리한 주소 열기");
         launched.Clear();
         open(Titled);
         Click(At(0, 0.5), ctrl);

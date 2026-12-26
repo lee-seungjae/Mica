@@ -37,6 +37,9 @@ public static partial class Markdown
     private static readonly Regex Lines = new(@"([^\r\n]*)(\r\n|\n|\r|$)");
     private const string SpaceEntity = "&nbsp;";
 
+    internal static bool EscapesLiteral(string text, int i) =>
+        text[i] is '<' or '&' && LiteralHtml.IsMatch(text, i);
+
     private static int Columns(ReadOnlySpan<char> spaces, int column = 0)
     {
         foreach (char c in spaces) column += c == '\t' ? 4 - column % 4 : 1;
@@ -382,7 +385,7 @@ public static partial class Markdown
         for (int i = 0; i < text.Length;)
         {
             char c = text[i];
-            if (parent.Link == null && PlainUrl.At(text, i, text.Length) is { } url)
+            if (parent.Link == null && PlainUrl.At(text, i, text.Length, source: true) is { } url)
             {
                 value.Append(text, i, url.LiteralEnd - i);
                 while (i < url.LiteralEnd) { styles.Add(parent); i++; }
@@ -519,7 +522,7 @@ public static partial class Markdown
         for (int j = start; j < text.Length; j++)
         {
             // 주소 속 기호는 바깥 서식을 닫지 않는다. 주소 바로 뒤의 닫는 기호는 남겨 둔다.
-            if (token[0] is '*' or '_' or '~' && PlainUrl.At(text, j, text.Length) is { } url)
+            if (token[0] is '*' or '_' or '~' && PlainUrl.At(text, j, text.Length, source: true) is { } url)
             {
                 j = url.End - 1;
                 continue;
@@ -1118,7 +1121,7 @@ public static partial class Markdown
                             continue;
                         }
                     }
-                    if (c is '<' or '&' && LiteralHtml.IsMatch(s, i)) output.Append('\\');
+                    if (EscapesLiteral(s, i)) output.Append('\\');
                     if ("\\*`_~[]".Contains(c) ||
                         (c == '!' && i == s.Length - 1 && z < rich.Length && rich.Styles[z].Link != null && ink.Link == null))
                         output.Append('\\');

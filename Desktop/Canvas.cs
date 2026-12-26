@@ -137,7 +137,7 @@ public sealed partial class EditorSurface
                 Fill(new(x, MathF.Round(r.Box.Center.Y), r.Width, 1), RuleColor);
                 break;
         }
-        r.Entry.Code?.DrawBackgrounds(dc, r.Layout, new Point(x, y));
+        r.Entry.Inline?.DrawBackgrounds(dc, r.Layout, new Point(x, y));
         if (Model.Search.Results is { } results)
         {
             var matches = results.Matches;

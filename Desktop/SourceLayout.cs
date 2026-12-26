@@ -20,7 +20,7 @@ public sealed partial class EditorSurface
         Color ink = fenced ? SourceCode : TitleLine.IsMatch(text) ? SourceHeading : BodyInk;
         var builder = Engine.CreateParagraphBuilder(new ParagraphStyle
         {
-            TextStyle = new() { FontFamilies = InlineCode.Font, FontSize = 15, Color = ink },
+            TextStyle = new() { FontFamilies = InlineLayout.CodeFonts, FontSize = 15, Color = ink },
             LineHeight = LineHeight.Pixels(24),
             WhiteSpace = WhiteSpace.BreakSpaces,
             OverflowWrap = OverflowWrap.BreakWord
@@ -43,7 +43,7 @@ public sealed partial class EditorSurface
                 if (token.Index > at) builder.AddText(text[at..token.Index]);
                 builder.PushStyle(new TextStyle
                 {
-                    FontFamilies = InlineCode.Font, FontSize = 15,
+                    FontFamilies = InlineLayout.CodeFonts, FontSize = 15,
                     Color = token.Groups["code"].Success ? SourceCode : token.Groups["link"].Success ? SourceLink : SourceMark
                 });
                 builder.AddText(token.Value);

@@ -9,43 +9,57 @@ public sealed partial class EditorSurface
     {
         var layout = Engine.CreateLayout("\u00a0", new ParagraphStyle
         {
-            TextStyle = new() { FontSize = 100, FontFamilies = InlineCode.Font },
+            TextStyle = new() { FontSize = 100, FontFamilies = InlineLayout.CodeFonts },
             WhiteSpace = WhiteSpace.BreakSpaces
         }, 500);
         return layout.Width > 0 ? layout.Width / 100 : 0.6f;
     }
 
-    // 여백은 줄바꿈에 포함하지만 문서와 입력기에서 쓰는 위치는 원래 UTF-16 기준으로 유지한다.
-    private sealed class InlineCode(float em, float cell, bool heading)
+    // 코드 여백과 자동 링크 끝의 역슬래시는 화면에만 추가한다. 문서와 입력기의 위치는 원래 UTF-16 기준이다.
+    private sealed class InlineLayout(float em, float cell, bool heading)
     {
-        public const float Scale = 0.85f;
-        public static readonly string[] Font = ["SF Mono", "Menlo", "Consolas", "Liberation Mono", "DejaVu Sans Mono", .. Fonts];
+        public const float CodeScale = 0.85f;
+        public static readonly string[] CodeFonts = ["SF Mono", "Menlo", "Consolas", "Liberation Mono", "DejaVu Sans Mono", .. Fonts];
         public static readonly Color Background = C("F0F1F2");
-        private readonly List<int> edges = [], spaces = [];
+        private readonly List<int> edges = [], inserted = [], spaces = [];
+        private readonly List<bool> trailing = [];
+
+        private void Record(int offset, ParagraphBuilder builder, bool after)
+        {
+            edges.Add(offset);
+            inserted.Add(builder.Length);
+            trailing.Add(after);
+        }
+
+        public void AddEscape(int offset, ParagraphBuilder builder)
+        {
+            Record(offset, builder, after: true);
+            builder.AddText("\\");
+        }
 
         public void AddSpace(int offset, ParagraphBuilder builder)
         {
-            edges.Add(offset);
+            Record(offset, builder, after: spaces.Count % 2 == 1);
             spaces.Add(builder.Length);
-            builder.PushStyle(new TextStyle { FontFamilies = Font, FontSize = em * (heading ? 0.2f : 0.4f) / cell,
+            builder.PushStyle(new TextStyle { FontFamilies = CodeFonts, FontSize = em * (heading ? 0.2f : 0.4f) / cell,
                 LineHeight = LineHeight.Multiple(1.5f) });
             builder.AddText("\u00a0");
             builder.Pop();
         }
 
-        // 짝수 번째 여백은 코드 앞, 홀수 번째는 코드 뒤에 있다. 캐럿은 양쪽 여백 바깥에 둔다.
+        // 뒤에 붙인 글자까지 지난 위치에 캐럿을 둔다.
         public int Display(int offset)
         {
             int i = edges.BinarySearch(offset);
-            return offset + (i < 0 ? ~i : i + i % 2);
+            return offset + (i < 0 ? ~i : i + (trailing[i] ? 1 : 0));
         }
 
         public int Source(int offset, bool character = false)
         {
-            int i = spaces.BinarySearch(offset);
+            int i = inserted.BinarySearch(offset);
             if (i < 0) return offset - ~i;
-            // 링크와 단어를 찾을 때는 오른쪽 여백도 코드의 마지막 글자에 속한다.
-            return edges[i] - (character ? i % 2 : 0);
+            // 링크와 단어를 찾을 때는 뒤에 붙인 글자도 앞 글자의 일부로 처리한다.
+            return edges[i] - (character && trailing[i] ? 1 : 0);
         }
 
         public void DrawBackgrounds(DrawingContext context, TextLayout layout, Point origin)

@@ -17,7 +17,7 @@ public sealed partial class EditorSurface
     // 캐럿을 어느 쪽에 표시할지는 문서와 실행 취소 기록에 저장하지 않는다.
     private bool upstream;
     private float? preferredX;
-    private sealed record LayoutEntry(float Width, TextLayout Layout, InlineCode? Code)
+    private sealed record LayoutEntry(float Width, TextLayout Layout, InlineLayout? Inline)
     {
         public bool Fenced { get; init; }
         public TextAlign Alignment { get; init; }
@@ -36,8 +36,8 @@ public sealed partial class EditorSurface
         public bool Clipped(Point point) => TableClip is { } clip && !clip.Contains(point);
         // 표 바깥의 여백을 누르면 잘려서 보이지 않는 셀 대신 보이는 가장자리로 캐럿을 옮긴다.
         public float PointerX(float x) => TableClip is { } clip ? Math.Clamp(x, clip.Left + 1, clip.Right - 1) : x;
-        private int Display(int offset) => Entry.Code?.Display(offset) ?? offset;
-        private int Source(int offset) => Entry.Code?.Source(offset) ?? offset;
+        private int Display(int offset) => Entry.Inline?.Display(offset) ?? offset;
+        private int Source(int offset) => Entry.Inline?.Source(offset) ?? offset;
         public int? ImageAt(Point point)
         {
             if (Clipped(point)) return null;
@@ -62,7 +62,7 @@ public sealed partial class EditorSurface
                 inside = true;
                 break;
             }
-            return Entry.Code?.Source(index, character: true) ?? index;
+            return Entry.Inline?.Source(index, character: true) ?? index;
         }
 
         public float Height => Figure == null ? Layout.Height :
@@ -247,8 +247,8 @@ public sealed partial class EditorSurface
         float size = SizeFor(b);
         return new TextStyle
         {
-            FontFamilies = inline || b.Kind == Kind.Code ? InlineCode.Font : Fonts,
-            FontSize = inline && !IsHeading(b) ? size * InlineCode.Scale : size,
+            FontFamilies = inline || b.Kind == Kind.Code ? InlineLayout.CodeFonts : Fonts,
+            FontSize = inline && !IsHeading(b) ? size * InlineLayout.CodeScale : size,
             LineHeight = inline ? LineHeight.Multiple(IsHeading(b) ? 1.25f : 1.5f) : null,
             FontStyle = ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
             FontWeight = IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.SemiBold : FontWeight.Normal,
@@ -271,12 +271,13 @@ public sealed partial class EditorSurface
             WhiteSpace = WhiteSpace.BreakSpaces,
             OverflowWrap = OverflowWrap.BreakWord
         });
-        InlineCode? code = null;
+        InlineLayout? extras = null;
+        InlineLayout Extras() => extras ??= new(StyleFor(block, new(Mark.Code)).FontSize, CellWidth, IsHeading(block));
         List<ImageRun>? runs = null;
         List<PlainUrl>? links = null;
 
         // 화면에만 링크 서식을 입히고, 마우스 판정도 실제로 그린 범위를 사용한다.
-        IEnumerable<(int Start, int End, Ink Style)> DisplayRuns()
+        IEnumerable<(int Start, int End, Ink Style, bool Escape)> DisplayRuns()
         {
             foreach (var (start, end, ink) in block.Content.Runs())
             {
@@ -285,13 +286,13 @@ public sealed partial class EditorSurface
                 {
                     foreach (var url in PlainUrl.Find(block.Text, start, end))
                     {
-                        if (pos < url.Start) yield return (pos, url.Start, ink);
+                        if (pos < url.Start) yield return (pos, url.Start, ink, false);
                         (links ??= []).Add(url);
-                        yield return (url.Start, url.End, ink with { Link = url.Address });
+                        yield return (url.Start, url.End, ink with { Link = url.Address }, url.TrailingEscape);
                         pos = url.End;
                     }
                 }
-                if (pos < end) yield return (pos, end, ink);
+                if (pos < end) yield return (pos, end, ink, false);
             }
         }
 
@@ -301,14 +302,11 @@ public sealed partial class EditorSurface
                 builder.AddText(block.Length > 50000 ? block.Text[..1000] + "…" : block.Text);
         }
         else if (block.Kind == Kind.Code) builder.AddText(block.Text);
-        else foreach (var (start, end, ink) in DisplayRuns())
+        else foreach (var (start, end, ink, escape) in DisplayRuns())
         {
             bool inline = ink.Has(Mark.Code);
             if (inline && (start == 0 || !block.Content.Styles[start - 1].Has(Mark.Code)))
-            {
-                code ??= new(StyleFor(block, ink).FontSize, CellWidth, IsHeading(block));
-                code.AddSpace(start, builder);
-            }
+                Extras().AddSpace(start, builder);
             if (ink.Image is { } image)
             {
                 runs ??= [];
@@ -319,14 +317,15 @@ public sealed partial class EditorSurface
             {
                 if (ink != default) builder.PushStyle(StyleFor(block, ink));
                 builder.AddText(block.Text.AsSpan(start, end - start));
+                if (escape) Extras().AddEscape(end, builder);
                 if (ink != default) builder.Pop();
             }
             if (inline && (end == block.Length || !block.Content.Styles[end].Has(Mark.Code)))
-                code!.AddSpace(end, builder);
+                Extras().AddSpace(end, builder);
         }
         var layout = builder.Build();
         layout.Layout(width);
-        return cache[block] = new(width, layout, code)
+        return cache[block] = new(width, layout, extras)
         {
             Alignment = alignment,
             AutoLinks = links?.ToArray() ?? [],
