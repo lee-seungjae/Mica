@@ -119,6 +119,13 @@ public static partial class Markdown
                 continue;
             }
             char c = text[i];
+            if (c == '<' && scanner.CommentEnd(i) is int commentEnd)
+            {
+                // 주석 자체를 표시하고 그 안의 키 표시나 이미지 문법을 해석하지 않는다.
+                Add(Rich.Plain(text[i..commentEnd], parent));
+                i = commentEnd;
+                continue;
+            }
             if (c is '*' or '_' or '~')
             {
                 pairs ??= scanner.MatchEmphasis(i);
@@ -192,10 +199,18 @@ public static partial class Markdown
                 string close = $"</{name}>";
                 int start = i + open.Length;
                 int end = scanner.FindDelimiter(start, close);
-                if (end >= start)
+                if (end > start || end == start && name is "strong" or "em" or "del")
                 {
-                    var mark = name switch { "strong" => Mark.Bold, "em" => Mark.Italic, _ => Mark.Strike };
-                    Nested(start, text[start..end], parent.Set(mark, true));
+                    var ink = name switch
+                    {
+                        "kbd" => parent with { Key = new() },
+                        "sup" => parent.Set(Mark.Subscript, false).Set(Mark.Superscript, true),
+                        "sub" => parent.Set(Mark.Superscript, false).Set(Mark.Subscript, true),
+                        "strong" => parent.Set(Mark.Bold, true),
+                        "em" => parent.Set(Mark.Italic, true),
+                        _ => parent.Set(Mark.Strike, true)
+                    };
+                    Nested(start, text[start..end], ink);
                     i = end + close.Length;
                     continue;
                 }
@@ -277,6 +292,16 @@ public static partial class Markdown
 
     private sealed class InlineScanner(string text, bool inAlt = false)
     {
+        private int noCommentEnd = int.MaxValue;
+
+        public int? CommentEnd(int start)
+        {
+            if (start >= noCommentEnd || !text.AsSpan(start).StartsWith("<!--")) return null;
+            int end = text.IndexOf("-->", start + 4, StringComparison.Ordinal);
+            if (end < 0) noCommentEnd = start;
+            return end < 0 || text.AsSpan(start, end - start).ContainsAny('\r', '\n') ? null : end + 3;
+        }
+
         public Dictionary<int, InlinePair> MatchEmphasis(int start)
         {
             var pairs = new Dictionary<int, InlinePair>();
@@ -407,6 +432,7 @@ public static partial class Markdown
             if (EscapedPunctuation(text, start)) return start + 2;
             if (text[start] == '<')
             {
+                if (CommentEnd(start) is int commentEnd) return commentEnd;
                 if (AutoLinkAt(text, start) is { } auto) return start + auto.SourceLength + 2;
                 if (ReadImageTag(text, start, out int length) != null) return start + length;
             }

@@ -624,8 +624,10 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         for (int k = 0; k < blocks.Count; k++)
         {
             var block = blocks[k];
-            string text = CleanInput(block.Text, block.Content);
-            if (text != block.Text) blocks[k] = block.Edit(block.Content with { Text = text });
+            var content = block.Content.CopyKeycaps();
+            string text = CleanInput(block.Text, content);
+            if (text != block.Text) blocks[k] = block.Edit(content with { Text = text });
+            else if (content != block.Content) blocks[k] = block with { Content = content };
         }
         var (i, a) = Doc.Locate(Start);
         var (j, b) = Doc.Locate(End);

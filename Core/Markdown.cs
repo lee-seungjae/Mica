@@ -22,7 +22,7 @@ public static partial class Markdown
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");
+    private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del|kbd|sup|sub)>");
     // 글자로 입력한 태그와 문자 참조는 GitHub가 HTML로 소비하지 않도록 시작 문자만 보호한다.
     // 비교식과 URL의 쿼리 문자열은 그대로 둔다. 편집기가 만드는 태그·엔티티는 이 경로를 지나지 않는다.
     private const string CharacterReference = @"&(?:[A-Za-z][A-Za-z0-9]{1,31}|#[0-9]{1,7}|#[xX][A-Fa-f0-9]{1,6});";
@@ -790,7 +790,8 @@ public static partial class Markdown
             else if (block.Leaf == Kind.Body && !block.IsList && (block.Kind != Kind.Quote ||
                 !block.Path[^1].IsStart || i + 1 < doc.Blocks.Count && doc.Blocks[i + 1].Path.Shared() >= block.Path.Length) &&
                 string.IsNullOrEmpty(block.Source) && block.Text.AsSpan().Trim(' ').IsEmpty &&
-                block.Content.Styles.All(s => s.Link == null && !s.Has(Mark.Code | Mark.Strike)))
+                block.Content.Styles.All(s => s.Link == null && !s.IsKeycap &&
+                    !s.Has(Mark.Code | Mark.Strike | Mark.Superscript | Mark.Subscript)))
                 value = i + 1 < doc.Blocks.Count || !block.Path.IsEmpty ? SpaceEntity : "";
             else value = Serialize(block, doc.NewLine);
             // 빈 체크박스 바로 아래의 ---는 GFM에서 제목 밑줄이 된다.
@@ -1005,7 +1006,8 @@ public static partial class Markdown
             int end = value.Text.IndexOf('\n', start);
             // 강조가 강제 개행을 감싸면 기호도 두 줄을 함께 감싸도록 쓴다.
             while (CanBreak(end) && value.Styles[end].Marks != Mark.Plain &&
-                value.Styles[end].Link == null && !value.Styles[end].Has(Mark.Code))
+                value.Styles[end].Link == null && !value.Styles[end].IsKeycap &&
+                !value.Styles[end].Has(Mark.Code | Mark.Superscript | Mark.Subscript))
                 end = value.Text.IndexOf('\n', end + 1);
             if (end < 0) end = value.Length;
             string part = Inline(value.Slice(start, end - start), kind);
@@ -1058,7 +1060,7 @@ public static partial class Markdown
                 styles[start - 1].Marks & styles[i + 1].Marks;
             for (int j = start; j <= i; j++)
                 if (!styles[j].Has(Mark.Code))
-                    styles[j] = styles[j] with { Marks = styles[j].Marks & (shared | Mark.Strike) };
+                    styles[j] = styles[j] with { Marks = styles[j].Marks & (shared | ~(Mark.Bold | Mark.Italic)) };
         }
         return rich with { Styles = styles.ToImmutable() };
     }
@@ -1089,7 +1091,7 @@ public static partial class Markdown
     private static void ResolveMarkers(List<string> parts, int open, int close, HashSet<int>? switches)
     {
         string marker = parts[open];
-        if (marker == "[") return;
+        if (marker == "[" || marker.StartsWith('<')) return;
         string left = open == 0 ? "" : parts[open - 1];
         char first = parts[open + 1][0];
         char last = parts[close - 1][^1];
@@ -1153,10 +1155,11 @@ public static partial class Markdown
         HashSet<int>? switches = null;
         var pairs = new List<(int Open, int Close)>();
         var active = new List<(string Open, string Close)>();
-        void Update(List<(string Open, string Close)> next)
+        void Update(List<(string Open, string Close)> next, bool newKey = false)
         {
             int shared = 0;
-            while (shared < active.Count && shared < next.Count && active[shared] == next[shared]) shared++;
+            while (shared < active.Count && shared < next.Count && active[shared] == next[shared] &&
+                !(newKey && next[shared].Open == "<kbd>")) shared++;
             for (int i = active.Count - 1; i >= shared; i--)
             {
                 pairs.Add((openings.Pop(), parts.Count));
@@ -1173,6 +1176,7 @@ public static partial class Markdown
             active = next;
         }
         bool multiline = rich.Text.Contains('\n');
+        bool keyInsideLink = false;
         int linkEnd = 0;
         Mark outside = Mark.Plain;
         rich = TrimMarkEdges(rich);
@@ -1181,6 +1185,8 @@ public static partial class Markdown
             var marks = new List<(string, string)>();
             void AddMarks(Mark flags)
             {
+                if (flags.HasFlag(Mark.Superscript)) marks.Add(("<sup>", "</sup>"));
+                if (flags.HasFlag(Mark.Subscript)) marks.Add(("<sub>", "</sub>"));
                 if (flags.HasFlag(Mark.Bold)) marks.Add(("**", "**"));
                 if (flags.HasFlag(Mark.Italic)) marks.Add(("_", "_"));
                 if (flags.HasFlag(Mark.Strike)) marks.Add(("~~", "~~"));
@@ -1189,6 +1195,15 @@ public static partial class Markdown
             // 표시 글자와 주소가 달라졌거나 일부에만 서식이 있으면 일반 링크로 둘 다 보존한다.
             string? autoUrl = ink.Target is { AutoLink: true } auto && auto.Url == s && !ink.Has(Mark.Code)
                 ? auto.SourceUrl ?? ProtectReferences(auto.Url) : null;
+            // 키 전체가 같은 링크에 속할 때만 링크 안에 둔다. 일부만 링크여도 키를 쪼개지 않는다.
+            bool newKey = ink.IsKeycap && (a == 0 || !ink.SharesKey(rich.Styles[a - 1]));
+            if (newKey)
+            {
+                keyInsideLink = ink.Target != null;
+                for (int i = z; keyInsideLink && i < rich.Length && ink.SharesKey(rich.Styles[i]); i++)
+                    keyInsideLink = rich.Styles[i].SharesTarget(ink.Target);
+            }
+            var inside = ink.Marks;
             if (autoUrl == null && ink.Target is { Address: { } destinationUrl } target)
             {
                 // 강제 개행에 걸친 강조를 링크 직후에 다시 열면 개행 앞에 기호만 남는다.
@@ -1207,10 +1222,11 @@ public static partial class Markdown
                 string destination = WriteDestination(destinationUrl, target.AutoLink ? null : target.SourceUrl,
                     target.Angled, target.Title, singleLine);
                 marks.Add(("[", "](" + destination + ")"));
-                AddMarks(ink.Marks & ~outside);
+                inside &= ~outside;
             }
-            else AddMarks(ink.Marks);
-            Update(marks);
+            if (ink.IsKeycap) marks.Insert(keyInsideLink ? marks.Count : 0, ("<kbd>", "</kbd>"));
+            AddMarks(inside);
+            Update(marks, newKey);
             output.Clear();
             if (autoUrl != null) output.Append('<').Append(autoUrl).Append('>');
             else if (ink.Image is { Width: not null } resized)

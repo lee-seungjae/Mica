@@ -5,7 +5,10 @@ using System.Text;
 namespace Oonmo;
 
 public enum Kind { Body, H1, H2, H3, H4, H5, H6, Bullet, Number, Task, Quote, Code, Rule, Cell }
-[Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8 }
+[Flags] public enum Mark { Plain = 0, Bold = 1, Italic = 2, Strike = 4, Code = 8, Superscript = 16, Subscript = 32 }
+
+// 글자 서식이 같아도 바로 이웃한 두 키는 따로 그린다. 한 키 안의 글자만 같은 인스턴스를 쓴다.
+internal sealed record Keycap;
 
 // 링크의 글자들이 주소와 제목을 공유한다. 제목에는 원문의 구분 기호와 앞 공백도 포함한다.
 internal sealed record LinkTarget(string Url, string? Title = null, bool Angled = false, bool AutoLink = false,
@@ -20,6 +23,9 @@ internal sealed record LinkTarget(string Url, string? Title = null, bool Angled 
 
 public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage? Image = null)
 {
+    internal Keycap? Key { get; init; }
+    public bool IsKeycap => Key != null;
+    public bool SharesKey(Ink other) => ReferenceEquals(Key, other.Key);
     internal LinkTarget? Target { get; init; } = Link == null ? null : new(Link);
     public bool HasLinkSyntax => Target != null;
     public string? Link
@@ -31,7 +37,11 @@ public readonly record struct Ink(Mark Marks, string? Link = null, DocumentImage
     // 같은 주소를 꺾쇠로 두 번 감싸면 각각 독립적으로 편집할 수 있어야 한다.
     internal bool SharesTarget(LinkTarget? target) =>
         target is { AutoLink: true } ? ReferenceEquals(Target, target) : Target == target;
-    internal Ink Common(Ink other) => new Ink(Marks & other.Marks) { Target = SharesTarget(other.Target) ? Target : null };
+    internal Ink Common(Ink other) => new Ink(Marks & other.Marks)
+    {
+        Target = SharesTarget(other.Target) ? Target : null,
+        Key = SharesKey(other) ? Key : null
+    };
     public bool Has(Mark flag) => (Marks & flag) != 0;
     public Ink Set(Mark flag, bool on) => this with { Marks = on ? Marks | flag : Marks & ~flag };
 }
@@ -54,6 +64,20 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     public Rich Slice(int start, int length) => new(Text.Substring(start, length), Styles.Slice(start, length));
     public Rich Tail(int start) => Slice(start, Length - start);
     public static Rich operator +(Rich a, Rich b) => new(a.Text + b.Text, a.Styles.AddRange(b.Styles));
+
+    // 같은 클립보드 조각을 연달아 붙여넣어도 원본과 복사본의 키가 하나로 합쳐지지 않게 한다.
+    internal Rich CopyKeycaps()
+    {
+        ImmutableArray<Ink>.Builder? copy = null;
+        for (int i = 0; i < Length; i++)
+        {
+            if (!Styles[i].IsKeycap) continue;
+            copy ??= Styles.ToBuilder();
+            var key = i > 0 && Styles[i].SharesKey(Styles[i - 1]) ? copy[i - 1].Key : new Keycap();
+            copy[i] = Styles[i] with { Key = key };
+        }
+        return copy == null ? this : this with { Styles = copy.ToImmutable() };
+    }
 
     // 표시 글자를 편집했을 때 이전 자동 링크의 주소로 잘못 연결되지 않게 한다.
     internal Rich UpdateAutoLinks()
@@ -81,7 +105,7 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
         for (int i = 0, end; i < Length; i = end)
         {
             for (end = i + 1; end < Length && Styles[i].Image == null && Styles[i].Marks == Styles[end].Marks &&
-                Styles[end].Image == null && Styles[end].SharesTarget(Styles[i].Target); end++) { }
+                Styles[end].Image == null && Styles[end].SharesKey(Styles[i]) && Styles[end].SharesTarget(Styles[i].Target); end++) { }
             yield return (i, end, Styles[i]);
         }
     }

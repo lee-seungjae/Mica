@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Oonmo;
 using static Checks;
 using static Oonmo.Mark;
@@ -44,9 +45,128 @@ internal static class InlineMarkdown
         Check(666, "`code\\\nspan`", ("code\\ span", Code));
 
         References();
+        KeyboardInput();
+        SuperscriptAndSubscript();
         Boundaries();
         PreserveSource();
         MultilineDestination();
+    }
+
+    private static void KeyboardInput()
+    {
+        const string raw = "내용 <kbd>Enter</kbd>";
+        var edit = new Editor(Markdown.ReadFile(raw));
+        Eq(edit.Doc.Text, "내용 Enter", "키 이름만 본문에 표시");
+        edit.Move(8);
+        edit.Insert("!", false);
+        Eq(Markdown.Write(edit.Doc), raw + "!", "키 뒤에 입력하면 태그 바깥에 저장");
+        Reopen(edit, "키 뒤의 본문");
+        edit.Move(5);
+        edit.Insert("한", false);
+        Eq(Markdown.Write(edit.Doc), "내용 <kbd>En한ter</kbd>!", "키 안에 입력하면 서식 유지");
+        Reopen(edit, "키 안의 한글");
+
+        const string keys = "<kbd>Alt</kbd><kbd>F4</kbd>";
+        var adjacent = new Editor(Markdown.ReadFile(keys));
+        adjacent.Move(5);
+        adjacent.Insert("!", false);
+        Eq(Markdown.Write(adjacent.Doc), keys + "!", "나란히 붙은 두 키는 따로 저장");
+        using var memory = new MemoryStream();
+        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, true)) RecoveryFormat.Write(zip, adjacent.Doc);
+        using var archive = new ZipArchive(memory, ZipArchiveMode.Read);
+        adjacent = new Editor(RecoveryFormat.Read(archive));
+        Eq(Markdown.Write(adjacent.Doc), keys + "!", "복구해도 두 키의 경계 유지");
+        adjacent.Move(3);
+        adjacent.Insert("+", false);
+        Eq(Markdown.Write(adjacent.Doc), "<kbd>Alt</kbd>+<kbd>F4</kbd>!", "두 키 사이의 입력은 평문");
+        Reopen(adjacent, "키 조합");
+
+        var repeat = new Editor(Markdown.ReadFile("<kbd>F1</kbd>"));
+        repeat.Select(0, 2);
+        var key = repeat.CopySelection();
+        repeat.Move(2);
+        repeat.Paste(key);
+        repeat.Paste(key);
+        Eq(Markdown.Write(repeat.Doc), "<kbd>F1</kbd><kbd>F1</kbd><kbd>F1</kbd>", "반복해서 붙여넣어도 키를 합치지 않음");
+
+        var mixed = new Editor(Markdown.ReadFile("단축키 [<kbd>**F**1</kbd>](help.md)"));
+        Eq(mixed.Doc.Text, "단축키 F1", "링크 안의 키 표시");
+        Eq(mixed.Current.Content.Styles[^1].SharesKey(mixed.Current.Content.Styles[^2]), true, "굵기가 달라도 같은 키");
+        mixed.Move(mixed.Doc.Text.Length);
+        mixed.Insert(".", false);
+        Reopen(mixed, "링크 안의 키 표시");
+
+        const string partialLink = "<kbd>[F](help.md)<sup>1</sup></kbd>";
+        var linkedKey = new Editor(Markdown.ReadFile(partialLink));
+        linkedKey.Move(2);
+        linkedKey.Insert(".", false);
+        Eq(Markdown.Write(linkedKey.Doc), partialLink + ".", "키의 일부만 링크여도 한 키로 저장");
+        Reopen(linkedKey, "키 안의 링크와 위첨자");
+
+        Eq(Markdown.ReadFile("`<kbd>Esc</kbd>`").Text, "<kbd>Esc</kbd>", "인라인 코드의 키 태그 유지");
+        Eq(Markdown.ReadFile(@"\<kbd>Esc\</kbd>").Text, "<kbd>Esc</kbd>", "이스케이프한 키 태그 유지");
+        const string untouched = "<!-- 메모 -->\r\n\r\n<div>\r\n**예시**\r\n</div>\r\n\r\n";
+        var other = new Editor(Markdown.ReadFile(untouched + raw));
+        Eq(other.Doc.Text.Contains("<!-- 메모 -->") && other.Doc.Text.Contains("<div>") && other.Doc.Text.Contains("</div>"), true,
+            "주석과 블록 태그의 위치는 본문에서도 확인 가능");
+        other.Move(other.Doc.Text.Length);
+        other.Insert("!", false);
+        Eq(Markdown.Write(other.Doc), untouched + raw + "!", "다른 문단의 주석과 HTML 원문 유지");
+
+        foreach (string text in new[] { "<kbd>Enter", "</kbd>", "<kbd></kbd>", "<kbd id='k'>Esc</kbd>" })
+            Eq(Markdown.ReadFile(text).Text, text, "지원하지 않는 키 표기는 원문 유지");
+        var literal = Type(raw);
+        Eq(literal.Doc.Text, raw, "직접 입력한 태그는 글자로 유지");
+        Reopen(literal, "직접 입력한 태그");
+        const string comment = "앞<!-- <kbd>Esc</kbd> <sup>1</sup> <sub>2</sub> **강조** ![그림](photo.png) -->뒤";
+        var visible = Markdown.ReadFile(comment).Blocks.Single();
+        Eq(visible.Text, comment, "한 줄 주석의 기호와 내용 표시");
+        Eq(visible.Content.Styles.All(s => s == default), true, "한 줄 주석 안에서 서식과 이미지 해석 제외");
+    }
+
+    private static void SuperscriptAndSubscript()
+    {
+        const string raw = "x<sup>12</sup> H<sub>2</sub>O";
+        var editor = new Editor(Markdown.ReadFile(raw));
+        Eq(editor.Doc.Text, "x12 H2O", "첨자는 원래 숫자로 편집");
+        Eq(editor.Current.Content.Styles[1].Marks, Superscript, "지수는 위첨자");
+        Eq(editor.Current.Content.Styles[5].Marks, Subscript, "화학식은 아래첨자");
+        editor.Move(2);
+        editor.Insert("0", false);
+        editor.Move(7);
+        editor.Insert(" ", false);
+        Eq(Markdown.Write(editor.Doc), "x<sup>102</sup> H<sub>2</sub> O", "첨자 안쪽과 바깥쪽의 입력 서식");
+        Reopen(editor, "위첨자와 아래첨자 편집");
+
+        editor.Select(1, 4);
+        editor.SetSourceMode(true);
+        Eq(editor.SelectedText, "102", "소스 전환 시 첨자 태그를 제외한 숫자만 선택");
+        editor.Insert("3", false);
+        editor.SetSourceMode(false);
+        Eq(editor.Doc.Text, "x3 H2 O", "소스에서 지수 수정");
+        Eq(editor.Current.Content.Styles[1].Marks, Superscript, "소스 수정 후 위첨자 유지");
+
+        var pasted = Type("");
+        pasted.Paste(raw);
+        Eq(pasted.Doc.Text, "x12 H2O", "마크다운 붙여넣기에서 첨자 해석");
+        pasted.Select(0, pasted.Doc.Text.Length);
+        var copy = Type("");
+        copy.Paste(pasted.CopySelection());
+        copy.Insert(".", false);
+        Eq(Markdown.Write(copy.Doc), raw + ".", "복사한 첨자와 일반 숫자를 구분해 저장");
+        Reopen(copy, "첨자 복사");
+
+        var mixed = new Editor(Markdown.ReadFile("A[<sup>**1**</sup>](foot.md)<sub>가</sub>"));
+        Eq(mixed.Current.Content.Styles[1], new Ink(Superscript | Bold, "foot.md"), "각주 링크 안의 굵은 위첨자");
+        mixed.Move(2);
+        mixed.Insert("한", false);
+        Eq(mixed.Current.Content.Styles[2], default, "위첨자와 아래첨자 사이에 평문 입력");
+        Reopen(mixed, "링크와 강조를 포함한 첨자");
+
+        foreach (string text in new[] { "<sup></sup>", "<sub>2", "<sup title='a'>1</sup>", "<SUB>2</SUB>" })
+            Eq(Markdown.ReadFile(text).Text, text, "지원하지 않는 첨자 표기는 원문 유지");
+        Eq(Markdown.ReadFile($"`{raw}`").Text, raw, "인라인 코드 안의 첨자 태그 유지");
+        Reopen(Type(raw), "직접 입력한 첨자 태그");
     }
 
     private static void References()

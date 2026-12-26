@@ -241,14 +241,20 @@ public sealed partial class EditorSurface
         _ => 16
     };
 
+    private static bool SameBox(Ink a, Ink b) =>
+        a.IsKeycap || b.IsKeycap ? a.SharesKey(b) : a.Has(Mark.Code) == b.Has(Mark.Code);
+
     internal static TextStyle StyleFor(Block b, Ink ink)
     {
-        bool inline = b.Kind != Kind.Code && ink.Has(Mark.Code);
+        bool inline = b.Kind != Kind.Code && (ink.IsKeycap || ink.Has(Mark.Code));
         float size = SizeFor(b);
+        float fontSize = ink.IsKeycap ? 11 : inline && !IsHeading(b) ? size * InlineLayout.CodeScale : size;
+        if (ink.Has(Mark.Superscript | Mark.Subscript)) fontSize *= 0.75f;
         return new TextStyle
         {
             FontFamilies = inline || b.Kind == Kind.Code ? InlineLayout.CodeFonts : Fonts,
-            FontSize = inline && !IsHeading(b) ? size * InlineLayout.CodeScale : size,
+            FontSize = fontSize,
+            BaselineShift = ink.Has(Mark.Superscript) ? fontSize * 0.5f : ink.Has(Mark.Subscript) ? -fontSize * 0.25f : 0,
             LineHeight = inline ? LineHeight.Multiple(IsHeading(b) ? 1.25f : 1.5f) : null,
             FontStyle = ink.Has(Mark.Italic) ? FontStyle.Italic : FontStyle.Normal,
             FontWeight = IsHeading(b) || b.Cell is { Header: true } || ink.Has(Mark.Bold) ? FontWeight.SemiBold : FontWeight.Normal,
@@ -306,7 +312,7 @@ public sealed partial class EditorSurface
                 {
                     if (block.Text[i - 1] is not ('/' or '!' or '|' or '}') || block.Text[i] is < '!' or > '~') continue;
                     if (i == end && (escape ||
-                        block.Content.Styles[i - 1].Has(Mark.Code) != block.Content.Styles[i].Has(Mark.Code))) break;
+                        !SameBox(block.Content.Styles[i - 1], block.Content.Styles[i]))) break;
                     builder.AddText(block.Text.AsSpan(start, i - start));
                     Extras().AddSuffix(i, builder, '\u2060');
                     start = i;
@@ -324,9 +330,9 @@ public sealed partial class EditorSurface
         else if (block.Kind == Kind.Code) builder.AddText(block.Text);
         else foreach (var (start, end, ink, escape) in DisplayRuns())
         {
-            bool inline = ink.Has(Mark.Code);
-            if (inline && (start == 0 || !block.Content.Styles[start - 1].Has(Mark.Code)))
-                Extras().AddSpace(start, builder);
+            bool inline = ink.IsKeycap || ink.Has(Mark.Code);
+            if (inline && (start == 0 || !SameBox(block.Content.Styles[start - 1], ink)))
+                Extras().AddSpace(start, builder, ink.IsKeycap);
             if (ink.Image is { } image)
             {
                 runs ??= [];
@@ -339,8 +345,8 @@ public sealed partial class EditorSurface
                 AddText(start, end, escape);
                 if (ink != default) builder.Pop();
             }
-            if (inline && (end == block.Length || !block.Content.Styles[end].Has(Mark.Code)))
-                Extras().AddSpace(end, builder);
+            if (inline && (end == block.Length || !SameBox(block.Content.Styles[end], ink)))
+                Extras().AddSpace(end, builder, ink.IsKeycap);
         }
         var layout = builder.Build();
         layout.Layout(width);

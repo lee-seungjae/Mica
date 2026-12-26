@@ -16,8 +16,10 @@ public static class RecoveryFormat
     // 문서별 이미지 폴더를 도입하기 전의 복구본에는 문서 이름이 없다.
     private sealed record Picture(string Alt, string Target, string Title, string? Directory, int? Width, int? Data,
         string? DocumentName = null, string? SourceTarget = null, bool Angled = false);
+    // KeyStart는 키 밖이면 null, 새 키의 첫 구간이면 true, 같은 키의 서식이 달라지면 false다.
     private sealed record Run(int Length, Mark Marks, string? Link, Picture? Image,
-        string? LinkTitle = null, bool LinkAngled = false, bool AutoLink = false, string? LinkSourceUrl = null);
+        string? LinkTitle = null, bool LinkAngled = false, bool AutoLink = false, string? LinkSourceUrl = null,
+        bool? KeyStart = null);
     private sealed record Cell(int Column, bool Header, ColumnAlignment Alignment, string? Divider, string? Extra);
     private sealed record OldParagraph(Kind Kind, string Text, Run[] Runs, string Eol, string? Source,
         bool Done, int Number, string Language, int Depth, ImmutableArray<SourceLine> Lines, Cell? Cell,
@@ -55,7 +57,8 @@ public static class RecoveryFormat
         var blocks = document.Blocks.Select(b => new Paragraph(b.Leaf, b.Text,
             b.Content.Runs().Select(r => new Run(r.End - r.Start, r.Style.Marks, r.Style.Target?.Url,
                 SaveImage(r.Style.Image), r.Style.Target?.Title, r.Style.Target?.Angled ?? false,
-                r.Style.Target?.AutoLink ?? false, r.Style.Target?.SourceUrl)).ToArray(),
+                r.Style.Target?.AutoLink ?? false, r.Style.Target?.SourceUrl,
+                r.Style.IsKeycap ? r.Start == 0 || !r.Style.SharesKey(b.Content.Styles[r.Start - 1]) : null)).ToArray(),
             b.Eol, b.Source, b.Language,
             b.Lines, b.UnclosedFence, b.OriginalTightStart, b.Path, b.Margins, b.OriginalPrefix,
             b.Divider, b.Extra, b.IndentedCode)).ToArray();
@@ -150,6 +153,12 @@ public static class RecoveryFormat
                     throw new InvalidDataException();
                 var ink = new Ink(r.Marks, Image: LoadImage(r.Image))
                 {
+                    Key = r.KeyStart switch
+                    {
+                        true => new Keycap(),
+                        false when styles.Count > 0 => styles[^1].Key,
+                        _ => null
+                    },
                     Target = r.Link == null ? null : new(r.Link, r.LinkTitle, r.LinkAngled, r.AutoLink, r.LinkSourceUrl)
                 };
                 for (int i = 0; i < r.Length; i++) styles.Add(ink);

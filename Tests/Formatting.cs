@@ -228,5 +228,47 @@ static class Formatting
         Eq(surface.Editor.Caret, wrap, "줄 시작으로 이동할 때 코드 여백을 제외");
         using (var frame = window.Capture())
             Eq(HasCodeBackground(frame, surface.GetTextBounds(wrap, 5)), true, "자동 줄바꿈된 코드의 둘째 줄 배경");
+
+        open("내용 <kbd>Enter</kbd> 키를 누르세요.\n\n<kbd>Ctrl</kbd>+<kbd>S</kbd>로 저장합니다.");
+        editor = surface.Editor;
+        Eq(editor.Doc.Blocks[0].Text, "내용 Enter 키를 누르세요.", "키 표시에는 태그와 화면 여백을 포함하지 않음");
+        using (var frame = window.Capture())
+        {
+            var bounds = surface.GetTextBounds(3, 5);
+            Eq(HasCodeBackground(frame, bounds), false, "키 표시와 인라인 코드 배경 구별");
+            var p = ToWindow(surface, new Point(bounds.Left + 3, bounds.Center.Y));
+            double scale = window.Native.RenderScale;
+            Eq(frame.GetPixel((int)(p.X * scale), (int)(p.Y * scale)), Color.FromRgb(0xF6, 0xF8, 0xFA), "키 안쪽 배경");
+        }
+        foreach (var (at, delta) in new[] { (3, 2), (8, -2) })
+        {
+            var caret = surface.GetTextBounds(at);
+            var hit = ToWindow(surface, new Point(caret.X + delta, caret.Center.Y));
+            window.MouseDown(hit);
+            window.MouseUp(hit);
+            Eq(editor.Caret, at, "키 표시 양쪽 여백을 클릭하면 해당 글자 경계로 이동");
+        }
+        editor.Select(3, 8);
+        Eq(editor.SelectedText, "Enter", "키 이름만 선택");
+
+        open("A 8 <sup>8</sup> <sub>8</sub> B");
+        using (var frame = window.Capture())
+        {
+            // 같은 숫자를 그린 위치로 실제 렌더러가 기준선을 옮겼는지 확인한다.
+            double scale = window.Native.RenderScale;
+            var line = surface.GetTextBounds(2, 1);
+            double Bottom(int at)
+            {
+                var bounds = surface.GetTextBounds(at, 1);
+                var p = ToWindow(surface, new Point(bounds.Left, line.Center.Y));
+                for (int y = (int)((p.Y + 14) * scale); y >= (p.Y - 14) * scale; y--)
+                    for (int x = (int)Math.Ceiling(p.X * scale); x < (p.X + bounds.Width) * scale; x++)
+                        if (frame.GetPixel(x, y).R < 0.5f) return y / scale;
+                throw new Exception("첨자 위치를 확인할 숫자가 없습니다.");
+            }
+            double normal = Bottom(2), upper = Bottom(4), lower = Bottom(6);
+            Eq(upper < normal && normal < lower, true, $"위첨자 {upper}, 본문 {normal}, 아래첨자 {lower}의 위치");
+            Eq(Width(4) < Width(2) && Width(6) < Width(2), true, "첨자는 본문보다 작은 글자 사용");
+        }
     }
 }
