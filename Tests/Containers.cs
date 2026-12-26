@@ -389,7 +389,7 @@ static class Containers
         foreach (var (source, fragment, expected) in new[]
         {
             ("- ", quote, "- > 나\n  >\n  > 다"),
-            ("- 부모\n  - ", quote, "- 부모\n  - > 나\n    >\n    > 다"),
+            ("- 부모\n\n  - ", quote, "- 부모\n\n  - > 나\n    >\n    > 다"),
             ("10. ", "> 나\r\n>\r\n>\r\n> 다", "10. > 나\n    >\n    >\n    > 다"),
             ("- [ ] 할 일", "> > 나\n> >\n> > 다", "- [ ] 할 일\n\n  > > 나\n  > >\n  > > 다")
         })

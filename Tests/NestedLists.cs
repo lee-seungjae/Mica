@@ -224,7 +224,7 @@ static class NestedLists
         branch.Delete(false);
         Check(branch, "- 앞\n- [x] 자식\n  - 손자\n- 둘째\n- 형제", 0, 0, 1, 0, 0);
 
-        var quote = new Editor(Markdown.Read("> - 부모\n>   5. 자식\n>   6. 둘째\n> - 형제"));
+        var quote = new Editor(Markdown.Read("> - 부모\n>\n>   5. 자식\n>   6. 둘째\n> - 형제"));
         quote.Select(0, quote.Doc.Start(1));
         quote.Delete(false);
         Check(quote, "> 5. 자식\n> 6. 둘째\n> - 형제", 0, 0, 0);
@@ -294,7 +294,10 @@ static class NestedLists
         edit.Select(edit.Doc.Start(1), edit.Doc.Start(3));
         var copy = edit.CopySelection();
         Eq(Markdown.Write(copy), "- [x] **숙소**\n  - [위치](https://example.org)", "복사한 하위 목록을 독립된 목록으로 변환");
-        var paste = new Editor(Markdown.Read("- 새 목록\n  - "));
+        // 글머리만 있는 들여쓴 하이픈은 밑줄 제목이므로 편집 명령으로 빈 자식을 만든다.
+        var paste = Type("- 새 목록");
+        paste.Enter();
+        paste.Indent();
         paste.Move(paste.Doc.Text.Length);
         paste.Paste(copy);
         Check(paste, "- 새 목록\n  - [x] **숙소**\n    - [위치](https://example.org)", 0, 1, 2);

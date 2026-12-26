@@ -33,6 +33,7 @@ if (Environment.GetEnvironmentVariable("OONMO_TEST_WEBVIEW") == "1")
 Checks.Run();
 InlineMarkdown.Run();
 Paragraphs.Run();
+ParagraphBoundaries.Run();
 NumberedLists.Run();
 NestedLists.Run();
 ListSpacing.Run();

@@ -8,7 +8,7 @@ namespace Oonmo;
 public static partial class Markdown
 {
     private const string ListMarker =
-        @"(?:(?<bullet>[-*+])|(?<number>\d{1,9})[.)])(?<gap>[ \t]+|$)(?:\[(?<task>[ xX])\](?:[ \t]+|$))?";
+        @"(?:(?<bullet>[-*+])|(?<number>[0-9]{1,9})[.)])(?<gap>[ \t]+|$)(?:\[(?<task>[ xX])\](?:[ \t]+|$))?";
     private static readonly Regex Prefix = new(
         @"^ {0,3}(?:(?<title>#{1,6})(?:[ \t]+|$)|(?<quote>>)[ \t]?|" + ListMarker + ")");
     private static readonly Regex ListPrefix = new(@"^(?<indent>[ \t]*)" + ListMarker);
@@ -18,6 +18,7 @@ public static partial class Markdown
     private static readonly Regex ClosingHashes = new(@"(?<![^ \t])#+[ \t]*$");
     private static readonly Regex Rule = new(
         @"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$");
+    private static readonly Regex SetextUnderline = new(@"^ {0,3}(?:=+|-+)[ \t]*$");
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
     private const string Escapable = @"\`*_~[]#>-+.!()|<&:=";
 
@@ -137,6 +138,7 @@ public static partial class Markdown
     {
         public int Start { get; } = match.Index;
         public int? OpeningLine { get; set; }
+        public int TaskMarkerLength { get; set; }
         public string Raw { get; } = match.Groups[1].Value;
         public string Text { get; private set; } = match.Groups[1].Value;
         public string Eol { get; } = match.Groups[2].Value;
@@ -254,8 +256,17 @@ public static partial class Markdown
             if (firstLine != lastLine)
             {
                 // 링크 제목과 코드의 공백·개행을 보존하려면 문단을 해석하기 전에 줄을 다듬지 않는다.
-                var sourceMap = new ParagraphSource(sourceText);
                 var offsets = images.Enabled ? images.ForLines(lines, firstLine, lastLine) : default;
+                if (kind is Kind.H1 or Kind.H2)
+                {
+                    // 밑줄까지 원문으로 보존하되 제목을 고치면 한 줄짜리 # 문법으로 다시 쓴다.
+                    int end = sourceText.Length - Raw(lastLine).Length - Eol(lastLine - 1).Length;
+                    var label = sourceText.AsSpan(0, end).TrimStart(" \t");
+                    string title = label.TrimEnd(" \t").ToString();
+                    var heading = Parse(title, default, 0, offsets.At(end - label.Length), new ParagraphSource(title));
+                    return new(kind, heading, "", sourceText);
+                }
+                var sourceMap = new ParagraphSource(sourceText);
                 var content = Parse(sourceText, default, 0, offsets, sourceMap);
                 sourceMap.Boundary(sourceText.Length, content.Length, 0);
                 return new(kind, content, "", sourceText) { Lines = sourceMap.Groups.ToImmutable() };
@@ -357,8 +368,10 @@ public static partial class Markdown
                     bool codeStart = excess && gap.Index + gap.Length < head.Length;
                     var task = list.Groups["task"];
                     bool isTask = !codeStart && task.Success;
-                    lines[i].StripMarker(codeStart ? gap.Index + 1 : list.Length, singleSpace: codeStart);
-                    bool empty = lines[i].Blank;
+                    // 밑줄 제목에서는 [x]도 제목의 일부이므로 문단 종류를 정한 뒤에만 떼어 낸다.
+                    if (isTask) lines[i].TaskMarkerLength = list.Length - gap.Index - gap.Length;
+                    lines[i].StripMarker(codeStart ? gap.Index + 1 : list.Length - lines[i].TaskMarkerLength, singleSpace: codeStart);
+                    bool empty = lines[i].Blank || Raw(i).Length == lines[i].TaskMarkerLength;
                     int ScanItem(int at)
                     {
                         int next = at;
@@ -415,19 +428,31 @@ public static partial class Markdown
                 else
                 {
                     Kind kind = m.Groups["title"].Success ? Kind.H1 + m.Groups["title"].Length - 1 : Kind.Body;
-                    while (true)
+                    while (kind == Kind.Body && i + 1 < lines.Length && !lines[i + 1].Blank)
                     {
-                        bool more = kind == Kind.Body && i + 1 < lines.Length && !lines[i + 1].Blank &&
-                            Continues(Raw(i), Raw(i + 1));
-                        if (more && i + 1 == end)
+                        int next = i + 1;
+                        // 같은 항목·인용 안의 밑줄만 앞 문단을 제목으로 바꾼다. 구분선보다 먼저 판정한다.
+                        if (next < end && !lines[next].Indented && SetextUnderline.IsMatch(Raw(next)))
                         {
-                            // 기호 생략은 본문에만 허용한다. 표나 펜스는 이 경로를 거치지 않는다.
-                            if (extend != null && !Interrupts(Raw(i))) end = extend(end);
-                            else more = false;
+                            kind = Raw(next).Contains('=') ? Kind.H1 : Kind.H2;
+                            i = next;
+                            break;
                         }
-                        if (more && i + 2 < end && TableHeader(Raw(i + 1), Raw(i + 2)) != null) more = false;
-                        if (!more) break;
-                        i++;
+                        if (taskLine && i == start && Raw(i).Length == lines[i].TaskMarkerLength) break;
+                        if (Interrupts(Raw(next), inParagraph: next < end)) break;
+                        if (next == end)
+                        {
+                            // 기호를 생략한 연속 줄은 본문만 이어받고 바깥 목록의 형제는 남겨 둔다.
+                            if (extend == null || Interrupts(Raw(i), inParagraph: true)) break;
+                            end = extend(end);
+                        }
+                        if (next + 1 < end && TableHeader(Raw(next), Raw(next + 1)) != null) break;
+                        i = next;
+                    }
+                    if (taskLine)
+                    {
+                        if (kind == Kind.Body) lines[start].StripMarker(lines[start].TaskMarkerLength, singleSpace: false);
+                        else path = path.SetItem(path.Length - 1, PathStep.Item());
                     }
                     bool paragraph = path.IsEmpty || path[^1].Kind == ContainerKind.Item &&
                         (!path[^1].IsStart || end - begin > 1) ||
@@ -453,17 +478,18 @@ public static partial class Markdown
         return WithOriginalPrefixes(new(blocks.ToImmutable(), newline, preamble));
     }
 
-    // GFM에서 한 줄짜리 img 태그는 표를 끝내지만 이미 시작된 문단은 끊지 않는다.
-    private static bool Interrupts(string text) =>
-        Prefix.IsMatch(text) || Fence.IsMatch(text) || Rule.IsMatch(text) ||
-        TableBoundary.IsMatch(text) && !IsImageLine(text);
-
-    // 네 칸 들여쓰기는 문단을 끊지 않는다. 표처럼 보이는 내용도 문단 안에서는 그대로 이어진다.
-    private static bool Continues(string current, string next) => !Interrupts(next) &&
-        !StartsWithPipe(current) && !StartsWithPipe(next);
-
-    private static bool StartsWithPipe(string line) =>
-        line.AsSpan(0, Math.Min(line.Length, 4)).TrimStart(' ') is ['|', ..];
+    // 문단을 끊고 새 목록을 시작하려면 첫 항목에 내용이 있고 번호가 1이어야 한다.
+    // 이미 열려 있는 목록의 다음 형제나 빈 줄 뒤에서 시작하는 목록에는 이 제한이 없다.
+    private static bool Interrupts(string text, bool inParagraph = false)
+    {
+        if (Rule.IsMatch(text) || Fence.IsMatch(text) || TableBoundary.IsMatch(text) && !IsImageLine(text))
+            return true;
+        var prefix = Prefix.Match(text);
+        if (!inParagraph || !prefix.Groups["gap"].Success) return prefix.Success;
+        var number = prefix.Groups["number"];
+        return (prefix.Length < text.Length || prefix.Groups["task"].Success) &&
+            (!number.Success || int.Parse(number.ValueSpan) == 1);
+    }
 
     // 첫 줄에는 새 항목의 기호를, 그 뒤에는 같은 폭의 들여쓰기를 쓴다.
     private static (string First, string Following) Prefixes(Block b, int? levels = null, List<int>? widths = null)
@@ -821,7 +847,8 @@ public static partial class Markdown
     }
 
     private static bool NeedsListGap(Block left, Block right) =>
-        right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth) &&
+        right.IsList && (left.Kind == Kind.Body || left.Length > 0 && right.Depth > left.Depth ||
+            left.Kind == Kind.Quote && right.Path.Shared() == left.Path.Length) &&
         (right.Marker is { Ordered: true, Number: not 1 } || right.Length == 0 && right.Kind != Kind.Task);
 
     // 빈 글머리와 첫 하위 블록 사이에 빈 줄을 넣으면 하위 블록이 항목 밖으로 나간다.
@@ -835,7 +862,7 @@ public static partial class Markdown
         return end < 0 ? text : text[..end];
     }
 
-    // 한 서식이 여러 줄을 감싸도 블록 사이의 간격은 맞닿은 실제 두 줄로 판단한다.
+    // 여러 줄에 걸친 서식이 있어도 블록의 시작은 첫 줄에서 판정한다.
     internal static bool NeedsParagraphGap(Block left, Block right)
     {
         // 앞 인용의 빈 줄이 이미 문단을 끝냈으면 바깥 목록을 넓힐 필요가 없다.
@@ -857,6 +884,12 @@ public static partial class Markdown
             (left.Source == null || right.Source == null) &&
             (left.Source != null ? IsImageLine(left.Source) :
                 left.Content.Styles[0] is { Image.Width: not null, Link: null, Marks: Mark.Plain })) return true;
+        // 같은 항목 안에서 빈 줄을 지우면 앞 문단까지 제목이 되거나 구분선이 밑줄로 바뀐다.
+        if (left.Leaf == Kind.Body && left.Path.Length == right.Path.Length && right.Path.Shared() == left.Path.Length)
+        {
+            if (right.Leaf == Kind.Rule && SetextUnderline.IsMatch(right.Source ?? "---")) return true;
+            if (right.Leaf is Kind.H1 or Kind.H2 && right.Source.AsSpan().ContainsAny('\r', '\n')) return true;
+        }
         if (NeedsListGap(left, right))
             return !right.OriginalTightStart || left.Source == null || right.Source == null ||
                 right.OriginalPrefix != Prefixes(right).First;
@@ -868,8 +901,7 @@ public static partial class Markdown
         }
         if (left.Leaf != Kind.Body) return false;
         if (left.Source == null || right.Source == null) return true;
-        int last = left.Source.AsSpan().LastIndexOfAny('\r', '\n') + 1;
-        return Continues(left.Source[last..], FirstLine(right.Source));
+        return !Interrupts(FirstLine(right.Source), inParagraph: left.Path.Length == right.Path.Length);
     }
 
     private static string FencedCode(string text, string nl, string fence, string info, bool close = true)
@@ -911,16 +943,26 @@ public static partial class Markdown
             // 이 경우 경계 양쪽을 한꺼번에 마크다운으로 변환한다.
             int end = line.Start + line.Length;
             if (line.Eol.Length > 0 && (end + 1 >= b.Length || char.IsWhiteSpace(b.Text[end + 1]))) continue;
+            string raw = line.Raw;
             if (start < line.Start)
             {
                 // 수정하지 않은 줄 앞의 원래 줄 경계를 복원한다.
                 int boundary = line.Start - 1;
                 if (boundary == start || char.IsWhiteSpace(b.Text[boundary - 1])) continue;
+                int before = output.Length;
                 WriteInline(output, b.Content.Slice(start, boundary - start), nl, b);
+                // 앞줄의 열 수가 바뀌면서 원래의 일반 문단이 표로 읽히는 경우만 보호한다.
+                if (Underline.IsMatch(raw.TrimStart(' ', '\t')))
+                {
+                    string written = output.ToString(before, output.Length - before);
+                    int last = written.AsSpan().LastIndexOfAny('\r', '\n') + 1;
+                    if (TableHeader(written[last..], raw) != null)
+                        raw = raw.Insert(raw.Length - raw.AsSpan().TrimStart(" \t").Length, "\\");
+                }
                 if (b.Text[boundary] == '\n') output.Append("  ");
                 output.Append(nl);
             }
-            output.Append(line.Raw).Append(line.Eol);
+            output.Append(raw).Append(line.Eol);
             start = line.Start + line.Length + (line.Eol.Length > 0 ? 1 : 0);
         }
         if (start < b.Length) WriteInline(output, b.Content.Tail(start), nl, b);
