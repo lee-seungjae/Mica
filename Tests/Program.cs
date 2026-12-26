@@ -479,7 +479,9 @@ RunDesktop((lifetime, window) =>
         ("앞뒤", 1, "\uFFFC\u001B", "앞\uFFFD\uFFFD뒤"),
         ("", 0, "- 가\r\n- \r\n  - 나", "- 가\r\n- \r\n  - 나"),
         ("- 항목\n\n- 다음", 0, "---\n", "- ***\n  항목\n\n- 다음"),
+        // 빈 줄이 있으면 빈 자식 항목에, 없으면 밑줄 제목 뒤의 같은 목록 항목에 인용문을 붙인다.
         ("- 부모\n\n  - ", 3, "> 나\n>\n> 후속", "- 부모\n\n  - > 나\n    >\n    > 후속"),
+        ("- 부모\n  - ", 2, "> 나\n>\n> 후속", "- 부모\n  - \n\n  > 나\n  >\n  > 후속"),
         ("- [ ] 가\n- [ ] 나", 2, "1. x\r\n", "- [ ] 가\n1. x\n- [ ] 나"),
         ("- [ ] 가\n- [x] 나", 2, "1) [ ] 새 항목\n", "- [ ] 가\n1) [ ] 새 항목\n- [x] 나"),
         ("abcd", 2, "```cs\nvar x = 1;", $"ab\n\n{fence}\n\ncd"),
@@ -498,8 +500,9 @@ RunDesktop((lifetime, window) =>
         Eq(Encoding.UTF8.GetString(pastedFile.ReadAllBytes()), expected, "붙여넣기 후 파일에 블록 경계 저장");
         window.Model.LoadFixture();
         Eq(workspace.Editor.Doc.Text, pasted.Text, "저장 전후에 각 문단의 글자 유지");
-        Eq(workspace.Editor.Doc.Blocks.Select(b => (b.Kind, b.Language, b.Marker)).SequenceEqual(
-            pasted.Blocks.Select(b => (b.Kind, b.Language, b.Marker))), true, "저장 전후에 블록 종류와 언어, 목록 기호와 체크 상태 유지");
+        Eq(workspace.Editor.Doc.Blocks.Select(b => (b.Kind, b.Language, b.Marker, Containers.Shape(b))).SequenceEqual(
+            pasted.Blocks.Select(b => (b.Kind, b.Language, b.Marker, Containers.Shape(b)))), true,
+            "저장 전후에 블록 종류와 언어, 목록 기호와 체크 상태, 목록·인용 중첩 구조 유지");
     }
 
     foreach (string prefix in new[] { "", "## ", "- ", "4) ", "- [x] ", "> " })
