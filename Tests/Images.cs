@@ -352,15 +352,17 @@ static class Images
             var replacementFile = window.Native.StorageProvider!.TryGetFileFromPathAsync(Path.Combine(assets, "제주 바다.png"));
             Pump(() => replacementFile.IsCompleted);
             dialogs.Images = [replacementFile.Result!];
-            model.ImageCommand();
-            Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
-            modal = lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
-            Pump(() => modal.Preview != null);
-            var point = Center(modal.Get("ReplaceImage"));
-            modal.MouseMove(point);
-            modal.MouseDown(point);
-            modal.MouseUp(point);
-            Pump(() => !modal.Get("ApplyButton").IsDisabled && modal.Preview?.Size.Width == 180);
+            ImageDialog ReplaceImage()
+            {
+                model.ImageCommand();
+                Pump(() => lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Any());
+                var dialog = lifetime.Windows.Select(w => w.Content).OfType<ImageDialog>().Single();
+                Pump(() => dialog.Preview != null);
+                dialog.Click("ReplaceImage");
+                Pump(() => !dialog.Get("ApplyButton").IsDisabled && dialog.Preview?.Size.Width == 180);
+                return dialog;
+            }
+            modal = ReplaceImage();
             modal.Fill("Alt", "교체한 그림");
             modal.Input("Alt").Focus();
             modal.KeyDown(PhysicalKey.Enter, KeyModifiers.None);
@@ -369,6 +371,29 @@ static class Images
             Eq(model.Editor.Current.Content.OnlyImage?.Data.Length, bytes.Length, "교체한 파일 적용");
             model.Editor.Undo();
             Eq(model.Editor.Doc, previous, "한 번에 교체와 설명 편집 실행 취소");
+
+            foreach (string source in new[]
+            {
+                $"![대체]({photo} \"제목\")",
+                $"<img src=\"{photo}\" alt=\"대체\" width=\"90\" title=\"제목\">"
+            })
+            {
+                var titled = new MemoryFile("replace.md", source, Path.Combine(root.FullName, "replace.md"));
+                dialogs.NextOpen = titled;
+                model.LoadFixture();
+                Wait();
+                model.Editor.Select(0, 1);
+                ReplaceImage().Click("ApplyButton");
+                Wait();
+                model.Save();
+                Wait();
+                string saved = Encoding.UTF8.GetString(titled.ReadAllBytes());
+                Eq(saved, source.Replace(photo, "replace.assets/" + photo), "이미지 교체 후 경로만 바꾸고 제목과 설명, 너비 보존");
+                model.LoadFixture();
+                Wait();
+                Eq(model.Editor.Current.Content.OnlyImage?.Title, " \"제목\"", "교체한 이미지의 제목을 다시 읽음");
+            }
+
             // 기존 파일에만 sRGB 청크를 넣어 바이트가 다른 같은 그림의 재사용을 검증한다.
             var largeFile = Directory.GetFiles(assets).Single(path => Path.GetFileName(path) != "제주 바다.png");
             var originalPng = File.ReadAllBytes(largeFile);

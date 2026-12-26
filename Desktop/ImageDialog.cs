@@ -55,7 +55,13 @@ internal sealed class ImageDialog(DocumentImage image, string? directory, IDocum
         try
         {
             if (await dialogs.PickImages(false) is not [var file]) return;
-            draft = await ImageStore.Import(file);
+            var imported = await ImageStore.Import(file);
+            // 문서에 적힌 제목과 표시 속성은 그대로 두고 이미지 파일만 교체한다.
+            draft = draft with
+            {
+                Target = imported.Target, Data = imported.Data,
+                Directory = imported.Directory, DocumentName = imported.DocumentName
+            };
             if (!lifetime.IsCancellationRequested) await ShowPreview();
         }
         catch (Exception ex) { name = ex.Message; }
