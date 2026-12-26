@@ -20,7 +20,6 @@ public static partial class Markdown
         @"^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$");
     private static readonly Regex SetextUnderline = new(@"^ {0,3}(?:=+|-+)[ \t]*$");
     private static readonly Regex Underline = new(@"^(?:=+|(?:\|[ \t]*)?:?-[-:| \t]*)$");
-    private const string Escapable = @"\`*_~[]#>-+.!()|<&:=";
 
     private static readonly Regex BreakTag = new(@"\G<br[ \t]*/?>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex MarkTag = new(@"\G<(?<closing>/)?(?<name>strong|em|del)>");

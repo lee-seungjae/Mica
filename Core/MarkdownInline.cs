@@ -45,7 +45,8 @@ public static partial class Markdown
         // 원문에 직접 들어 있던 줄 바꿈 방지 공백과 코드 안의 글자는 변환 대상에서 뺀다.
         List<int>? entities = text.Contains(SpaceEntity, StringComparison.Ordinal) ? [] : null;
         var result = ParseInline(text, parent, depth, entities, 0, images, source);
-        if (parent.Link == null && text.Contains(@"\&", StringComparison.Ordinal))
+        if (parent.Link == null && (text.Contains('&') ||
+            result.Text.Contains("www.", StringComparison.Ordinal)))
             result = RestorePlainUrls(result);
         if (entities is not { Count: > 0 }) return result;
         var chars = result.Text.ToCharArray();
@@ -58,22 +59,31 @@ public static partial class Markdown
         return result with { Text = new string(chars) };
     }
 
-    // 문자 참조와 경계를 나누려고 저장한 링크는 다시 평문으로 편집한다.
-    // 표시 범위와 목적지가 자동 인식 결과와 정확히 같을 때만 서식을 걷어 낸다.
+    // 문자 참조와 경계를 나누려고 저장한 링크는 주소를 편집할 때 목적지도 함께 바뀌어야 한다.
     private static Rich RestorePlainUrls(Rich rich)
     {
         ImmutableArray<Ink>.Builder? styles = null;
         foreach (var (start, end, ink) in rich.Runs())
         {
-            if (ink.Target is not { Title: null } target || ink.Has(Mark.Code) ||
-                !target.AutoLink && !rich.Text.AsSpan(start).StartsWith("www.")) continue;
+            if (ink.Target is not { Title: null } target || ink.Has(Mark.Code)) continue;
+            bool www = rich.Text.AsSpan(start, end - start).StartsWith("www.");
+            if (!target.AutoLink && !www) continue;
             var plain = ink with { Target = null };
             int limit = end;
             while (limit < rich.Length && !char.IsWhiteSpace(rich.Text[limit]) && rich.Styles[limit] == plain) limit++;
-            if (limit == end || PlainUrl.At(rich.Text, start, limit) is not { TrailingReference: true } url ||
-                url.End != end || url.Address != target.Url || PlainUrl.WebAddress(url.Address) == null) continue;
+            if (PlainUrl.At(rich.Text, start, limit) is not { } url) continue;
+            // 직접 입력한 &copy;는 평문으로 돌아가도 주소와 분리된다. 이미 ©로 풀린 경우에는
+            // www. 주소도 꺾쇠 자동 링크처럼 표시 범위를 유지한다.
+            Ink replacement;
+            if ((url.TrailingReference || www && target.AutoLink) && url.End == end && url.Address == target.Url &&
+                PlainUrl.WebAddress(url.Address) != null)
+                replacement = plain;
+            else if (target is { Angled: true, AutoLink: false } && url.End > end &&
+                target.Url == "http://" + rich.Text[start..end])
+                replacement = ink with { Target = target with { AutoLink = true } };
+            else continue;
             styles ??= rich.Styles.ToBuilder();
-            for (int i = start; i < end; i++) styles[i] = plain;
+            for (int i = start; i < end; i++) styles[i] = replacement;
         }
         return styles == null ? rich : rich with { Styles = styles.ToImmutable() };
     }
@@ -86,7 +96,7 @@ public static partial class Markdown
         var value = new StringBuilder();
         var styles = ImmutableArray.CreateBuilder<Ink>();
         var scanner = new InlineScanner(text, inAlt);
-        int lineStart = 0;
+        int lineStart = 0, referenceBreakEnd = -1;
         Dictionary<int, InlinePair>? pairs = null;
         Stack<(InlinePair Pair, Ink Parent)>? active = null;
         void Add(Rich r) { value.Append(r.Text); styles.AddRange(r.Styles); }
@@ -146,11 +156,16 @@ public static partial class Markdown
             int limit = active is { Count: > 0 } ? active.Peek().Pair.Close : text.Length;
             if (!inAlt && parent.Link == null && PlainUrl.At(text, i, limit, source: true) is { } url)
             {
+                // 주소 뒤의 &copy;를 ©로 풀어도 클릭 범위가 늘어나지 않도록 원래 주소를 고정한다.
+                // www.는 꺾쇠 안에 스킴이 필요하므로 [www.…](<http://www.…>)로 보존한다.
+                var ink = parent;
+                if (url.TrailingReference && PlainUrl.WebAddress(url.Address) != null)
+                    ink = parent with { Target = ReadLinkTarget(ProtectReferences(url.Address), angled: c == 'w', autoLink: true) };
                 value.Append(text, i, url.LiteralEnd - i);
-                while (i < url.LiteralEnd) { styles.Add(parent); i++; }
+                while (i < url.LiteralEnd) { styles.Add(i < url.End ? ink : parent); i++; }
                 continue;
             }
-            if (c == '\\' && i + 1 < text.Length && Escapable.Contains(text[i + 1]))
+            if (EscapedPunctuation(text, i))
                 c = text[++i];
             else if (c == '<' && parent.Link == null && AutoLinkAt(text, i) is { } auto)
             {
@@ -178,16 +193,21 @@ public static partial class Markdown
                     continue;
                 }
             }
-            else if (c == '&' && text.AsSpan(i).StartsWith(TabEntity))
+            else if (c == '&' && LiteralHtml.Match(text, i) is { Success: true } reference)
             {
-                c = '\t';
-                i += TabEntity.Length - 1;
-            }
-            else if (c == '&' && text.AsSpan(i).StartsWith(SpaceEntity))
-            {
-                entities?.Add(offset + value.Length);
-                c = '\u00a0';
-                i += SpaceEntity.Length - 1;
+                // 원문에서 짝을 찾은 뒤 표시 글자만 추가한다. 복원한 별표나 역슬래시는 다시 해석하지 않는다.
+                if (reference.ValueSpan.SequenceEqual(SpaceEntity)) entities?.Add(offset + value.Length);
+                string decoded = DecodeReference(reference);
+                if (decoded is "\r" or "\n")
+                {
+                    // 문자 참조로 생긴 연속 개행은 HTML 문단 안에서 공백 한 칸으로 보인다.
+                    decoded = i == referenceBreakEnd ? "" : " ";
+                    referenceBreakEnd = i + reference.Length;
+                }
+                value.Append(decoded);
+                for (int j = 0; j < decoded.Length; j++) styles.Add(parent);
+                i += reference.Length;
+                continue;
             }
             else if (c == '<' && ReadImageTag(text, i, out int length, images) is { } htmlImage)
             {
@@ -377,8 +397,7 @@ public static partial class Markdown
         // 이스케이프, 자동 링크, 이미지 태그, 코드 안의 기호는 대괄호나 강조를 닫지 않는다.
         private int LiteralEnd(int start)
         {
-            if (text[start] == '\\' && start + 1 < text.Length && Escapable.Contains(text[start + 1]))
-                return start + 2;
+            if (EscapedPunctuation(text, start)) return start + 2;
             if (text[start] == '<')
             {
                 if (AutoLinkAt(text, start) is { } auto) return start + auto.SourceLength + 2;

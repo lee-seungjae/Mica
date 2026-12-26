@@ -185,10 +185,11 @@ static class Links
         const string url = "https://e.org/path?a=1";
         foreach (string raw in new[]
         {
-            url + "&copy; 끝", url + "&amp;!", url + "&bogus; 끝", url + "&copy;&amp; 끝",
+            url + "&copy; 끝", url + "&amp;!", url + "&bogus; 끝", url + "&copy;&amp; 끝", url + "&bogus;&copy; 끝",
             url + "&copy;* 끝", "(" + url + ")&copy; 끝", url + "&copy;=2&amp; 끝",
             "http://e.org/a_b&copy; 끝", "www.e.org/path_(x)&copy; 끝", "**www.e.org/a_b&copy;** 끝",
-            url + @"\&copy; 끝", url + @"\\&amp; 끝", url + "&copy; 와 www.e.org/p&amp; 끝"
+            url + @"\&copy; 끝", url + @"\\&amp; 끝", url + "&copy; 와 www.e.org/p&amp; 끝",
+            "www.e.org/a&semi; 끝", "www.e.org/a&nbsp; 끝"
         })
         {
             var original = Markdown.ReadFile(raw);
@@ -205,9 +206,13 @@ static class Links
                 editor = new Editor(Markdown.ReadFile(saved));
                 Eq(editor.Doc.Text, original.Text + new string('!', i + 1), $"재열기 후 URL과 문자 참조 유지 {raw}");
                 Eq(editor.Doc.Blocks[0].Content.Styles.Take(original.Text.Length)
-                    .SequenceEqual(original.Blocks[0].Content.Styles), true, "재열기 후에도 자동 링크는 평문으로 편집");
+                    .SequenceEqual(original.Blocks[0].Content.Styles), true, $"재열기 후에도 자동 링크의 범위와 주소 유지 {raw}");
             }
         }
+        var manual = new Editor(Markdown.ReadFile("[www.e.org](http://www.e.org)입니다"));
+        manual.Move(4);
+        manual.Insert("새");
+        Eq(manual.CurrentLink, "http://www.e.org", "일반 링크의 표시 글자를 편집해도 원래 주소 유지");
 
         foreach (string reference in new[] { "&copy;", "&nbsp;", "&amp;" })
         {
@@ -650,10 +655,16 @@ static class Links
             launched.Clear();
             string text = label + "&copy; 끝";
             open(text);
+            Eq(surface.Editor.Doc.Text, label + "© 끝", "주소 뒤의 문자 참조만 해석");
+            Click(At(label.Length - 1, 0.5), ctrl);
+            Click(At(label.Length, 0.5), ctrl);
+            Eq(launched.Single(), new Uri(label.StartsWith("www.") ? "http://" + label : label),
+                "처음 열 때부터 ©는 주소에서 제외");
+            launched.Clear();
             surface.Editor.Move(surface.Length);
             window.TextInput("!");
             open(Markdown.Write(surface.Editor.Doc));
-            Eq(surface.Editor.Doc.Text, text + "!", "주소 끝의 문자 참조가 편집 글자로 남음");
+            Eq(surface.Editor.Doc.Text, label + "© 끝!", "주소 뒤의 문자 참조를 본문 글자로 복원");
             Click(At(label.Length - 1, 0.5), ctrl);
             Click(At(label.Length, 0.5), ctrl);
             Eq(launched.Single(), new Uri(label.StartsWith("www.") ? "http://" + label : label),

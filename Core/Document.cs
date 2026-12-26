@@ -52,10 +52,10 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
     public Rich Tail(int start) => Slice(start, Length - start);
     public static Rich operator +(Rich a, Rich b) => new(a.Text + b.Text, a.Styles.AddRange(b.Styles));
 
-    // 꺾쇠 자동 링크는 표시 글자 자체가 목적지다. 유효한 주소로 고쳤을 때 이전 주소가 남지 않게 한다.
+    // 자동 링크는 표시 글자가 목적지다. www. 주소에만 생략된 스킴을 다시 붙인다.
     internal Rich UpdateAutoLinks()
     {
-        if (!Text.Contains("://", StringComparison.Ordinal)) return this;
+        if (!Text.Contains("://", StringComparison.Ordinal) && !Text.Contains("www.", StringComparison.Ordinal)) return this;
         ImmutableArray<Ink>.Builder? updated = null;
         for (int i = 0; i < Length;)
         {
@@ -64,9 +64,11 @@ public sealed record Rich(string Text, ImmutableArray<Ink> Styles)
             while (i < Length && Styles[i].SharesTarget(target)) i++;
             if (Text.AsSpan(start, i - start).SequenceEqual(target.Url)) continue;
             string label = Text[start..i];
+            if (label.StartsWith("www.", StringComparison.Ordinal)) label = "http://" + label;
+            if (label == target.Url) continue;
             if (PlainUrl.WebAddress(label) == null) continue;
             updated ??= Styles.ToBuilder();
-            var replacement = new LinkTarget(label, AutoLink: true);
+            var replacement = new LinkTarget(label, Angled: target.Angled, AutoLink: true);
             for (int j = start; j < i; j++) updated[j] = Styles[j] with { Target = replacement };
         }
         return updated == null ? this : this with { Styles = updated.ToImmutable() };

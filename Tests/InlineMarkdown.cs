@@ -43,9 +43,63 @@ internal static class InlineMarkdown
         Check(665, "`code  \nspan`", ("code   span", Code));
         Check(666, "`code\\\nspan`", ("code\\ span", Code));
 
+        References();
         Boundaries();
         PreserveSource();
         MultilineDestination();
+    }
+
+    private static void References()
+    {
+        const string punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+        Check(308, string.Concat(punctuation.Select(c => "\\" + c)), (punctuation, Plain));
+        Check(309, @"\→\A\a\ \3\φ\«", (@"\→\A\a\ \3\φ\«", Plain));
+        Check(321, "&nbsp; &amp; &copy; &AElig; &Dcaron;\n&frac34; &HilbertSpace; &DifferentialD;\n" +
+            "&ClockwiseContourIntegral; &ngE;", ("  & © Æ Ď ¾ ℋ ⅆ ∲ ≧\u0338", Plain));
+        Check(322, "&#35; &#1234; &#992; &#0;", ("# Ӓ Ϡ �", Plain));
+        Check(323, "&#X22; &#XD06; &#xcab;", ("\" ആ ಫ", Plain));
+        Check(333, "&#42;foo&#42;\n*foo*", ("*foo* ", Plain), ("foo", Italic));
+        var list = Markdown.ReadFile("&#42; foo\n\n* foo");
+        Eq((list.Blocks[0].Kind, list.Blocks[0].Text, list.Blocks[1].Kind, list.Blocks[1].Text),
+            (Kind.Body, "* foo", Kind.Bullet, "foo"), "GFM 334 문자 참조로 쓴 별표는 목록을 시작하지 않음");
+        Check(335, "foo&#10;&#10;bar", ("foo bar", Plain));
+        Check(337, "[a](url &quot;tit&quot;)", ("[a](url \"tit\")", Plain));
+
+        Check(50, @"저자 &amp; 편집자 &#35;1 가격은 \$5", ("저자 & 편집자 #1 가격은 $5", Plain));
+        Check(50, @"&amp;copy; &#92;*가* \&amp; &lt;br&gt; &#91;나&#93;(a)",
+            ("&copy; \\", Plain), ("가", Italic), (" &amp; <br> [나](a)", Plain));
+        Check(50, "**&Afr;&#x1F44B;&ngE;**", ("𝔄👋≧\u0338", Bold));
+        Check(50, "가&#13;&#10;&NewLine;나", ("가 나", Plain));
+        Check(50, "&#0; &#xD800; &#1114112; &amp;#42;", ("� � � &#42;", Plain));
+        Check(50, @"A\한\1\。 \&copy; \\&copy;", (@"A\한\1\。 &copy; \©", Plain));
+        const string invalid = "&notAnEntity; &amp &#; &#x; &#12345678; &#x1234567;";
+        Check(50, invalid, (invalid, Plain));
+        const string code = @"&amp; &#35; \$5";
+        Check(50, "`" + code + "`", (code, Code));
+        Eq(Markdown.ReadFile("```\n" + code + "\n```").Text, code, "코드 블록의 문자 참조와 역슬래시 보존");
+
+        const string first = "저자 &amp; 편집자 &#35;1\r\n\r\n";
+        var file = new Editor(Markdown.ReadFile(first + @"가격은 \$5"));
+        file.Move(file.Doc.Text.Length);
+        file.Insert("!");
+        Eq(Markdown.Write(file.Doc), first + "가격은 $5!", "수정한 문단만 표시 글자로 다시 저장");
+        file.Move(2);
+        file.Insert("들");
+        Eq(Markdown.Write(file.Doc), "저자들 & 편집자 #1\r\n\r\n가격은 $5!", "문자 참조를 중복 보호하지 않음");
+        file.Undo();
+        Eq(Markdown.Write(file.Doc), first + "가격은 $5!", "실행 취소로 첫 문단의 문자 참조 원문 복원");
+
+        var editor = Type("&amp; &#35; &#x2a;");
+        for (int i = 0; i < 3; i++)
+        {
+            string suffix = new('!', i);
+            string saved = Markdown.Write(editor.Doc);
+            Eq(saved, @"\&amp; \&#35; \&#x2a;" + suffix, "직접 입력한 문자 참조는 한 번만 보호");
+            editor = new Editor(Markdown.ReadFile(saved));
+            Eq(editor.Doc.Text, "&amp; &#35; &#x2a;" + suffix, "직접 입력한 문자 참조를 그대로 복원");
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!");
+        }
     }
 
     private static void Boundaries()
