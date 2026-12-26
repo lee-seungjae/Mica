@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using System.Net;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -47,10 +47,21 @@ public static partial class Markdown
     internal static bool EscapesLiteral(string text, int i) =>
         text[i] is '<' or '&' && (LiteralHtml.IsMatch(text, i) || AutoLinkAt(text, i) != null);
 
+    // LinkReference가 자릿수와 진법을 검사한다. GFM에서는 0과 유효하지 않은 코드 포인트를 대체한다.
+    private static string DecodeReference(Match match)
+    {
+        var value = match.ValueSpan;
+        if (value[1] != '#') return HtmlEntities.Lookup(match.Value) ?? match.Value;
+        bool hex = value[2] is 'x' or 'X';
+        int code = int.Parse(value[(hex ? 3 : 2)..^1], hex ? NumberStyles.HexNumber : NumberStyles.None,
+            CultureInfo.InvariantCulture);
+        return code != 0 && Rune.TryCreate(code, out var rune) ? rune.ToString() : "\uFFFD";
+    }
+
     // 마크다운의 링크 목적지에서만 문자 참조를 한 번 푼다. 표시 글자만 바꾸면 원래 표기를 쓴다.
     private static LinkTarget ReadLinkTarget(string raw, string? title = null, bool angled = false, bool autoLink = false)
     {
-        string url = raw.Contains('&') ? LinkReference.Replace(raw, m => WebUtility.HtmlDecode(m.Value)) : raw;
+        string url = raw.Contains('&') ? LinkReference.Replace(raw, DecodeReference) : raw;
         return new(url, title, angled, autoLink, url == raw ? null : raw);
     }
 
@@ -60,7 +71,7 @@ public static partial class Markdown
         if (target.SourceUrl != null) return target.SourceUrl;
         if (!target.Url.Contains('&')) return target.Url;
         return LinkReference.Replace(target.Url, m =>
-            WebUtility.HtmlDecode(m.Value) == m.Value ? m.Value : "&amp;" + m.Value[1..]);
+            DecodeReference(m) == m.Value ? m.Value : "&amp;" + m.Value[1..]);
     }
 
     // 꺾쇠 안에서는 문장 부호도 주소에 포함되므로 평문 URL의 끝을 추정하지 않는다.

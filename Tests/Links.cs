@@ -37,6 +37,8 @@ static class Links
 
         foreach (var (text, expected) in new[]
         {
+            ("https://e", "https://e"),
+            ("https://localhost/path", "https://localhost/path"),
             ("\"https://e.org\"라고 적었다", "https://e.org\"라고"),
             ("\"https://e.org\" 라고 적었다", "https://e.org"),
             ("https://e.org>바로", "https://e.org>바로"),
@@ -243,6 +245,20 @@ static class Links
             ("&amp;b=2", "&amp;amp;b=2", "&b=2"),
             ("&amp;copy;=2", "&amp;amp;copy;=2", "&copy;=2"),
             ("&notin;=2", "&amp;notin;=2", "∉=2"),
+            ("&Tab;", "&amp;Tab;", "\t"),
+            ("&NewLine;", "&amp;NewLine;", "\n"),
+            ("&lang;", "&amp;lang;", "\u27E8"),
+            ("&ngE;", "&amp;ngE;", "\u2267\u0338"),
+            ("&Afr;", "&amp;Afr;", "\U0001D504"),
+            ("&CounterClockwiseContourIntegral;", "&amp;CounterClockwiseContourIntegral;", "∳"),
+            ("&tab;", "&tab;", "&tab;"),
+            ("&Tab", "&Tab", "&Tab"),
+            ("&#0;", "&amp;#0;", "\uFFFD"),
+            ("&#X0;", "&amp;#X0;", "\uFFFD"),
+            ("&#xD800;", "&amp;#xD800;", "\uFFFD"),
+            ("&#1114112;", "&amp;#1114112;", "\uFFFD"),
+            ("&#9;", "&amp;#9;", "\t"),
+            ("&#x80;", "&amp;#x80;", "\u0080"),
             ("&#169;=2", "&amp;#169;=2", "©=2"),
             ("&#x1F44B;=2", "&amp;#x1F44B;=2", "👋=2"),
             ("&b=2", "&b=2", "&b=2"),
@@ -266,6 +282,8 @@ static class Links
             string raw = $"[연결]({prefix}{literal})";
             var existing = new Editor(Markdown.ReadFile(raw));
             Eq(existing.CurrentLink, prefix + decoded, $"기존 마크다운의 주소는 한 번만 해석 {literal}");
+            if (decoded.Any(char.IsControl))
+                Eq(LinkAddress.Parse(existing.CurrentLink!) == null, true, "제어 문자로 풀린 주소 열기 차단");
             Eq(Markdown.Write(existing.Doc), raw, "수정하지 않은 원문 보존");
             existing.Move(1);
             existing.Insert("글");
