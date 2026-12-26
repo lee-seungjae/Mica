@@ -1132,7 +1132,7 @@ public static partial class Markdown
             {
                 foreach (var url in PlainUrl.Find(rich.Text, start, end))
                 {
-                    if (!url.TrailingReference || PlainUrl.WebAddress(url.Address) == null) continue;
+                    if (!url.TrailingReference || !url.CanWrap) continue;
                     if (cursor < url.Start) yield return (cursor, url.Start, ink);
                     bool auto = rich.Text.AsSpan(url.Start, url.End - url.Start).SequenceEqual(url.Address);
                     yield return (url.Start, url.End, ink with { Target = new(url.Address, AutoLink: auto) });
@@ -1141,6 +1141,16 @@ public static partial class Markdown
             }
             if (cursor < end) yield return (cursor, end, ink);
         }
+    }
+
+    // 주소 뒤의 문장 부호에 서식 기호나 역슬래시가 붙으면 다시 읽을 때 주소가 그 기호까지 삼킨다.
+    private static bool CanWritePlainUrl(PlainUrl url, Rich rich, int limit)
+    {
+        if (url.SplitByStyle || url.TrailingReference) return false;
+        if (url.LiteralEnd != limit) return true;
+        for (int i = limit; i < rich.Length && !char.IsWhiteSpace(rich.Text[i]); i++)
+            if (rich.Styles[i] != default || rich.Text[i] is '*' or '_' or '~') return false;
+        return true;
     }
 
     // 안쪽 서식이 시작되거나 끝나도 공통으로 이어지는 바깥쪽 서식은 닫지 않는다.
@@ -1249,11 +1259,11 @@ public static partial class Markdown
                 for (int i = 0; i < s.Length; i++)
                 {
                     char c = s[i];
-                    if (ink.Link == null && PlainUrl.At(rich.Text, a + i, z) is { } address)
+                    if (ink.Link == null && PlainUrl.At(rich.Text, a + i, z, runStart: a) is { } address)
                     {
-                        if (address.SplitByStyle || address.TrailingReference)
+                        if (!CanWritePlainUrl(address, rich, z))
                         {
-                            // 서식으로 끊기거나 열 수 없는 주소는 자동 링크의 시작만 막고 글자를 보존한다.
+                            // 서식으로 끊기거나 꺾쇠로 감쌀 수 없는 주소는 자동 링크의 시작만 막고 글자를 보존한다.
                             int separator = s.IndexOfAny([':', '.'], i);
                             output.Append(s, i, separator - i).Append('\\').Append(s[separator]);
                             i = separator;

@@ -180,6 +180,121 @@ static class Links
         }
     }
 
+    private static void PlainUrlEdits()
+    {
+        // #56. 열 수 없는 주소여도 중간의 기호는 GitHub처럼 글자 그대로 표시한다.
+        const string original = "새 문단 https://example.org 자동링크";
+        foreach (string replacement in new[] { "**굵게**", "*", "[내용]", "[ ]", "~~취소~~", "`코드`", @"\*", @"\\[" })
+        {
+            string expected = original.Replace("a", replacement);
+            var replace = new Editor(Markdown.ReadFile(original));
+            replace.ReplaceMatches(new(replace.Doc, "a"), replacement);
+            var typed = new Editor(Markdown.ReadFile(original.Replace("a", "")));
+            typed.Move(original.IndexOf('a'));
+            foreach (char c in replacement) typed.Insert(c.ToString());
+            foreach (var editor in new[] { replace, typed })
+            {
+                Eq(editor.Doc.Text, expected, $"주소 안의 마크다운 기호를 글자로 입력 {replacement}");
+                var url = PlainUrl.Find(editor.Doc.Text, 0, editor.Doc.Text.Length).Single();
+                string address = "https://ex" + replacement + "mple.org";
+                Eq(url.Address, address.Split(' ')[0], "공백 전까지 원래 주소 유지");
+                Eq(LinkAddress.Parse(url.Address), null, "실행할 수 없는 호스트는 전체 주소로 검사해 차단");
+                string saved = Markdown.Write(editor.Doc);
+                Eq(Markdown.ReadFile(saved).Text, expected, $"주소 기호를 다시 열 때 역슬래시 추가 방지 {replacement}");
+                if (!replacement.Contains(' ')) Eq(saved, expected, "주소에 마크다운 이스케이프를 넣지 않음");
+            }
+        }
+        foreach (string text in new[] { "www.ex*ample.org", "www.e.org&copy;끝", "http://e[제주].org",
+            "https://localhost/a*b", @"https://example.org/a\\b", "https://ex**굵게**mple.org&copy;끝" })
+        {
+            var editor = new Editor(Markdown.ReadFile(text));
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!");
+            Eq(Markdown.Write(editor.Doc), text + "!", "평문 주소 중간 기호와 역슬래시 보존 " + text);
+            Eq(Markdown.ReadFile(Markdown.Write(editor.Doc)).Text, editor.Doc.Text, "재열기 후 주소 유지");
+        }
+        foreach (string text in new[] { "Ahttps://example.org", "앞www.example.org", "https://*abc.org",
+            "https://foo_bar.org", "www.example.o_rg", "https://.org" })
+            Eq(PlainUrl.Find(text, 0, text.Length).Any(), false, "경계나 호스트가 잘못된 주소 제외 " + text);
+        const string subdomain = "https://foo_bar.example.org/path";
+        Eq(PlainUrl.Find(subdomain, 0, subdomain.Length).Single().Address, subdomain, "하위 도메인의 밑줄 허용");
+
+        foreach (string raw in new[] { "X**https://example.org/a**", "앞**www.example.org/a**" })
+        {
+            var editor = new Editor(Markdown.ReadFile(raw));
+            editor.Move(editor.Doc.Text.IndexOf("example", StringComparison.Ordinal) + 2);
+            foreach (char c in "**굵게**") editor.Insert(c.ToString());
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!", false);
+            Eq(Markdown.Write(editor.Doc), raw.Replace("example", "ex**굵게**ample") + "!",
+                "주소 안의 별표 단축키와 주소 밖 느낌표의 서식 구분");
+            Eq(Markdown.ReadFile(Markdown.Write(editor.Doc)).Text, editor.Doc.Text, "서식 있는 주소 중간 기호 유지");
+        }
+
+        foreach (string url in new[] { "https://example.org/a&#169;", "www.ex*mple.org" })
+        foreach (string suffix in new[] { "!", "*", "_", "~" })
+        foreach (bool styleUrl in new[] { true, false })
+        {
+            var editor = new Editor(Markdown.ReadFile(url + suffix));
+            if (styleUrl) editor.Select(0, url.Length);
+            else editor.Select(url.Length, url.Length + 1);
+            editor.Toggle(Mark.Bold);
+            var reopened = Markdown.ReadFile(Markdown.Write(editor.Doc)).Blocks.Single();
+            Eq(reopened.Text, editor.Doc.Text, $"주소와 서식이 다른 문장 부호 보존 {url} {suffix} {styleUrl}");
+            Eq(reopened.Content.Styles.SequenceEqual(editor.Current.Content.Styles), true, "주소와 문장 부호의 서식 유지");
+        }
+
+        foreach (string url in new[] { "https://ex*mple.org", "www.ex[내용]mple.org" })
+        {
+            var editor = new Editor(Markdown.ReadFile(url + "&copy;"));
+            editor.Move(editor.Doc.Text.Length);
+            editor.Insert("!");
+            var reopened = Markdown.ReadFile(Markdown.Write(editor.Doc)).Blocks.Single();
+            Eq(reopened.Text, url + "©!", "특수문자 호스트 뒤의 문자 참조는 주소 밖에서 처리");
+            Eq(reopened.Content.Styles[url.Length - 1].Link, url.StartsWith("www.") ? "http://" + url : url,
+                "특수문자 호스트의 마지막 글자까지 링크 유지");
+            Eq(reopened.Content.Styles[url.Length].Link, null, "주소 다음의 ©는 링크에서 제외");
+        }
+
+        // 이전 버전에서 문자 참조 앞의 주소만 링크로 저장했던 형식도 다시 편집한다.
+        foreach (string marker in new[] { "**", "_", "~~" })
+        foreach (string prefix in new[] { "https://", "www." })
+        foreach (string suffix in new[] { "&copy;", "&#169;", "&#xA9;", @"\&copy;" })
+        {
+            string url = prefix + "example.org/a";
+            string address = prefix == "www." ? "http://" + url : url;
+            string oldLink = prefix == "www." ? $"[{url}]({address})" : $"<{url}>";
+            string raw = marker + (suffix.StartsWith('\\') ? oldLink : url) + suffix + marker;
+            var editor = new Editor(Markdown.ReadFile(raw));
+            editor.Move(editor.Doc.Text.IndexOf("/a", StringComparison.Ordinal) + 1);
+            editor.Insert("x", false);
+            string text = editor.Doc.Text;
+            for (int i = 0; i < 5; i++)
+            {
+                string saved = Markdown.Write(editor.Doc);
+                Eq(saved.Count(c => c == '\\'), raw.Count(c => c == '\\'), $"역슬래시 누적 방지 {raw} {i}");
+                editor = new Editor(Markdown.ReadFile(saved));
+                Eq(editor.Doc.Text, new string('X', i) + text, $"서식 있는 주소 앞 편집 후 글자 유지 {raw} {i}");
+                Eq(editor.Current.Content.Styles[i].Marks, marker switch
+                {
+                    "**" => Mark.Bold, "_" => Mark.Italic, _ => Mark.Strike
+                }, $"주소 서식 유지 {raw} {i}");
+                editor.Move(0);
+                editor.Insert("X", false);
+            }
+        }
+        var cell = new Editor(Markdown.ReadFile("| 주소 |\n| --- |\n| **www.example.org/a&#169;** |"));
+        for (int i = 1; i <= 3; i++)
+        {
+            cell.Move(cell.Doc.Start(1));
+            cell.Insert("앞", false);
+            string saved = Markdown.Write(cell.Doc);
+            Eq(saved.Contains('\\'), false, "표 셀의 서식 있는 URL에 역슬래시 추가 방지");
+            cell = new Editor(Markdown.ReadFile(saved));
+            Eq(cell.Doc.Blocks[1].Text, new string('앞', i) + "www.example.org/a&#169;", "표 셀 안의 숫자 참조 유지");
+        }
+    }
+
     private static void PlainUrlReferences()
     {
         const string url = "https://e.org/path?a=1";
@@ -417,6 +532,7 @@ static class Links
     public static void Model()
     {
         PlainAddresses();
+        PlainUrlEdits();
         PlainUrlReferences();
         AutoLinkBoundaries();
         AngleLinks();
@@ -757,6 +873,28 @@ static class Links
         open(@"<https://example.org/a\*>");
         Click(At(surface.Length - 1, 0.8), ctrl);
         Eq(launched.Single().OriginalString, "https://example.org/a%5C*", "마지막 별표까지 클릭하고 역슬래시는 인코딩");
+
+        launched.Clear();
+        open("새 문단 https://example.org 자동링크");
+        surface.Editor.ReplaceMatches(new(surface.Editor.Doc, "a"), "**굵게**");
+        const string unusual = "https://ex**굵게**mple.org";
+        for (int i = 0; i < 2; i++)
+        {
+            int index = surface.Editor.Doc.Text.IndexOf("굵게", StringComparison.Ordinal);
+            window.MouseMove(At(index, 0.5), ctrl);
+            Eq((surface.Cursor, window.Model.Message.EndsWith(unusual, StringComparison.Ordinal)), ("pointer", true),
+                "저장 전후에 특수문자까지 전체 주소로 표시");
+            Click(At(index, 0.5), ctrl);
+            Eq(launched.Count, 0, "호스트의 기호 앞까지만 잘라 브라우저를 열지 않음");
+            if (i == 0) open(Markdown.Write(surface.Editor.Doc));
+        }
+        open("**https://example.org/a&#169;**");
+        surface.Editor.Move(0);
+        window.TextInput("X");
+        open(Markdown.Write(surface.Editor.Doc));
+        Click(At(surface.Length - 2, 0.5), ctrl);
+        Click(At(surface.Length - 1, 0.5), ctrl);
+        Eq(launched.Single().OriginalString, "https://example.org/a&#169", "서식 앞을 편집해도 마지막 세미콜론만 주소에서 제외");
 
         launched.Clear();
         open("");

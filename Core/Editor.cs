@@ -803,16 +803,22 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
         // 주소 안의 별표 등이 뒤 문장의 여는 기호로 잡히지 않게 단축키 검사에서만 가린다.
         // 주소 바깥에 직접 친 닫는 기호와 글자 위치는 그대로 둔다.
         char[]? masked = null;
-        for (int i = 0; i < at; i++)
-            if (text[i] is '*' or '_' or '~' or '`' && value.Styles[i].Target is { AutoLink: true })
-                (masked ??= text.ToCharArray())[i] = 'x';
-        foreach (var url in PlainUrl.Find(text, 0, text.Length))
+        void Mask(int start, int end)
         {
-            if (url.Start >= at) break;
-            if (at <= url.End && text[at - 1] != '`') return null;
-            int end = at > url.LiteralEnd ? url.LiteralEnd : Math.Min(url.End, at - 1);
-            for (int i = url.Start; i < end; i++)
+            for (int i = start; i < end; i++)
                 if (text[i] is '*' or '_' or '~' or '`') (masked ??= text.ToCharArray())[i] = 'x';
+        }
+        foreach (var (start, end, ink) in value.Runs())
+        {
+            if (start >= at) break;
+            if (ink.Target is { AutoLink: true }) Mask(start, Math.Min(end, at));
+            if (ink.HasLinkSyntax || ink.Image != null || ink.Has(Mark.Code)) continue;
+            foreach (var url in PlainUrl.Find(text, start, end))
+            {
+                if (url.Start >= at) break;
+                if (at <= url.End && text[at - 1] != '`') return null;
+                Mask(url.Start, at > url.LiteralEnd ? url.LiteralEnd : Math.Min(url.End, at - 1));
+            }
         }
         if (masked != null) text = new string(masked);
 

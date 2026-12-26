@@ -11,6 +11,9 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
     internal bool TrailingReference { get; init; }
     public bool TrailingEscape { get; init; }
 
+    // 문자 참조와 구분하려고 꺾쇠로 감쌀 때 주소가 끊기거나 역슬래시가 %5C로 바뀌면 안 된다.
+    internal bool CanWrap => !Address.AsSpan().ContainsAny('<', '>', '\\');
+
     // GFM §6.8의 꺾쇠 안에서는 등록되지 않은 스킴이나 역슬래시도 허용한다.
     private static readonly Regex AbsoluteUri = new(@"\A[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^\x00-\x20\x7f<>]*\z");
     private const string DomainLabel = @"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?";
@@ -56,9 +59,10 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
 
     public static IEnumerable<PlainUrl> Find(string text, int start, int end)
     {
+        int runStart = start;
         for (int i = start; i < end; i++)
         {
-            var found = text[i] == '@' ? EmailAt(text, start, i, end) : At(text, i, end);
+            var found = text[i] == '@' ? EmailAt(text, start, i, end) : At(text, i, end, runStart: runStart);
             if (found is not { } url) continue;
             if (!url.SplitByStyle) yield return url;
             i = url.LiteralEnd - 1;
@@ -114,7 +118,32 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
         return new(start, end, address) { LiteralEnd = literalEnd };
     }
 
-    internal static PlainUrl? At(string text, int start, int limit, bool source = false)
+    // GFM §6.9. 호스트가 시작되면 뒤의 구두점도 주소에 포함될 수 있다.
+    // 도메인 마지막 두 부분에는 밑줄을 허용하지 않는다. 실제 열기는 WebAddress에서 검사한다.
+    private static bool HasDomain(string text, int start, int end)
+    {
+        if (start >= end || Markdown.EmphasisBoundary(text, start)) return false;
+        bool previous = false, current = false;
+        for (int i = start + 1; i < end; i++)
+        {
+            if (text[i] == '\\' && i + 1 < end) i++;
+            if (text[i] == '_') current = true;
+            else if (text[i] == '.') (previous, current) = (current, false);
+            else if (text[i] != '-' && Markdown.EmphasisBoundary(text, i)) break;
+        }
+        return !previous && !current;
+    }
+
+    private static bool TrailingPunctuation(char c) => c is '.' or ',' or ':' or '!' or '?' or '\'' or '"' or '*' or '_' or '~';
+
+    // 주소 뒤에 서식이 다른 문장 부호만 붙었으면 주소 중간을 나눈 것이 아니다.
+    private static bool ContinuesAfter(string text, int limit)
+    {
+        while (limit < text.Length && TrailingPunctuation(text[limit])) limit++;
+        return limit < text.Length && !char.IsWhiteSpace(text[limit]);
+    }
+
+    internal static PlainUrl? At(string text, int start, int limit, bool source = false, int runStart = 0)
     {
         if (text[start] is not ('h' or 'H' or 'w')) return null;
         var rest = text.AsSpan(start, limit - start);
@@ -123,7 +152,8 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
             rest.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "https://".Length :
             rest.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "http://".Length : 0;
         if (prefix == 0) return null;
-        if (start > 0)
+        // 서식이 시작되는 자리에는 원문에 여는 기호가 있다. 그 앞의 본문 글자는 주소와 붙어 있지 않다.
+        if (start > runStart)
         {
             char prev = text[start - 1];
             if (www && !char.IsWhiteSpace(prev) && prev is not ('(' or '*' or '_' or '~')) return null;
@@ -131,7 +161,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
         }
 
         // <주소>로 감싼 경우에만 >가 경계다. 평문에서는 따옴표나 > 뒤의 글자도 주소에 포함된다.
-        bool angled = !www && start > 0 && text[start - 1] == '<';
+        bool angled = !www && start > runStart && text[start - 1] == '<';
         int end = start + prefix, balance = 0;
         for (; end < limit; end++)
         {
@@ -163,17 +193,12 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
                     continue;
                 }
             }
-            else if (c is not ('.' or ',' or ':' or '!' or '?' or '\'' or '"' or '*' or '_' or '~')) break;
+            else if (!TrailingPunctuation(c)) break;
             end--;
         }
-        if (end <= start + prefix) return null;
+        if (literalEnd <= start + prefix || !HasDomain(text, www ? start : start + prefix, end)) return null;
         string address = text[start..end];
         if (www) address = "http://" + address;
-        // 표시 범위에 주소로 열 수 없는 문자가 섞여도 앞의 호스트가 유효하면 밑줄을 유지한다.
-        // 실제로 열 때는 생략 없이 전체 주소를 검사한다.
-        int suffix = address.AsSpan().IndexOfAny("\"'>\\");
-        string candidate = suffix < 0 ? address : address[..suffix];
-        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri) || uri.Host.Length == 0) return null;
         if (escape) address += "\\";
         // 서식을 직접 지정해 도중에 끊긴 주소는 일부만 클릭 대상으로 만들지 않는다.
         return new(start, end, address)
@@ -181,7 +206,7 @@ public readonly record struct PlainUrl(int Start, int End, string Address)
             LiteralEnd = literalEnd,
             TrailingReference = trailingReference,
             TrailingEscape = escape,
-            SplitByStyle = literalEnd == limit && limit < text.Length && !char.IsWhiteSpace(text[limit])
+            SplitByStyle = !source && literalEnd == limit && ContinuesAfter(text, limit)
         };
     }
 }

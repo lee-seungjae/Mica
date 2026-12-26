@@ -78,12 +78,13 @@ public static partial class Markdown
             var plain = ink with { Target = null };
             int limit = end;
             while (limit < rich.Length && !char.IsWhiteSpace(rich.Text[limit]) && rich.Styles[limit] == plain) limit++;
-            if (PlainUrl.At(rich.Text, start, limit) is not { } url) continue;
+            // 링크 서식을 벗긴 뒤에도 앞 글자와 서식이 다르면 새 구간에서 주소가 시작한다.
+            int runStart = start > 0 && rich.Styles[start - 1] == plain ? 0 : start;
+            if (PlainUrl.At(rich.Text, start, limit, runStart: runStart) is not { } url) continue;
             // 직접 입력한 &copy;는 평문으로 돌아가도 주소와 분리된다. 이미 ©로 풀린 경우에는
             // www. 주소도 꺾쇠 자동 링크처럼 표시 범위를 유지한다.
             Ink replacement;
-            if ((url.TrailingReference || www && target.AutoLink) && url.End == end && url.Address == target.Url &&
-                PlainUrl.WebAddress(url.Address) != null)
+            if ((url.TrailingReference || www && target.AutoLink) && url.End == end && url.Address == target.Url && url.CanWrap)
                 replacement = plain;
             else if (target is { Angled: true, AutoLink: false } && url.End > end &&
                 target.Url == "http://" + rich.Text[start..end])
@@ -173,7 +174,7 @@ public static partial class Markdown
                 // 주소 뒤의 &copy;를 ©로 풀어도 클릭 범위가 늘어나지 않도록 원래 주소를 고정한다.
                 // www.는 꺾쇠 안에 스킴이 필요하므로 [www.…](<http://www.…>)로 보존한다.
                 var ink = parent;
-                if (url.TrailingReference && PlainUrl.WebAddress(url.Address) != null)
+                if (url.TrailingReference && url.CanWrap)
                     ink = parent with { Target = ReadLinkTarget(ProtectReferences(url.Address), angled: c == 'w', autoLink: true) };
                 value.Append(text, i, url.LiteralEnd - i);
                 while (i < url.LiteralEnd) { styles.Add(i < url.End ? ink : parent); i++; }
