@@ -69,12 +69,18 @@ internal sealed partial class MainWindow
     private void PositionTooltip()
     {
         if (tooltip is not { } tip || Find("ToolbarTooltip") is not { } box) return;
-        // 글꼴과 단축키에 따라 달라지는 실제 너비로 버튼 중앙에 맞춘다.
         var anchor = tip.Anchor.GetBoundingClientRect();
+        // 버튼 모서리에서도 손 모양 포인터가 첫 글자를 덮지 않도록 두 축에 여백을 둔다.
+        const float gap = 6, margin = 8;
+        float right = Root!.ViewportSize.Width - margin - (anchor.Right + gap);
+        float left = anchor.Left - gap - margin;
+        // 어느 쪽에도 한 줄로 들어가지 않으면 넓은 쪽에서 줄을 바꾼다.
+        float limit = MathF.Floor(Math.Max(right, left));
+        box.SetStyleOverride("max-width", FormattableString.Invariant($"{limit}px"));
         float width = box.GetBoundingClientRect().Width;
-        float x = Math.Clamp(anchor.Center.X - width / 2, 8, Math.Max(8, Root!.ViewportSize.Width - width - 8));
+        float x = width <= right || right >= left ? anchor.Right + gap : anchor.Left - gap - width;
         // 창을 좁혀도 직전 위치가 다음 너비 측정에 영향을 주지 않게 그릴 위치만 옮긴다.
-        box.SetStyleOverride("transform", FormattableString.Invariant($"translate({MathF.Round(x)}px,{anchor.Bottom + 6}px)"));
+        box.SetStyleOverride("transform", FormattableString.Invariant($"translate({MathF.Round(x)}px,{anchor.Bottom + gap}px)"));
     }
 
     private Button Tool(string id, string hint, Action run, bool enabled = true, bool active = false)

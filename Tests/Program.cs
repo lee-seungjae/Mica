@@ -136,8 +136,11 @@ RunDesktop((lifetime, window) =>
         Eq(tip.TextContent, "굵게   Ctrl+B", "굵게 버튼의 기능과 단축키 표시");
         Eq(window.Get("StatusLabel").TextContent, status, "툴팁을 읽는 동안 저장 상태 유지");
         var bounds = tip.GetBoundingClientRect();
-        Eq(Math.Abs(bounds.Center.X - bold.X) <= 1 && bounds.Top >= window.Get("BoldButton").GetBoundingClientRect().Bottom,
-            true, $"배율 {scale}에서 버튼 아래 중앙에 툴팁 배치");
+        var anchor = window.Get("BoldButton").GetBoundingClientRect();
+        Eq(Math.Abs(bounds.Left - anchor.Right - 6) <= 1 && Math.Abs(bounds.Top - anchor.Bottom - 6) <= 1,
+            true, $"배율 {scale}에서 굵게 버튼 오른쪽 아래에 툴팁 배치");
+        window.MouseMove(new Point(anchor.Right - 2, anchor.Bottom - 2));
+        Eq(tip.GetBoundingClientRect(), bounds, "버튼 안에서 포인터를 움직여도 툴팁 위치 고정");
         Eq(Targets(workspace.Element!, bounds.Center), true, "툴팁 위치의 클릭은 본문에 전달");
         ClickAt(subtitle);
         Eq(workspace.Editor.Caret, workspace.Editor.Doc.Start(1) + 2, "place caret in subtitle");
@@ -601,7 +604,8 @@ RunDesktop((lifetime, window) =>
     Eq(spacingTip.TextContent.Contains("문단") && spacingTip.TextContent == SpacingButton().AriaLabel,
         true, "필수 간격의 이유를 비활성화된 버튼에서 안내");
     var spacingBounds = spacingTip.GetBoundingClientRect();
-    Eq(spacingBounds.Left >= 7 && spacingBounds.Right <= 553, true, "긴 목록 간격 설명을 좁은 창 안에 배치");
+    Eq(spacingBounds.Left >= 7 && Math.Abs(SpacingButton().GetBoundingClientRect().Left - spacingBounds.Right - 6) <= 1,
+        true, "좁은 창에서 긴 목록 간격 설명을 버튼 왼쪽 아래에 배치");
     ClickAt(Center(SpacingButton()));
     Eq((window.Visible("ToolbarTooltip"), SpacingButton().IsDisabled), (false, true), "비활성 버튼 클릭 시 안내만 닫힘");
     window.Resize(spacingWidth);

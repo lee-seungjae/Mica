@@ -39,13 +39,17 @@ internal static class ToolbarTooltips
             window.MouseMove(window.Surface.Bounds.Center);
             Hidden("버튼을 벗어나면 툴팁 숨김");
 
-            foreach (string id in new[] { "UndoButton", "QuoteButton", "SaveButton", "SourceMode" })
+            foreach (string id in new[] { "UndoButton", "QuoteButton", "SaveButton", "SearchButton", "SourceMode" })
             {
                 Move(id);
                 Advance(300);
                 var box = Tip().GetBoundingClientRect();
-                Eq(box.Left >= 7 && box.Right <= root.ViewportSize.Width - 7 &&
-                    box.Top >= window.Get(id).GetBoundingClientRect().Bottom, true, $"좁은 창에서 {id} 안내가 화면 안에 표시됨");
+                var anchor = window.Get(id).GetBoundingClientRect();
+                Eq(box.Left >= 7 && box.Right <= root.ViewportSize.Width - 7 && Math.Abs(box.Top - anchor.Bottom - 6) <= 1,
+                    true, $"좁은 창에서 {id} 안내가 화면 안에 표시됨");
+                float gap = anchor.Right + 6 + box.Width <= root.ViewportSize.Width - 8
+                    ? box.Left - anchor.Right : anchor.Left - box.Right;
+                Eq(Math.Abs(gap - 6) <= 1, true, $"{id} 오른쪽부터 배치하고 공간이 부족하면 왼쪽으로 전환");
             }
             Eq(Tip().TextContent, OperatingSystem.IsMacOS() ? "본문 · 소스 전환   ⌘+/" : "본문 · 소스 전환   Ctrl+/",
                 "편집 모드 전환 단축키 안내");
