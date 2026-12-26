@@ -623,13 +623,16 @@ public sealed partial class Editor(Document initial, TimeProvider? timeProvider 
                 {
                     Path = [.. (k == 0 && a == 0 ? parent : parent.Continued()), .. blocks[k].Path]
                 };
-            int end = !HasSelection && a == first.Length && a > 0 ? Doc.SubtreeEnd(i) : i + 1;
-            if (end > i + 1)
+            if (!HasSelection && a == first.Length && a > 0)
             {
+                // 기존 항목과 자손은 남겨 두고 그 뒤에 새 형제만 삽입한다.
+                // 구분 간격이 달라질 때만 마지막 블록의 줄 끝을 따로 바꾼다.
+                int end = Doc.SubtreeEnd(i);
                 var tail = Doc.Blocks[end - 1];
                 blocks[^1] = blocks[^1] with { Eol = tail.Eol };
-                blocks.Insert(0, Before(tail, blocks[0]));
-                var inserted = Doc.Change(end - 1, 1, blocks);
+                var before = Before(tail, blocks[0]);
+                var doc = tail.Eol == before.Eol ? Doc : Doc.Change(end - 1, 1, before);
+                var inserted = doc.Change(end, 0, blocks);
                 int at = inserted.Start(end) + paste.Text.Length;
                 Apply(new(inserted, at, at));
                 return;

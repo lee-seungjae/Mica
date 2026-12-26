@@ -394,8 +394,7 @@ public sealed record Document
                 var open = OpenAt(old);
                 if (added > 0 && keep + 1 == shared && open[keep].List is { Ordered: true } list)
                 {
-                    // 항목 끝에 붙여넣으면 줄바꿈이 바뀐 첫 항목도 교체 범위에 포함된다.
-                    // 첫 항목이 남아 있으면 뒤쪽 목록은 분리 전 표시 번호로 시작한다.
+                    // 첫 항목이 교체 범위 밖이거나 같은 경로로 남으면 뒤쪽 목록은 분리 전 표시 번호로 시작한다.
                     int first = ContainerStart(old, keep);
                     if (first < start || first == start && blocks[start].Path.SequenceEqual(Blocks[start].Path))
                     {

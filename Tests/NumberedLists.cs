@@ -54,9 +54,37 @@ static class NumberedLists
         Eq(plain.Blocks.All(b => b.Kind == Kind.Number), true, "링크와 일반 대괄호는 체크박스에서 제외");
     }
 
+    private static void PasteAfterFirstItem()
+    {
+        const string source = "5. 다섯\n6. 여섯\n7. 일곱";
+        var copy = new Editor(Markdown.Read("- 항목"));
+        copy.Select(0, copy.Doc.Text.Length);
+        var editor = new Editor(Markdown.ReadFile(source));
+        var first = editor.Doc.Blocks[0];
+        editor.Move(2);
+        int changes = 0;
+        editor.Changed += () => changes++;
+        editor.Paste(copy.CopySelection());
+        Eq(ReferenceEquals(first, editor.Doc.Blocks[0]), true, "줄 끝이 같은 기존 항목은 교체하지 않음");
+        Eq(changes, 1, "목록 삽입과 번호 갱신을 한 번만 알림");
+        Eq(editor.Caret, editor.Doc.Start(1) + 2, "복사한 항목 끝에 캐럿 유지");
+        Check(editor, "5. 다섯\n- 항목\n6. 여섯\n7. 일곱", 5, 6, 7);
+        editor.Move(0);
+        editor.Enter();
+        editor.Move(0);
+        editor.Insert("추가");
+        Check(editor, "5. 추가\n6. 다섯\n- 항목\n6. 여섯\n7. 일곱", 5, 6, 6, 7);
+
+        var image = new Editor(Markdown.ReadFile(source));
+        image.Move(2);
+        image.InsertImages([new("그림", "img.png")]);
+        Check(image, "5. 다섯\n\n   ![그림](img.png)\n\n   &nbsp;\n\n6. 여섯\n7. 일곱", 5, 6, 7);
+    }
+
     public static void Run()
     {
         OrderedTasks();
+        PasteAfterFirstItem();
         foreach (int start in new[] { 1, 5, 8 })
         {
             var editor = Type($"{start}. one");
