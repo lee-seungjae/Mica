@@ -95,11 +95,20 @@ internal static class FrontmatterTests
         Eq((reread.Frontmatter == null, reread.Blocks.Count, reread.Text), (true, 3, rules.Doc.Text), "구분선 사이의 속성 형태 문단 유지");
         var link = Markdown.Read("---\r\n\r\n[여행](https://example.org)\r\n\r\n---");
         Eq((link.Frontmatter == null, link.Blocks.Count, link.Blocks[1].Text), (true, 3, "여행"), "구분선 사이의 링크를 본문으로 유지");
-        foreach (var input in new[] { "---\ntags: [a, b\n---\ntext", "---\na: 1\na: 2\n---\ntext" })
+        foreach (var yaml in new[]
         {
+            "tags: [a, b", "a: 1\na: 2", "a: [1,\n2]", "title: [\nx]",
+            "a: \"\\U80000000\"", "a: !<http://[> x"
+        })
+        {
+            string input = $"---\n{yaml}\n---\ntext";
             var invalidYaml = Markdown.Read(input);
             Eq((invalidYaml.Frontmatter?.Error != null, invalidYaml.Text, Markdown.Write(invalidYaml)), (true, "text", input),
-                "손상된 YAML 원문과 본문 분리");
+                $"손상된 YAML 원문과 본문 분리 {yaml}");
+            var editor = new Editor(invalidYaml);
+            editor.Move(invalidYaml.Text.Length);
+            editor.Insert("!");
+            Eq(Markdown.Write(editor.Doc), input + "!", $"본문을 고쳐도 손상된 YAML 원문 유지 {yaml}");
         }
         const string list = "---\ntags:\n  - one\n  - two\n# keep\nnext: 3\n---\nbody";
         var blockList = new Editor(Markdown.ReadFile(list));
@@ -279,6 +288,27 @@ internal static class FrontmatterTests
             Eq((model.SourceMode, Markdown.Write(model.Editor.Doc), model.Dirty), (true, broken, false),
                 "오류 안내를 누르면 원문 그대로 소스 모드 진입");
             win.Click("BodyMode");
+
+            const string split = "---\r\na: [1,\r\n2]\r\n---\r\n본문";
+            Open("---\r\na: [1,2]\r\n---\r\n본문");
+            win.Click("SourceMode");
+            model.Editor.Move(model.Editor.Doc.Start(1) + "a: [1,".Length);
+            win.KeyDown(PhysicalKey.Enter);
+            win.KeyDown(PhysicalKey.KeyS, ctrl);
+            WaitForUi(() => !model.Busy);
+            Eq((model.SourceMode, model.Dirty, System.Text.Encoding.UTF8.GetString(files.NextOpen!.ReadAllBytes())),
+                (true, false, split), "소스에서 YAML 배열을 줄바꿈한 뒤 원문 그대로 저장");
+            win.Click("BodyMode");
+            Eq((model.SourceMode, model.Editor.Doc.Frontmatter?.Error != null, model.Editor.Doc.Text),
+                (false, true, "본문"), "손상된 YAML을 저장한 뒤 오류 안내와 함께 본문 전환");
+            model.LoadFixture();
+            Click(new Rect(40, 36, 110, 24));
+            Eq((model.SourceMode, Markdown.Write(model.Editor.Doc)), (true, split), "다시 열어 오류 안내에서 소스 편집");
+            model.Editor.Move(model.Editor.Doc.Start(2));
+            win.TextInput("  ");
+            win.Click("BodyMode");
+            Eq(Item(1).Children[1].Text, "2", "들여쓰기를 고치면 배열 편집 복구");
+
             win.Resize(1040);
             model.Blank();
             win.Click("FrontButton");

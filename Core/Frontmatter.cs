@@ -80,6 +80,11 @@ public sealed class Frontmatter
         }
         catch (YamlException ex) { Error = $"YAML {ex.Start.Line + 1}행의 문법을 확인해 주세요."; }
         catch (InvalidDataException ex) { Error = ex.Message; }
+        // YamlDotNet은 잘못된 들여쓰기, 유니코드 이스케이프, 태그 URI에서 일반 예외도 던진다.
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            Error = "YAML 문법을 확인해 주세요.";
+        }
     }
 
     private static readonly Regex Number = new(@"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z",
