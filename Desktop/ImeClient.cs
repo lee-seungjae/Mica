@@ -51,7 +51,7 @@ internal sealed class ImeClient(EditorSurface surface) : ITextInputClient
     {
         if (Blocked) return;
         if (text.Length == 0) SetComposition("", default);
-        else Model.Insert(text);
+        else surface.CommitText(text);
     }
 
     public void ReplaceRange(TextInputRange range, string text)

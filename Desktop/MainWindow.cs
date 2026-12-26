@@ -35,7 +35,10 @@ internal sealed partial class MainWindow : WindowView
         };
         Model.Search.PropertyChanged += (_, _) => Refresh();
         Model.BeforeCommand += Surface.PrepareCommand;
+        Model.BeforeCommand += CloseSlash;
         Model.EditorChanged += Surface.OnEditorChanged;
+        Model.EditorChanged += FilterSlash;
+        Surface.SlashTyped += BeginSlash;
         Model.RemoteImagesChanged += Surface.ResetRemoteImages;
         Model.LinkRequested += ShowLinkEditor;
         Model.HeadingRequested += Surface.RevealHeading;
@@ -46,10 +49,19 @@ internal sealed partial class MainWindow : WindowView
             Dialog<DocumentImage?>(new ImageDialog(image, Model.ImageDirectory, Model.Dialogs, Model.RemoteImages)));
         Model.Search.FocusEditor += Surface.Focus;
         Model.Search.ResultsChanged += Refresh;
-        Surface.ScrollChanged += Refresh;
+        Surface.ScrollChanged += () =>
+        {
+            if (slash != null)
+            {
+                var caret = Surface.GetCaretRect();
+                if (caret.Bottom <= 0 || caret.Top >= Surface.Bounds.Height) CloseSlash();
+            }
+            Refresh();
+        };
         Window.Activated += _ => Model.CheckDisk();
         Window.Deactivated += _ =>
         {
+            CloseSlash();
             HideTooltip();
             if (panel != null) Dismiss();
             Surface.CancelPointer();
@@ -127,6 +139,7 @@ internal sealed partial class MainWindow : WindowView
             OnPointerMove = Observe,
             OnPointerDownCapture = e =>
             {
+                if (slash != null && Find("SlashMenu")?.IsInclusiveAncestorOf(e.Target!) != true) CloseSlash();
                 HideTooltip();
                 if (property != null && Find("PropertyInput")?.IsInclusiveAncestorOf(e.Target!) != true &&
                     !FinishProperty()) Handled(e);
@@ -145,6 +158,7 @@ internal sealed partial class MainWindow : WindowView
         root.Children.Add(body);
         root.Children.Add(Footer());
         if (panel != null) root.Children.Add(Panel());
+        if (slash != null && choices.Length != 0) root.Children.Add(SlashMenu());
         if (tooltip is { } tip)
             root.Children.Add(new Div
             {
@@ -159,7 +173,8 @@ internal sealed partial class MainWindow : WindowView
     private void Shortcut(KeyEvent e)
     {
         HideTooltip();
-        if (Model.Busy || Composing || Model.Editor.Composition != null) return;
+        if (Model.Busy || Composing || Model.Editor.Composition != null || e.IsComposing) return;
+        if (SlashKey(e)) { Handled(e); return; }
         if (PropertyKey(e)) return;
         if (toolDown && e.PhysicalKey == PhysicalKey.Escape)
         {

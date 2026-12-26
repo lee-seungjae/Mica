@@ -270,6 +270,16 @@ internal static class Diagrams
         WaitForUi(() => !window.Model.Busy);
         Eq(editor.Current.Text, Source, "cancel leaves original");
         Eq(editor.CanRedo, true, "cancel preserves redo");
+        window.Model.Blank();
+        window.TextInput("/mermaid");
+        window.Click("SlashMermaid");
+        modal = lifetime.Windows.Select(w => w.Content).OfType<DiagramDialog>().Single();
+        modal.Fill("SourceBox", Source);
+        modal.KeyDown(PhysicalKey.Enter, ctrl);
+        WaitForUi(() => !window.Model.Busy);
+        Eq(Markdown.Write(window.Model.Editor.Doc), Fenced, "슬래시 메뉴에서 도표 원문 입력 후 삽입");
+        window.Model.Undo();
+        Eq((window.Model.Dirty, window.Model.Editor.CanUndo), (false, false), "도표 입력을 포함한 슬래시 명령 취소");
         window.Close();
         PumpUi();
         lifetime.MainWindow!.Activate();

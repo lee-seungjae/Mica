@@ -122,6 +122,10 @@ internal abstract class WindowView : Component
         .popup { position:absolute;display:flex;flex-direction:column;background:white;border:1px solid #d5dfdb;
             box-shadow:0 5px 20px #173e3424;border-radius:9px;padding:12px;gap:6px;z-index:4; }
         .menu button { justify-content:flex-start; }
+        .slash-menu { padding:6px;gap:0;overflow-y:auto; }
+        .slash-item { flex:0 0 32px;flex-direction:row;gap:10px;padding:0 12px 0 8px;background:transparent; }
+        .slash-item:hover { background:#eaf4f0; }
+        .slash-icon { width:23px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:bold; }
         .warning { background:#fff1cf;padding:6px 16px; }
         .find { right:23px;top:9px;width:478px;z-index:2; }
         .find input { flex:1; }

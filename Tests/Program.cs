@@ -102,6 +102,7 @@ RunDesktop((lifetime, window) =>
     ImageResizing.Window(lifetime);
     RemoteImages.Window(lifetime);
     Tables.Window(lifetime);
+    SlashMenuTests.Window();
     // 키보드 입력 전에 포인터 이벤트를 받는 컨트롤을 확인한다. 화면 배율을 바꾼 뒤에도 반복한다.
     Point InEditor(Point local) => ToWindow(workspace, local);
     bool Targets(Element control, Point point) => window.Host.Root.Input.HitTester!.HitTest(point) is Element hit &&

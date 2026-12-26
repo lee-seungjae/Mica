@@ -48,6 +48,26 @@ static class TypingHistory
         moved.Undo();
         Eq((moved.Doc.Text, moved.Caret), ("가", 1), "같은 위치로 돌아와도 이동 전과 후의 입력을 분리");
 
+        var blocks = Empty();
+        blocks.Insert("앞");
+        blocks.Enter();
+        var prior = blocks.Doc;
+        var slash = blocks.BeginBlockShortcut()!;
+        blocks.Insert("/");
+        clock.Milliseconds += 1500;
+        blocks.Insert("he");
+        blocks.Delete(true);
+        blocks.Insert("2");
+        Eq(slash.Query, "h2", "입력 간격과 검색어 수정에 관계없이 현재 문단에서 검색");
+        int notices = 0;
+        blocks.Changed += () => notices++;
+        slash.Complete(Kind.H2);
+        Eq((blocks.Current.Kind, notices), (Kind.H2, 1), "검색어를 거두고 제목으로 바꾼 뒤 한 번만 알림");
+        blocks.Undo();
+        Eq((blocks.Doc, blocks.Caret), (prior, prior.Text.Length), "입력 단위가 다른 검색어까지 한 번에 취소");
+        blocks.Undo();
+        Eq(blocks.Doc.Text, "앞", "슬래시보다 앞선 편집 기록 유지");
+
         var format = Empty();
         format.Insert("앞");
         format.Toggle(Mark.Bold);

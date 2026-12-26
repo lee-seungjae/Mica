@@ -226,6 +226,12 @@ static class Images
             Pump(() => picker.IsCompleted);
             var selected = picker.Result ?? throw new Exception("테스트용 이미지 파일을 열 수 없습니다.");
             dialogs.Images = [selected];
+            window.TextInput("/이미지");
+            window.Click("SlashImage");
+            Wait();
+            Eq(model.Editor.Doc.Blocks[0].Content.OnlyImage?.Data.Length, bytes.Length, "슬래시 메뉴에서 원본 이미지 삽입");
+            model.Undo();
+            Eq((model.Dirty, model.Editor.CanUndo), (false, false), "그림 선택을 포함한 슬래시 명령 취소");
             var firstAssets = Path.Combine(root.FullName, "여행.assets");
             var save = new MemoryFile("여행.md", "", Path.Combine(root.FullName, "여행.md"));
             dialogs.NextSave = save;

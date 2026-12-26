@@ -35,6 +35,13 @@ public sealed partial class EditorSurface
     private void InvalidateVisual() => Element?.InvalidatePaint();
     private Point Local(Point window) => window - Bounds.TopLeft;
     internal event Action? ScrollChanged;
+    internal event Action? SlashTyped;
+
+    internal void CommitText(string text)
+    {
+        if (text.StartsWith('/')) SlashTyped?.Invoke();
+        Editor.Insert(text);
+    }
 
     internal EditorSurface(MainWindowViewModel model)
     {
@@ -423,7 +430,7 @@ public sealed partial class EditorSurface
         if (Model.Busy || e.Modifiers.HasFlag(KeyModifiers.AltGraph)) return;
         bool shift = e.Modifiers.HasFlag(KeyModifiers.Shift);
         bool ctrl = CommandModifier(e.Modifiers);
-        if (Editor.Composition != null)
+        if (Editor.Composition != null || e.IsComposing)
         {
             if (e.PhysicalKey == PhysicalKey.Escape)
             {
