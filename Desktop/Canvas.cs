@@ -92,6 +92,7 @@ public sealed partial class EditorSurface
                     if (row.TableClip is not { } bounds) DrawRow(row);
                     else using (Clip(bounds)) DrawRow(row);
                 }
+                foreach (int i in codePanels) DrawCopyButton(i);
                 foreach (var (slot, width) in svgWidths) RedrawSvg(slot, width);
                 svgWidths.Clear();
                 DrawTableBars();

@@ -48,7 +48,8 @@ public sealed partial class EditorSurface
         Style = "display:block;width:100%;height:100%;cursor:text;",
         ClipToBounds = true, TextInputClient = ime,
         OnPointerDown = OnPointerPressed, OnPointerUp = OnPointerReleased, OnPointerMove = OnPointerMoved,
-        OnPointerCancel = _ => CancelPointer(), OnPointerLeave = _ => ShowLinkHint(null),
+        OnPointerCancel = _ => CancelPointer(),
+        OnPointerLeave = _ => { ShowLinkHint(null); HoverCopy(null); },
         OnKeyDown = OnKeyDown, OnDragOver = DragImages, OnDrop = DropImages,
         OnFocus = _ => InvalidateVisual(),
         OnBlur = _ =>
@@ -75,6 +76,7 @@ public sealed partial class EditorSurface
 
     internal void ReleaseResources()
     {
+        ClearCopyFeedback();
         foreach (var slot in figures.Values) slot.Dispose();
         figures.Clear();
         ReleaseImages();
@@ -98,7 +100,7 @@ public sealed partial class EditorSurface
 
     internal void OnEditorChanged()
     {
-        if (resize != null) CancelPointer();
+        if (resize != null || pressedCopy != null) CancelPointer();
         if (!ReferenceEquals(arranged, Editor.Doc)) ShowLinkHint(null);
         if (!ReferenceEquals(displayedEditor, Editor))
         {
@@ -110,6 +112,7 @@ public sealed partial class EditorSurface
         }
         if (!ReferenceEquals(arranged, Editor.Doc))
         {
+            ClearCopyFeedback();
             PruneFigures();
             ResetNavigation();
         }
@@ -136,6 +139,7 @@ public sealed partial class EditorSurface
         reveal |= follow;
         if (Element == null) return;
         EnsureRows();
+        HoverCopy(null);
         ScrollChanged?.Invoke();
         InvalidateVisual();
         Element.NotifyTextInputStateChanged();
@@ -204,6 +208,7 @@ public sealed partial class EditorSurface
         if (slider != null) { slider = null; InvalidateVisual(); }
         pressedTask = null;
         pressedLink = null;
+        pressedCopy = null;
         dragging = false;
         dragOrigin = null;
         EndResize(false);
@@ -256,6 +261,14 @@ public sealed partial class EditorSurface
         if (e.Button is PointerButtons.Left or PointerButtons.Right && FrontPressed(e)) return;
         if (e.Button != PointerButtons.Left) return;
         if (BeginSlide(Local(e.Position), e.PointerId)) { e.PreventDefault(); return; }
+        if (CopyButtonAt(Local(e.Position)) is int code)
+        {
+            pressedCopy = code;
+            pressedPointer = e.PointerId;
+            Element!.SetPointerCapture(e.PointerId);
+            e.PreventDefault();
+            return;
+        }
         CountPress(e);
         Focus();
         ime.Finish();
@@ -345,6 +358,13 @@ public sealed partial class EditorSurface
             MoveVisualCaret(pos, true, trailing, point);
             return;
         }
+        HoverCopy(CopyButtonAt(point));
+        if (hoveredCopy != null)
+        {
+            ShowLinkHint(null);
+            Cursor = handCursor;
+            return;
+        }
         if (e.Modifiers == KeyModifiers.None && OnGrip(point))
         {
             ShowLinkHint(null);
@@ -374,10 +394,16 @@ public sealed partial class EditorSurface
         }
         var task = pressedTask;
         var link = pressedLink;
+        var code = pressedCopy;
         CancelPointer();
         e.PreventDefault();
         if (Model.Busy) return;
-        if (link != null && LinkAt(Local(e.Position)) == link)
+        if (code is int index && CopyButtonAt(Local(e.Position)) == index)
+        {
+            ClearCopyFeedback();
+            Model.CopyCode(index, () => ShowCopied(index));
+        }
+        else if (link != null && LinkAt(Local(e.Position)) == link)
         {
             ShowLinkHint(null);
             Model.OpenLink(link);

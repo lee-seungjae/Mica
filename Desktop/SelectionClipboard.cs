@@ -10,9 +10,14 @@ internal sealed class SelectionClipboard
     private byte[]? token;
     private Document? fragment;
 
-    internal async Task Write(Clipboard clipboard, nint owner, Document selection, Bitmap? bitmap)
+    // 평문도 한 번에 클립보드를 교체해 이전 그림이나 서식이 같은 텍스트에 다시 붙지 않게 한다.
+    internal Task WriteText(Clipboard clipboard, string text) => Write(clipboard, 0, text, null, null);
+
+    internal Task Write(Clipboard clipboard, nint owner, Document selection, Bitmap? bitmap) =>
+        Write(clipboard, owner, selection.PlainText, selection, bitmap);
+
+    private async Task Write(Clipboard clipboard, nint owner, string text, Document? selection, Bitmap? bitmap)
     {
-        var text = selection.PlainText;
         var id = Guid.NewGuid().ToByteArray();
         string type = Format;
         if (owner != 0 && bitmap != null && !OperatingSystem.IsWindows())
@@ -26,7 +31,7 @@ internal sealed class SelectionClipboard
         if (!custom && !await clipboard.SetTextAsync(text))
             throw new IOException("클립보드에 쓸 수 없습니다.");
         format = type;
-        token = custom ? id : null;
+        token = custom && selection != null ? id : null;
         fragment = custom ? selection : null;
         if (bitmap == null) return;
         if (owner == 0) await clipboard.SetImageAsync(bitmap);

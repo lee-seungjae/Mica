@@ -560,6 +560,7 @@ RunDesktop((lifetime, window) =>
     Formatting.Window(window, Open, Key, ctrl);
     SourceEditing.Window(window, files, Key, ctrl);
     TypingHistory.Window(window, Open, Key, ctrl);
+    CodeCopy.Window(window, Open);
     GitHubLayout.Document(window, Open);
     GitHubLayout.Resize(window, Open);
     GitHubLayout.Table(window, Open, Key);

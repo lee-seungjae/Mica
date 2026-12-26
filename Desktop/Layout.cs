@@ -391,6 +391,7 @@ public sealed partial class EditorSurface
         rows.Clear();
         quotes.Clear();
         markers.Clear();
+        codePanels.Clear();
         int pos = 0;
         LayoutFront(x, width, ref y);
         if (Editor.SourceMode) LayoutSource(x, width, ref y);
@@ -406,12 +407,15 @@ public sealed partial class EditorSurface
                 index = table.End - 1;
                 continue;
             }
-            bool panel = block.Kind == Kind.Code;
             var figure = SlotFor(block);
+            bool panel = block.Kind == Kind.Code && figure == null;
+            if (panel) codePanels.Add(index);
             // 글머리와 본문, 캐럿, 선택 영역과 체크박스의 클릭 위치가 같은 원점을 쓴다.
-            float indent = panel && figure == null ? CodePadding : 0;
+            float indent = panel ? CodePadding : 0;
             float w = Math.Max(40, available - indent * 2);
-            var layout = Layout(block, figure == null ? w : Math.Max(20, w - 24));
+            // 패널 폭은 그대로 두고 줄바꿈 폭에서만 복사 버튼 자리를 뺀다.
+            float reserve = panel ? CopyButtonSize : figure != null ? 24 : 0;
+            var layout = Layout(block, Math.Max(20, w - reserve));
             rows.Add(new(block, layout, pos, left + indent, y + indent, w, figure));
             y = rows[^1].OuterBottom;
             pos += block.Length + 1;

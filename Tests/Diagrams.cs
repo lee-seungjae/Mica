@@ -207,6 +207,13 @@ internal static class Diagrams
             PngCodec.Save(shot, Path.Combine(folder, name + ".png"));
         }
         Save(window, "body");
+        var diagram = surface.GetBlockBounds(1);
+        var corner = ToWindow(surface, new Point(diagram.Right - 24, diagram.Top + 24));
+        window.MouseMove(corner);
+        window.MouseDown(corner);
+        window.MouseUp(corner);
+        Eq(editor.SelectedText, Source, "Mermaid 오른쪽 위는 코드 복사 버튼 없이 도표 선택");
+        editor.Move(0);
         Click();
         Eq(editor.SelectedText, Source, "click selects diagram");
         Click();

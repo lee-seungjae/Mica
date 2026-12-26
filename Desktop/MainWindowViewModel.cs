@@ -305,6 +305,16 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         close();
     });
 
+    internal void CopyCode(int index, Action copied) => Run(async () =>
+    {
+        // 입력 조합을 확정한 뒤 편집 중인 블록에서 코드만 읽는다.
+        if (SourceMode || (uint)index >= Editor.Doc.Blocks.Count ||
+            Editor.Doc.Blocks[index] is not { Kind: Kind.Code, IsMermaid: false } block) return;
+        if (Clipboard is not { } clipboard) throw new IOException("클립보드에 쓸 수 없습니다.");
+        await selection.WriteText(clipboard, block.Text);
+        copied();
+    });
+
     internal void Copy(bool cut)
     {
         if (!Editor.HasSelection || Clipboard is not { } clipboard) return;
@@ -312,8 +322,7 @@ public sealed partial class MainWindowViewModel : INotifyPropertyChanged, IDispo
         {
             if (SourceMode)
             {
-                if (!await clipboard.SetTextAsync(Editor.SelectedText))
-                    throw new IOException("클립보드에 쓸 수 없습니다.");
+                await selection.WriteText(clipboard, Editor.SelectedText);
                 if (cut) Editor.Delete(false);
                 return;
             }
